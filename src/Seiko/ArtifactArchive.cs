@@ -1,0 +1,503 @@
+using System.Formats.Tar;
+using System.IO.Compression;
+
+namespace Seiko;
+
+internal enum ArtifactEntryKind
+{
+    File,
+    Directory,
+    Unsupported,
+}
+
+// One archive entry as the caller sees it. For tar the entry stream is only
+// valid until the enumerator advances, so Open() must be consumed inside the
+// loop body before the next entry is requested.
+internal sealed class ArtifactArchiveEntry
+{
+    private readonly Func<Stream> _open;
+
+    public ArtifactArchiveEntry(
+        string name,
+        long length,
+        ArtifactEntryKind kind,
+        Func<Stream> open
+    )
+    {
+        Name = name;
+        Length = length;
+        Kind = kind;
+        _open = open;
+    }
+
+    public string Name { get; }
+
+    public long Length { get; }
+
+    public ArtifactEntryKind Kind { get; }
+
+    public Stream Open() => _open();
+}
+
+// Reads a sei artifact archive. A tar is preferred, plain or compressed with
+// deflate, zlib, gzip or Brotli; anything that is not a tar falls back to zip
+// so existing zip-only artifacts keep working without a format declaration.
+// Zip entries may be stored or use either deflate variant (8 or Deflate64).
+// The format is detected from the bytes; file names and URLs carry no format
+// requirement.
+internal sealed class ArtifactArchive : IDisposable
+{
+    private enum TarCompression
+    {
+        None,
+        GZip,
+        ZLib,
+        Deflate,
+        Brotli,
+    }
+
+    private readonly Stream _stream;
+    private readonly ZipArchive? _zip;
+    private readonly TarCompression _compression;
+
+    private ArtifactArchive(Stream stream, ZipArchive? zip, TarCompression compression)
+    {
+        _stream = stream;
+        _zip = zip;
+        _compression = compression;
+    }
+
+    public string Label => _zip is not null ? "zip" : "tar";
+
+    private string DecodeLabel =>
+        _compression switch
+        {
+            TarCompression.GZip => "gzip",
+            TarCompression.ZLib => "zlib",
+            TarCompression.Deflate => "deflate",
+            TarCompression.Brotli => "brotli",
+            _ => Label,
+        };
+
+    public IEnumerable<ArtifactArchiveEntry> Entries =>
+        _zip is not null ? ReadZip() : ReadTar();
+
+    // Returns null when the file is neither a tar nor a zip; unreadable files
+    // still surface their IO error to the caller.
+    public static ArtifactArchive? TryOpen(string path)
+    {
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            Span<byte> header = stackalloc byte[512];
+            var read = stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+            if (LooksLikeTar(header[..read]))
+            {
+                stream.Position = 0;
+                return new ArtifactArchive(stream, null, TarCompression.None);
+            }
+
+            var compression = DetectCompression(path, header[..Math.Min(read, 4)]);
+            if (compression is { } compressed)
+            {
+                stream.Position = 0;
+                return new ArtifactArchive(stream, null, compressed);
+            }
+
+            stream.Position = 0;
+            ZipArchive zip;
+            try
+            {
+                zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+            }
+            catch (InvalidDataException)
+            {
+                stream.Dispose();
+                return null;
+            }
+
+            return new ArtifactArchive(stream, zip, TarCompression.None);
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    // A strong magic selects one decoder first. Raw deflate and Brotli have
+    // no magic, so they are probed by decompressing the first tar header
+    // block; a strong-magic candidate that failed to probe is still returned
+    // when nothing else matches, so reading reports its format error.
+    private static TarCompression? DetectCompression(string path, ReadOnlySpan<byte> head)
+    {
+        TarCompression? hinted = null;
+        if (head.Length >= 2 && head[0] == 0x1F && head[1] == 0x8B)
+        {
+            hinted = TarCompression.GZip;
+        }
+        else if (head.Length >= 2 && IsZlibHeader(head[0], head[1]))
+        {
+            hinted = TarCompression.ZLib;
+        }
+
+        if (hinted is { } hint && DecodesToTar(path, hint))
+        {
+            return hint;
+        }
+
+        if (DecodesToTar(path, TarCompression.Deflate))
+        {
+            return TarCompression.Deflate;
+        }
+
+        if (DecodesToTar(path, TarCompression.Brotli))
+        {
+            return TarCompression.Brotli;
+        }
+
+        return hinted;
+    }
+
+    private static bool DecodesToTar(string path, TarCompression compression)
+    {
+        try
+        {
+            using var source = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read
+            );
+            using var decoded = Wrap(source, compression, leaveOpen: true);
+            Span<byte> header = stackalloc byte[512];
+            var total = 0;
+            while (total < header.Length)
+            {
+                var read = decoded.Read(header[total..]);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+            }
+
+            return LooksLikeTar(header[..total]);
+        }
+        catch (Exception ex) when (IsDecodeFailure(ex))
+        {
+            return false;
+        }
+    }
+
+    private static Stream Wrap(Stream source, TarCompression compression, bool leaveOpen) =>
+        compression switch
+        {
+            TarCompression.GZip => new BoundedStream(
+                new GZipStream(source, CompressionMode.Decompress, leaveOpen)
+            ),
+            TarCompression.ZLib => new BoundedStream(
+                new ZLibStream(source, CompressionMode.Decompress, leaveOpen)
+            ),
+            TarCompression.Deflate => new BoundedStream(
+                new DeflateStream(source, CompressionMode.Decompress, leaveOpen)
+            ),
+            TarCompression.Brotli => new BoundedStream(
+                new BrotliStream(source, CompressionMode.Decompress, leaveOpen)
+            ),
+            _ => source,
+        };
+
+    private static bool IsDecodeFailure(Exception ex) =>
+        ex is InvalidDataException or InvalidOperationException or IOException;
+
+    private static bool IsZlibHeader(byte first, byte second) =>
+        (first & 0x0F) == 8
+        && (first >> 4) <= 7
+        && ((first << 8) | second) % 31 == 0
+        && (second & 0x20) == 0;
+
+    private IEnumerable<ArtifactArchiveEntry> ReadZip()
+    {
+        foreach (var entry in _zip!.Entries)
+        {
+            yield return new ArtifactArchiveEntry(
+                entry.FullName,
+                entry.Length,
+                ArtifactEntryKind.File,
+                () => new DecodedStream(entry.Open(), Label)
+            );
+        }
+    }
+
+    private IEnumerable<ArtifactArchiveEntry> ReadTar()
+    {
+        using var decoded = Wrap(_stream, _compression, leaveOpen: true);
+        using var reader = new TarReader(decoded, leaveOpen: true);
+        while (true)
+        {
+            TarEntry? entry;
+            try
+            {
+                entry = reader.GetNextEntry(copyData: false);
+            }
+            catch (Exception ex) when (IsDecodeFailure(ex))
+            {
+                throw new SeikoException(
+                    $"invalid {DecodeLabel} archive ({ex.Message})",
+                    "io",
+                    ex
+                );
+            }
+
+            if (entry is null)
+            {
+                yield break;
+            }
+
+            var kind = entry.EntryType switch
+            {
+                TarEntryType.RegularFile
+                or TarEntryType.V7RegularFile
+                or TarEntryType.ContiguousFile => ArtifactEntryKind.File,
+                TarEntryType.Directory => ArtifactEntryKind.Directory,
+                _ => ArtifactEntryKind.Unsupported,
+            };
+            var data = entry.DataStream;
+            if (kind == ArtifactEntryKind.File && data is null && entry.Length != 0)
+            {
+                throw new SeikoException(
+                    $"invalid tar archive: entry '{entry.Name}' has no data",
+                    "io"
+                );
+            }
+
+            var label = DecodeLabel;
+            yield return new ArtifactArchiveEntry(
+                entry.Name,
+                entry.Length,
+                kind,
+                () => data is null ? Stream.Null : new DecodedStream(data, label)
+            );
+        }
+    }
+
+    // A tar header block carries an octal checksum of the whole block at
+    // offset 148. Checking it first makes tar the preferred reading; a zip
+    // never satisfies the check and falls through.
+    private static bool LooksLikeTar(ReadOnlySpan<byte> block)
+    {
+        if (block.Length < 512)
+        {
+            return false;
+        }
+
+        var allZero = true;
+        foreach (var value in block)
+        {
+            if (value != 0)
+            {
+                allZero = false;
+                break;
+            }
+        }
+
+        // An empty tar is just the end-of-archive zero blocks.
+        if (allZero)
+        {
+            return true;
+        }
+
+        long expected = 0;
+        var digits = 0;
+        foreach (var value in block.Slice(148, 8))
+        {
+            if (value is 0 or (byte)' ')
+            {
+                continue;
+            }
+
+            if (value < (byte)'0' || value > (byte)'7')
+            {
+                return false;
+            }
+
+            expected = (expected << 3) + (value - '0');
+            digits++;
+        }
+
+        if (digits == 0)
+        {
+            return false;
+        }
+
+        long unsignedSum = 0;
+        long signedSum = 0;
+        for (var index = 0; index < 512; index++)
+        {
+            var value = index is >= 148 and < 156 ? (byte)' ' : block[index];
+            unsignedSum += value;
+            signedSum += (sbyte)value;
+        }
+
+        return expected == unsignedSum || expected == signedSum;
+    }
+
+    public void Dispose()
+    {
+        _zip?.Dispose();
+        _stream.Dispose();
+    }
+
+    // A compressed tar stream can expand far beyond its input size; the
+    // decompressed total is capped at the same extraction budget as zip
+    // payload (ADR-0024). Metadata blocks consume the budget too, which is
+    // the same layered limit the rest of extraction uses.
+    private sealed class BoundedStream : Stream
+    {
+        private readonly Stream _inner;
+        private long _total;
+
+        public BoundedStream(Stream inner)
+        {
+            _inner = inner;
+        }
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() { }
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            Count(_inner.Read(buffer, offset, count));
+
+        public override int Read(Span<byte> buffer) => Count(_inner.Read(buffer));
+
+        public override long Seek(long offset, SeekOrigin origin) =>
+            throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) =>
+            throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _inner.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+
+        private int Count(int read)
+        {
+            if (read > 0)
+            {
+                _total += read;
+                if (_total > ArchiveLimits.MaxTotalBytes)
+                {
+                    throw new SeikoException(
+                        $"artifact expands beyond {ArchiveLimits.MaxTotalBytes} bytes",
+                        "checksum"
+                    );
+                }
+            }
+
+            return read;
+        }
+    }
+
+    // Turns decoder failures (a truncated tar entry, a corrupt zip stream)
+    // into the same io error callers already handle for other archive
+    // problems. Output-side IO errors are not touched: only reads go through
+    // this wrapper.
+    private sealed class DecodedStream : Stream
+    {
+        private readonly Stream _inner;
+        private readonly string _label;
+
+        public DecodedStream(Stream inner, string label)
+        {
+            _inner = inner;
+            _label = label;
+        }
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() { }
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            Guard(() => _inner.Read(buffer, offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            try
+            {
+                return _inner.Read(buffer);
+            }
+            catch (Exception ex) when (IsDecodeFailure(ex))
+            {
+                throw Invalid(ex);
+            }
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) =>
+            throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) =>
+            throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _inner.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+
+        private int Guard(Func<int> read)
+        {
+            try
+            {
+                return read();
+            }
+            catch (Exception ex) when (IsDecodeFailure(ex))
+            {
+                throw Invalid(ex);
+            }
+        }
+
+        private SeikoException Invalid(Exception ex) =>
+            new($"invalid {_label} archive ({ex.Message})", "io", ex);
+    }
+}

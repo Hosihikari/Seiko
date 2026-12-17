@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -476,18 +475,37 @@ public sealed class Store
     private static List<StoreFileDigest> Extract(string artifactPath, string directory)
     {
         Directory.CreateDirectory(directory);
-        using var archive = ZipFile.OpenRead(artifactPath);
-        ArchiveLimits.EnsureEntryCount(archive.Entries.Count);
+        using var archive =
+            ArtifactArchive.TryOpen(artifactPath)
+            ?? throw new SeikoException(
+                $"{Path.GetFileName(artifactPath)} is not a tar or zip archive",
+                "io"
+            );
+        var label = archive.Label;
         var digests = new List<StoreFileDigest>();
         var seenManifest = false;
         var seenNames = new HashSet<string>(StringComparer.Ordinal);
         var root = Path.GetFullPath(directory) + Path.DirectorySeparatorChar;
         var declaredTotal = 0L;
         var writtenTotal = 0L;
+        var entryCount = 0;
 
         foreach (var entry in archive.Entries)
         {
-            var name = ArchiveLimits.NormalizeName(entry.FullName);
+            entryCount++;
+            ArchiveLimits.EnsureEntryCount(entryCount);
+
+            if (entry.Kind == ArtifactEntryKind.Unsupported)
+            {
+                throw new SeikoException($"unsupported {label} entry: {entry.Name}", "io");
+            }
+
+            if (entry.Kind == ArtifactEntryKind.Directory)
+            {
+                continue;
+            }
+
+            var name = ArchiveLimits.NormalizeName(entry.Name);
             if (name.Length == 0)
             {
                 continue;
@@ -495,22 +513,25 @@ public sealed class Store
 
             if (ArchiveLimits.ExceedsEntryNameLimits(name))
             {
-                throw new SeikoException($"zip entry path is too long or too deep: {name}", "io");
+                throw new SeikoException(
+                    $"{label} entry path is too long or too deep: {name}",
+                    "io"
+                );
             }
 
             if (name.Split('/').Any(segment => segment == ".."))
             {
-                throw new SeikoException($"zip-slip entry rejected: {name}", "io");
+                throw new SeikoException($"{label}-slip entry rejected: {name}", "io");
             }
 
             if (!StoreDigests.IsSafeRelativePath(name))
             {
-                throw new SeikoException($"unsafe zip entry path: {name}", "io");
+                throw new SeikoException($"unsafe {label} entry path: {name}", "io");
             }
 
             if (!seenNames.Add(name))
             {
-                throw new SeikoException($"duplicate zip entry: {name}", "io");
+                throw new SeikoException($"duplicate {label} entry: {name}", "io");
             }
 
             if (name == "sei.json")
@@ -526,7 +547,7 @@ public sealed class Store
             var destination = Path.GetFullPath(Path.Combine(directory, name));
             if (!destination.StartsWith(root, StringComparison.Ordinal))
             {
-                throw new SeikoException($"zip-slip entry rejected: {name}", "io");
+                throw new SeikoException($"{label}-slip entry rejected: {name}", "io");
             }
 
             ArchiveLimits.EnsureEntrySize(entry.Length);
@@ -553,6 +574,11 @@ public sealed class Store
                 ArchiveLimits.EnsureEntrySize(size);
                 writtenTotal += read;
                 ArchiveLimits.EnsureTotal(writtenTotal);
+            }
+
+            if (size != entry.Length)
+            {
+                throw new SeikoException($"truncated {label} entry: {name}", "io");
             }
 
             digests.Add(

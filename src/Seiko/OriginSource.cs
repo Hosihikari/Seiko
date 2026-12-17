@@ -709,62 +709,80 @@ internal sealed class OriginSource : ISeiSource
     // not to the package (ADR-0024 limits the manifest read on its own).
     private static ManifestHeader? ReadManifestHeader(string path)
     {
-        System.IO.Compression.ZipArchive archive;
-        try
+        var file = Path.GetFileName(path);
+        using var archive =
+            ArtifactArchive.TryOpen(path)
+            ?? throw new SeikoException($"{file} is not a tar or zip archive", "io");
+        byte[]? bytes = null;
+        var manifests = 0;
+        foreach (var entry in archive.Entries)
         {
-            archive = System.IO.Compression.ZipFile.OpenRead(path);
-        }
-        catch (InvalidDataException)
-        {
-            throw new SeikoException($"{Path.GetFileName(path)} is not a zip archive", "io");
-        }
+            if (
+                entry.Kind != ArtifactEntryKind.File
+                || ArchiveLimits.NormalizeName(entry.Name) != "sei.json"
+            )
+            {
+                continue;
+            }
 
-        using (archive)
-        {
-            var manifests = archive
-                .Entries.Where(entry => ArchiveLimits.NormalizeName(entry.FullName) == "sei.json")
-                .ToList();
-            if (manifests.Count != 1)
+            manifests++;
+            if (manifests > 1)
             {
                 throw new SeikoException(
-                    $"{Path.GetFileName(path)}: artifact must have exactly one root sei.json",
+                    $"{file}: artifact must have exactly one root sei.json",
                     "io"
                 );
             }
 
-            if (manifests[0].Length > ArchiveLimits.MaxManifestBytes)
+            if (entry.Length > ArchiveLimits.MaxManifestBytes)
             {
                 throw new SeikoException(
-                    $"{Path.GetFileName(path)}: sei.json exceeds the {ArchiveLimits.MaxManifestBytes}-byte limit",
+                    $"{file}: sei.json exceeds the {ArchiveLimits.MaxManifestBytes}-byte limit",
                     "checksum"
                 );
             }
 
-            try
+            using var stream = entry.Open();
+            using var buffer = new MemoryStream();
+            var chunk = new byte[81920];
+            long total = 0;
+            int read;
+            while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
             {
-                using var stream = manifests[0].Open();
-                using var buffer = new MemoryStream();
-                stream.CopyTo(buffer);
-                var bytes = buffer.ToArray();
-                var manifest = JsonSerializer.Deserialize(
-                    bytes,
-                    SeikoJsonContext.Default.SeiManifest
-                );
-                if (manifest is null)
+                total += read;
+                if (total > ArchiveLimits.MaxManifestBytes)
                 {
-                    return null;
+                    throw new SeikoException(
+                        $"{file}: sei.json exceeds the {ArchiveLimits.MaxManifestBytes}-byte limit",
+                        "checksum"
+                    );
                 }
 
-                var (preserve, groups) = ManifestFields.Gated(bytes);
-                return new ManifestHeader(manifest, preserve, groups);
+                buffer.Write(chunk, 0, read);
             }
-            catch (JsonException ex)
+
+            bytes = buffer.ToArray();
+        }
+
+        if (manifests != 1 || bytes is null)
+        {
+            throw new SeikoException($"{file}: artifact must have exactly one root sei.json", "io");
+        }
+
+        try
+        {
+            var manifest = JsonSerializer.Deserialize(bytes, SeikoJsonContext.Default.SeiManifest);
+            if (manifest is null)
             {
-                throw new SeikoException(
-                    $"{Path.GetFileName(path)}: invalid sei.json ({ex.Message})",
-                    "io"
-                );
+                return null;
             }
+
+            var (preserve, groups) = ManifestFields.Gated(bytes);
+            return new ManifestHeader(manifest, preserve, groups);
+        }
+        catch (JsonException ex)
+        {
+            throw new SeikoException($"{file}: invalid sei.json ({ex.Message})", "io");
         }
     }
 }

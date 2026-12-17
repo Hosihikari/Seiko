@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Net;
 using System.Runtime.ExceptionServices;
 using System.Text;
@@ -1270,38 +1269,56 @@ public static class IndexVerifier
 
     private static void ValidateManifest(Context context, ArtifactRef reference, string path)
     {
-        ZipArchive archive;
-        try
-        {
-            archive = ZipFile.OpenRead(path);
-        }
-        catch (InvalidDataException)
+        var prefix = $"sei '{reference.Sei}' {reference.Version}";
+        using var archive = ArtifactArchive.TryOpen(path);
+        if (archive is null)
         {
             context.Error(
                 "artifact-format",
-                $"sei '{reference.Sei}' {reference.Version}: artifact is not a zip archive",
+                $"{prefix}: artifact is not a tar or zip archive",
                 reference.Path
             );
             return;
         }
 
-        using (archive)
-        {
-            if (archive.Entries.Count > ArchiveLimits.MaxEntries)
-            {
-                context.Error(
-                    "artifact-budget",
-                    $"sei '{reference.Sei}' {reference.Version}: artifact has {archive.Entries.Count} entries; the limit is {ArchiveLimits.MaxEntries}",
-                    reference.Path
-                );
-                return;
-            }
+        var declaredTotal = 0L;
+        var seenNames = new HashSet<string>(StringComparer.Ordinal);
+        var collisions = new PathCollisions();
+        var entryCount = 0;
+        var manifestCount = 0;
+        var manifestOversize = false;
+        byte[]? manifestBytes = null;
 
-            var declaredTotal = 0L;
-            var seenNames = new HashSet<string>(StringComparer.Ordinal);
-            var collisions = new PathCollisions();
+        try
+        {
             foreach (var entry in archive.Entries)
             {
+                entryCount++;
+                if (entryCount > ArchiveLimits.MaxEntries)
+                {
+                    context.Error(
+                        "artifact-budget",
+                        $"{prefix}: artifact has {entryCount} entries; the limit is {ArchiveLimits.MaxEntries}",
+                        reference.Path
+                    );
+                    return;
+                }
+
+                if (entry.Kind == ArtifactEntryKind.Unsupported)
+                {
+                    context.Error(
+                        "artifact-format",
+                        $"{prefix}: artifact contains an unsupported archive entry '{entry.Name}'",
+                        reference.Path
+                    );
+                    return;
+                }
+
+                if (entry.Kind == ArtifactEntryKind.Directory)
+                {
+                    continue;
+                }
+
                 declaredTotal += entry.Length;
                 if (
                     entry.Length > ArchiveLimits.MaxEntryBytes
@@ -1310,13 +1327,13 @@ public static class IndexVerifier
                 {
                     context.Error(
                         "artifact-budget",
-                        $"sei '{reference.Sei}' {reference.Version}: artifact expands beyond the extraction limits",
+                        $"{prefix}: artifact expands beyond the extraction limits",
                         reference.Path
                     );
                     return;
                 }
 
-                var name = ArchiveLimits.NormalizeName(entry.FullName);
+                var name = ArchiveLimits.NormalizeName(entry.Name);
                 if (name.Length == 0)
                 {
                     continue;
@@ -1326,7 +1343,7 @@ public static class IndexVerifier
                 {
                     context.Error(
                         "artifact-path",
-                        $"sei '{reference.Sei}' {reference.Version}: archive path is too long or too deep",
+                        $"{prefix}: archive path is too long or too deep",
                         reference.Path
                     );
                     return;
@@ -1336,7 +1353,7 @@ public static class IndexVerifier
                 {
                     context.Error(
                         "artifact-path",
-                        $"sei '{reference.Sei}' {reference.Version}: unsafe archive path '{name}'",
+                        $"{prefix}: unsafe archive path '{name}'",
                         reference.Path
                     );
                     return;
@@ -1346,370 +1363,408 @@ public static class IndexVerifier
                 {
                     context.Error(
                         "artifact-duplicate",
-                        $"sei '{reference.Sei}' {reference.Version}: duplicate archive path '{name}'",
+                        $"{prefix}: duplicate archive path '{name}'",
                         reference.Path
                     );
                     return;
                 }
 
                 collisions.Add(name);
-            }
 
-            if (collisions.TryFind(out var archiveCollision))
-            {
-                context.Error(
-                    "artifact-path",
-                    artifactCollision(reference, archiveCollision!),
-                    reference.Path
-                );
-                return;
-            }
-
-            var manifests = archive
-                .Entries.Where(entry => ArchiveLimits.NormalizeName(entry.FullName) == "sei.json")
-                .ToList();
-            if (manifests.Count == 0)
-            {
-                context.Error(
-                    "manifest-missing",
-                    $"sei '{reference.Sei}' {reference.Version}: artifact has no root sei.json",
-                    reference.Path
-                );
-                return;
-            }
-
-            if (manifests.Count > 1)
-            {
-                context.Error(
-                    "manifest-duplicate",
-                    $"sei '{reference.Sei}' {reference.Version}: artifact has more than one root sei.json",
-                    reference.Path
-                );
-                return;
-            }
-
-            if (manifests[0].Length > ArchiveLimits.MaxManifestBytes)
-            {
-                context.Error(
-                    "manifest-budget",
-                    $"sei '{reference.Sei}' {reference.Version}: sei.json exceeds the {ArchiveLimits.MaxManifestBytes}-byte limit",
-                    reference.Path
-                );
-                return;
-            }
-
-            SeiManifest? manifest;
-            byte[] manifestBytes;
-            try
-            {
-                using var stream = manifests[0].Open();
-                using var buffer = new MemoryStream();
-                stream.CopyTo(buffer);
-                manifestBytes = buffer.ToArray();
-                manifest = JsonSerializer.Deserialize(
-                    manifestBytes,
-                    SeikoJsonContext.Default.SeiManifest
-                );
-            }
-            catch (JsonException ex)
-            {
-                context.Error(
-                    "manifest-invalid",
-                    $"sei '{reference.Sei}' {reference.Version}: invalid sei.json: {ex.Message}",
-                    reference.Path
-                );
-                return;
-            }
-
-            if (manifest is null)
-            {
-                context.Error(
-                    "manifest-invalid",
-                    $"sei '{reference.Sei}' {reference.Version}: empty sei.json",
-                    reference.Path
-                );
-                return;
-            }
-
-            var prefix = $"sei '{reference.Sei}' {reference.Version}";
-            if (manifest.SchemaVersion is < 2 or > SeiManifest.CurrentSchemaVersion)
-            {
-                context.Error(
-                    "manifest-mismatch",
-                    $"{prefix}: sei.json schemaVersion {manifest.SchemaVersion}",
-                    reference.Path
-                );
-            }
-            else if (!string.Equals(manifest.Name, reference.Sei, StringComparison.Ordinal))
-            {
-                context.Error(
-                    "manifest-mismatch",
-                    $"{prefix}: sei.json declares name '{manifest.Name}'",
-                    reference.Path
-                );
-            }
-            else if (
-                !NuGetVersion.TryParse(manifest.Version, out var manifestVersion)
-                || !manifestVersion.Equals(reference.ParsedVersion)
-            )
-            {
-                context.Error(
-                    "manifest-mismatch",
-                    $"{prefix}: sei.json declares version '{manifest.Version}'",
-                    reference.Path
-                );
-            }
-            else if (manifest.Dependencies is null)
-            {
-                context.Error(
-                    "manifest-mismatch",
-                    $"{prefix}: sei.json has a null dependency list",
-                    reference.Path
-                );
-            }
-            else if (!DependenciesEqual(manifest.Dependencies, reference.Dependencies))
-            {
-                context.Error(
-                    "manifest-mismatch",
-                    $"{prefix}: sei.json dependencies do not match the index",
-                    reference.Path
-                );
-            }
-            else if (
-                manifest.Prerequisites is null
-                || manifest.OptionalPeers is null
-                || manifest.Conflicts is null
-            )
-            {
-                context.Error(
-                    "manifest-mismatch",
-                    $"{prefix}: sei.json has a null relation list",
-                    reference.Path
-                );
-            }
-            else if (
-                !DependenciesEqual(manifest.Prerequisites, reference.Prerequisites)
-                || !DependenciesEqual(manifest.OptionalPeers, reference.OptionalPeers)
-                || !DependenciesEqual(manifest.Conflicts, reference.Conflicts)
-            )
-            {
-                context.Error(
-                    "manifest-mismatch",
-                    $"{prefix}: sei.json relations do not match the index",
-                    reference.Path
-                );
-            }
-            else if (manifest.Artifact is null)
-            {
-                context.Error(
-                    "manifest-mismatch",
-                    $"{prefix}: sei.json has no artifact object",
-                    reference.Path
-                );
-            }
-            else if (
-                !string.Equals(
-                    manifest.Artifact.Rid,
-                    reference.Artifact.Rid,
-                    StringComparison.OrdinalIgnoreCase
-                )
-            )
-            {
-                context.Error(
-                    "manifest-mismatch",
-                    $"{prefix}: sei.json rid does not match the index artifact",
-                    reference.Path
-                );
-            }
-            else if (
-                !DependenciesEqual(manifest.Artifact.Dependencies, reference.Artifact.Dependencies)
-                || !DependenciesEqual(
-                    manifest.Artifact.Prerequisites,
-                    reference.Artifact.Prerequisites
-                )
-                || !DependenciesEqual(
-                    manifest.Artifact.OptionalPeers,
-                    reference.Artifact.OptionalPeers
-                )
-                || !DependenciesEqual(manifest.Artifact.Conflicts, reference.Artifact.Conflicts)
-            )
-            {
-                context.Error(
-                    "manifest-mismatch",
-                    $"{prefix}: sei.json artifact relations do not match the index artifact",
-                    reference.Path
-                );
-            }
-            else if (
-                !string.Equals(
-                    NormalizeLayout(manifest.Artifact.Layout),
-                    NormalizeLayout(reference.Artifact.Layout),
-                    StringComparison.Ordinal
-                )
-            )
-            {
-                context.Error(
-                    "manifest-mismatch",
-                    $"{prefix}: sei.json layout does not match the index artifact",
-                    reference.Path
-                );
-            }
-            else if (!ModesEqual(manifest.Artifact.Modes, reference.Artifact.Modes))
-            {
-                context.Error(
-                    "manifest-mismatch",
-                    $"{prefix}: sei.json modes do not match the index artifact",
-                    reference.Path
-                );
-            }
-            else if (!PreserveEqual(manifest.Artifact.Preserve, reference.Artifact.Preserve))
-            {
-                // A lower manifest cannot just be missing the field: the
-                // index declaring it means the artifact must too (ADR-0045).
-                context.Error(
-                    "manifest-mismatch",
-                    $"{prefix}: sei.json preserve does not match the index artifact",
-                    reference.Path
-                );
-            }
-            else if (
-                !DependencyGroups.Equal(
-                    manifest.Artifact.DependencyGroups,
-                    reference.Artifact.DependencyGroups
-                )
-            )
-            {
-                context.Error(
-                    "manifest-mismatch",
-                    $"{prefix}: sei.json dependencyGroups do not match the index artifact",
-                    reference.Path
-                );
-            }
-
-            // A 3 manifest may carry external payload; validate it here so CI
-            // catches bad URLs, paths and digests without fetching the bytes.
-            if (ExternalFiles.Count(manifest.Artifact) > 0)
-            {
-                if (manifest.SchemaVersion == 2)
+                if (name == "sei.json")
                 {
-                    context.Error(
-                        "manifest-external",
-                        $"{prefix}: external declarations require sei.json schemaVersion 3",
-                        reference.Path
-                    );
-                }
-
-                var declarationsValid = true;
-                try
-                {
-                    ExternalFiles.Validate(manifest.Artifact!, prefix, "manifest-external");
-                }
-                catch (SeikoException ex)
-                {
-                    context.Error("manifest-external", ex.Message, reference.Path);
-                    declarationsValid = false;
-                }
-
-                // External targets must not collide with the archive's own
-                // names under the same folded rules (ADR-0024). The archive
-                // set already has no internal collisions, so a per-target
-                // lookup is enough and stays linear.
-                // A declaration that already failed may carry a target past
-                // the length or depth limit; its per-prefix lookups would then
-                // hash far more than the rejected string is worth, so the
-                // group is skipped once one error is reported.
-                var declared = (manifest.Artifact!.ExternalFiles ?? [])
-                    .Select(file => file.Path)
-                    .Concat(
-                        (manifest.Artifact.ExternalArchives ?? [])
-                            .SelectMany(archive => archive.Members)
-                            .Select(member => member.Path)
-                    );
-                foreach (var target in declarationsValid ? declared : [])
-                {
-                    if (collisions.TryFindCollisionWith(target, out var targetCollision))
+                    manifestCount++;
+                    if (entry.Length > ArchiveLimits.MaxManifestBytes)
                     {
-                        context.Error(
-                            "manifest-external",
-                            targetCollision!.Kind == PathCollisionKind.SamePath
-                                ? $"{prefix}: external target path '{target}' also exists inside the artifact as '{targetCollision.Other}'"
-                                : $"{prefix}: path '{targetCollision.Other}' is both a file and a directory of external target '{target}'",
-                            reference.Path
-                        );
+                        manifestOversize = true;
                     }
-                }
-            }
-
-            if (manifest.Artifact?.Modes is not null)
-            {
-                var deployed = DeployedPaths(manifest, seenNames);
-                foreach (var (file, text) in manifest.Artifact.Modes)
-                {
-                    if (file is null || !deployed.Contains(file))
+                    else if (!manifestOversize && manifestBytes is null)
                     {
-                        context.Error(
-                            "manifest-mode",
-                            $"{prefix}: mode names '{file}', which the artifact does not deploy",
-                            reference.Path
-                        );
-                    }
-                    else if (text is null || !FileModes.TryParse(text, out var value))
-                    {
-                        context.Error(
-                            "manifest-mode",
-                            $"{prefix}: invalid mode '{text}' for {file}",
-                            reference.Path
-                        );
-                    }
-                    else if (FileModes.HasSpecialBits(value))
-                    {
-                        context.Error(
-                            "manifest-mode",
-                            $"{prefix}: mode '{text}' for {file} sets setuid/setgid/sticky",
-                            reference.Path
-                        );
-                    }
-                }
-            }
-
-            // A 3 manifest that writes the field is wrong even when the value
-            // is null: the field itself belongs to 4 (.NET reads null back
-            // exactly like an omitted field, so the raw text decides).
-            var (declaredPreserve, declaredGroups) = ManifestFields.Gated(manifestBytes);
-            if (manifest.SchemaVersion < 4 && declaredPreserve)
-            {
-                context.Error(
-                    "manifest-preserve",
-                    $"{prefix}: preserve requires sei.json schemaVersion 4",
-                    reference.Path
-                );
-            }
-
-            if (manifest.SchemaVersion < 4 && declaredGroups)
-            {
-                context.Error(
-                    "manifest-group",
-                    $"{prefix}: dependencyGroups requires sei.json schemaVersion 4",
-                    reference.Path
-                );
-            }
-
-            if (manifest.Artifact?.Preserve is { } preserve)
-            {
-                var deployed = DeployedPaths(manifest, seenNames);
-                foreach (var file in preserve)
-                {
-                    if (string.IsNullOrEmpty(file) || !deployed.Contains(file))
-                    {
-                        context.Error(
-                            "manifest-preserve",
-                            $"{prefix}: preserve names '{file}', which the artifact does not deploy",
-                            reference.Path
-                        );
+                        manifestBytes = ReadEntryBytes(entry, ArchiveLimits.MaxManifestBytes);
+                        if (manifestBytes is null)
+                        {
+                            manifestOversize = true;
+                        }
                     }
                 }
             }
         }
+        catch (SeikoException ex) when (ex.Code is "checksum" or "io")
+        {
+            context.Error(
+                ex.Code == "checksum" ? "artifact-budget" : "artifact-read",
+                $"{prefix}: {ex.Message}",
+                reference.Path
+            );
+            return;
+        }
+
+        if (collisions.TryFind(out var archiveCollision))
+        {
+            context.Error(
+                "artifact-path",
+                artifactCollision(reference, archiveCollision!),
+                reference.Path
+            );
+            return;
+        }
+
+        if (manifestCount == 0)
+        {
+            context.Error(
+                "manifest-missing",
+                $"{prefix}: artifact has no root sei.json",
+                reference.Path
+            );
+            return;
+        }
+
+        if (manifestCount > 1)
+        {
+            context.Error(
+                "manifest-duplicate",
+                $"{prefix}: artifact has more than one root sei.json",
+                reference.Path
+            );
+            return;
+        }
+
+        if (manifestOversize || manifestBytes is null)
+        {
+            context.Error(
+                "manifest-budget",
+                $"{prefix}: sei.json exceeds the {ArchiveLimits.MaxManifestBytes}-byte limit",
+                reference.Path
+            );
+            return;
+        }
+
+        SeiManifest? manifest;
+        try
+        {
+            manifest = JsonSerializer.Deserialize(
+                manifestBytes,
+                SeikoJsonContext.Default.SeiManifest
+            );
+        }
+        catch (JsonException ex)
+        {
+            context.Error(
+                "manifest-invalid",
+                $"{prefix}: invalid sei.json: {ex.Message}",
+                reference.Path
+            );
+            return;
+        }
+
+        if (manifest is null)
+        {
+            context.Error(
+                "manifest-invalid",
+                $"{prefix}: empty sei.json",
+                reference.Path
+            );
+            return;
+        }
+
+        if (manifest.SchemaVersion is < 2 or > SeiManifest.CurrentSchemaVersion)
+        {
+            context.Error(
+                "manifest-mismatch",
+                $"{prefix}: sei.json schemaVersion {manifest.SchemaVersion}",
+                reference.Path
+            );
+        }
+        else if (!string.Equals(manifest.Name, reference.Sei, StringComparison.Ordinal))
+        {
+            context.Error(
+                "manifest-mismatch",
+                $"{prefix}: sei.json declares name '{manifest.Name}'",
+                reference.Path
+            );
+        }
+        else if (
+            !NuGetVersion.TryParse(manifest.Version, out var manifestVersion)
+            || !manifestVersion.Equals(reference.ParsedVersion)
+        )
+        {
+            context.Error(
+                "manifest-mismatch",
+                $"{prefix}: sei.json declares version '{manifest.Version}'",
+                reference.Path
+            );
+        }
+        else if (manifest.Dependencies is null)
+        {
+            context.Error(
+                "manifest-mismatch",
+                $"{prefix}: sei.json has a null dependency list",
+                reference.Path
+            );
+        }
+        else if (!DependenciesEqual(manifest.Dependencies, reference.Dependencies))
+        {
+            context.Error(
+                "manifest-mismatch",
+                $"{prefix}: sei.json dependencies do not match the index",
+                reference.Path
+            );
+        }
+        else if (
+            manifest.Prerequisites is null
+            || manifest.OptionalPeers is null
+            || manifest.Conflicts is null
+        )
+        {
+            context.Error(
+                "manifest-mismatch",
+                $"{prefix}: sei.json has a null relation list",
+                reference.Path
+            );
+        }
+        else if (
+            !DependenciesEqual(manifest.Prerequisites, reference.Prerequisites)
+            || !DependenciesEqual(manifest.OptionalPeers, reference.OptionalPeers)
+            || !DependenciesEqual(manifest.Conflicts, reference.Conflicts)
+        )
+        {
+            context.Error(
+                "manifest-mismatch",
+                $"{prefix}: sei.json relations do not match the index",
+                reference.Path
+            );
+        }
+        else if (manifest.Artifact is null)
+        {
+            context.Error(
+                "manifest-mismatch",
+                $"{prefix}: sei.json has no artifact object",
+                reference.Path
+            );
+        }
+        else if (
+            !string.Equals(
+                manifest.Artifact.Rid,
+                reference.Artifact.Rid,
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
+        {
+            context.Error(
+                "manifest-mismatch",
+                $"{prefix}: sei.json rid does not match the index artifact",
+                reference.Path
+            );
+        }
+        else if (
+            !DependenciesEqual(manifest.Artifact.Dependencies, reference.Artifact.Dependencies)
+            || !DependenciesEqual(
+                manifest.Artifact.Prerequisites,
+                reference.Artifact.Prerequisites
+            )
+            || !DependenciesEqual(
+                manifest.Artifact.OptionalPeers,
+                reference.Artifact.OptionalPeers
+            )
+            || !DependenciesEqual(manifest.Artifact.Conflicts, reference.Artifact.Conflicts)
+        )
+        {
+            context.Error(
+                "manifest-mismatch",
+                $"{prefix}: sei.json artifact relations do not match the index artifact",
+                reference.Path
+            );
+        }
+        else if (
+            !string.Equals(
+                NormalizeLayout(manifest.Artifact.Layout),
+                NormalizeLayout(reference.Artifact.Layout),
+                StringComparison.Ordinal
+            )
+        )
+        {
+            context.Error(
+                "manifest-mismatch",
+                $"{prefix}: sei.json layout does not match the index artifact",
+                reference.Path
+            );
+        }
+        else if (!ModesEqual(manifest.Artifact.Modes, reference.Artifact.Modes))
+        {
+            context.Error(
+                "manifest-mismatch",
+                $"{prefix}: sei.json modes do not match the index artifact",
+                reference.Path
+            );
+        }
+        else if (!PreserveEqual(manifest.Artifact.Preserve, reference.Artifact.Preserve))
+        {
+            // A lower manifest cannot just be missing the field: the
+            // index declaring it means the artifact must too (ADR-0045).
+            context.Error(
+                "manifest-mismatch",
+                $"{prefix}: sei.json preserve does not match the index artifact",
+                reference.Path
+            );
+        }
+        else if (
+            !DependencyGroups.Equal(
+                manifest.Artifact.DependencyGroups,
+                reference.Artifact.DependencyGroups
+            )
+        )
+        {
+            context.Error(
+                "manifest-mismatch",
+                $"{prefix}: sei.json dependencyGroups do not match the index artifact",
+                reference.Path
+            );
+        }
+
+        // A 3 manifest may carry external payload; validate it here so CI
+        // catches bad URLs, paths and digests without fetching the bytes.
+        if (ExternalFiles.Count(manifest.Artifact) > 0)
+        {
+            if (manifest.SchemaVersion == 2)
+            {
+                context.Error(
+                    "manifest-external",
+                    $"{prefix}: external declarations require sei.json schemaVersion 3",
+                    reference.Path
+                );
+            }
+
+            var declarationsValid = true;
+            try
+            {
+                ExternalFiles.Validate(manifest.Artifact!, prefix, "manifest-external");
+            }
+            catch (SeikoException ex)
+            {
+                context.Error("manifest-external", ex.Message, reference.Path);
+                declarationsValid = false;
+            }
+
+            // External targets must not collide with the archive's own
+            // names under the same folded rules (ADR-0024). The archive
+            // set already has no internal collisions, so a per-target
+            // lookup is enough and stays linear.
+            // A declaration that already failed may carry a target past
+            // the length or depth limit; its per-prefix lookups would then
+            // hash far more than the rejected string is worth, so the
+            // group is skipped once one error is reported.
+            var declared = (manifest.Artifact!.ExternalFiles ?? [])
+                .Select(file => file.Path)
+                .Concat(
+                    (manifest.Artifact.ExternalArchives ?? [])
+                        .SelectMany(archive => archive.Members)
+                        .Select(member => member.Path)
+                );
+            foreach (var target in declarationsValid ? declared : [])
+            {
+                if (collisions.TryFindCollisionWith(target, out var targetCollision))
+                {
+                    context.Error(
+                        "manifest-external",
+                        targetCollision!.Kind == PathCollisionKind.SamePath
+                            ? $"{prefix}: external target path '{target}' also exists inside the artifact as '{targetCollision.Other}'"
+                            : $"{prefix}: path '{targetCollision.Other}' is both a file and a directory of external target '{target}'",
+                        reference.Path
+                    );
+                }
+            }
+        }
+
+        if (manifest.Artifact?.Modes is not null)
+        {
+            var deployed = DeployedPaths(manifest, seenNames);
+            foreach (var (file, text) in manifest.Artifact.Modes)
+            {
+                if (file is null || !deployed.Contains(file))
+                {
+                    context.Error(
+                        "manifest-mode",
+                        $"{prefix}: mode names '{file}', which the artifact does not deploy",
+                        reference.Path
+                    );
+                }
+                else if (text is null || !FileModes.TryParse(text, out var value))
+                {
+                    context.Error(
+                        "manifest-mode",
+                        $"{prefix}: invalid mode '{text}' for {file}",
+                        reference.Path
+                    );
+                }
+                else if (FileModes.HasSpecialBits(value))
+                {
+                    context.Error(
+                        "manifest-mode",
+                        $"{prefix}: mode '{text}' for {file} sets setuid/setgid/sticky",
+                        reference.Path
+                    );
+                }
+            }
+        }
+
+        // A 3 manifest that writes the field is wrong even when the value
+        // is null: the field itself belongs to 4 (.NET reads null back
+        // exactly like an omitted field, so the raw text decides).
+        var (declaredPreserve, declaredGroups) = ManifestFields.Gated(manifestBytes);
+        if (manifest.SchemaVersion < 4 && declaredPreserve)
+        {
+            context.Error(
+                "manifest-preserve",
+                $"{prefix}: preserve requires sei.json schemaVersion 4",
+                reference.Path
+            );
+        }
+
+        if (manifest.SchemaVersion < 4 && declaredGroups)
+        {
+            context.Error(
+                "manifest-group",
+                $"{prefix}: dependencyGroups requires sei.json schemaVersion 4",
+                reference.Path
+            );
+        }
+
+        if (manifest.Artifact?.Preserve is { } preserve)
+        {
+            var deployed = DeployedPaths(manifest, seenNames);
+            foreach (var file in preserve)
+            {
+                if (string.IsNullOrEmpty(file) || !deployed.Contains(file))
+                {
+                    context.Error(
+                        "manifest-preserve",
+                        $"{prefix}: preserve names '{file}', which the artifact does not deploy",
+                        reference.Path
+                    );
+                }
+            }
+        }
+    }
+
+    private static byte[]? ReadEntryBytes(ArtifactArchiveEntry entry, long limit)
+    {
+        using var stream = entry.Open();
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            total += read;
+            if (total > limit)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return buffer.ToArray();
     }
 
     // A mode or preserve entry names a deployed file; an entry that nothing

@@ -41,6 +41,7 @@ internal sealed class ArtifactFixture
     public List<ExternalArchiveFixture> ExternalArchives { get; init; } = [];
     public int ManifestSchemaVersion { get; init; } = SeiManifest.CurrentSchemaVersion;
     public string? OverriddenDigest { get; init; }
+    public string ArchiveFormat { get; init; } = "zip";
 }
 
 internal sealed class VersionFixture
@@ -175,6 +176,68 @@ internal sealed class Fixture : IDisposable
         return buffer.ToArray();
     }
 
+    public static byte[] Compress(byte[] content, string format)
+    {
+        using var buffer = new MemoryStream();
+        switch (format)
+        {
+            case "tar.gz":
+                using (
+                    var gzip = new System.IO.Compression.GZipStream(
+                        buffer,
+                        System.IO.Compression.CompressionLevel.Optimal,
+                        leaveOpen: true
+                    )
+                )
+                {
+                    gzip.Write(content);
+                }
+
+                return buffer.ToArray();
+            case "tar.zlib":
+                using (
+                    var zlib = new System.IO.Compression.ZLibStream(
+                        buffer,
+                        System.IO.Compression.CompressionLevel.Optimal,
+                        leaveOpen: true
+                    )
+                )
+                {
+                    zlib.Write(content);
+                }
+
+                return buffer.ToArray();
+            case "tar.deflate":
+                using (
+                    var deflate = new System.IO.Compression.DeflateStream(
+                        buffer,
+                        System.IO.Compression.CompressionLevel.Optimal,
+                        leaveOpen: true
+                    )
+                )
+                {
+                    deflate.Write(content);
+                }
+
+                return buffer.ToArray();
+            case "tar.brotli":
+                using (
+                    var brotli = new System.IO.Compression.BrotliStream(
+                        buffer,
+                        System.IO.Compression.CompressionLevel.Optimal,
+                        leaveOpen: true
+                    )
+                )
+                {
+                    brotli.Write(content);
+                }
+
+                return buffer.ToArray();
+            default:
+                return content;
+        }
+    }
+
     // Writes a standalone .sei artifact outside any index and returns its path
     // relative to the install root, the form `add` stores (ADR-0044).
     public string WriteOrigin(
@@ -189,7 +252,8 @@ internal sealed class Fixture : IDisposable
         string? fileName = null,
         string? dependencyLevel = null,
         (string Name, string? Version)[]? artifactPrerequisites = null,
-        List<GroupFixture>? groups = null
+        List<GroupFixture>? groups = null,
+        string archiveFormat = "zip"
     )
     {
         var directory = Path.Combine(Root, "dist");
@@ -233,13 +297,30 @@ internal sealed class Fixture : IDisposable
                 DependencyGroups = ToGroups(groups ?? []),
             },
         };
-        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        var manifestBytes = JsonSerializer.SerializeToUtf8Bytes(
+            manifest,
+            SeikoJsonContext.Default.SeiManifest
+        );
+        if (archiveFormat == "tar" || archiveFormat.StartsWith("tar.", StringComparison.Ordinal))
         {
-            AddEntry(
-                zip,
-                "sei.json",
-                JsonSerializer.SerializeToUtf8Bytes(manifest, SeikoJsonContext.Default.SeiManifest)
+            File.WriteAllBytes(
+                path,
+                Compress(
+                    Tar(
+                        new Dictionary<string, byte[]>(StringComparer.Ordinal)
+                        {
+                            ["sei.json"] = manifestBytes,
+                            [file] = Encoding.UTF8.GetBytes(content),
+                        }
+                    ),
+                    archiveFormat
+                )
             );
+        }
+        else
+        {
+            using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+            AddEntry(zip, "sei.json", manifestBytes);
             AddEntry(zip, file, Encoding.UTF8.GetBytes(content));
         }
 
@@ -265,7 +346,8 @@ internal sealed class Fixture : IDisposable
             for (var i = 0; i < version.Artifacts.Count; i++)
             {
                 var artifact = version.Artifacts[i];
-                var zipName = $"{name}-{version.Version}-{_artifactIndex++}.zip";
+                var extension = artifact.ArchiveFormat;
+                var zipName = $"{name}-{version.Version}-{_artifactIndex++}.{extension}";
                 var zipPath = Path.Combine(SourceDirectory, "artifacts", zipName);
                 var manifest = new SeiManifest
                 {
@@ -315,16 +397,33 @@ internal sealed class Fixture : IDisposable
                     },
                 };
 
-                using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+                var manifestBytes = JsonSerializer.SerializeToUtf8Bytes(
+                    manifest,
+                    SeikoJsonContext.Default.SeiManifest
+                );
+                if (
+                    artifact.ArchiveFormat == "tar"
+                    || artifact.ArchiveFormat.StartsWith("tar.", StringComparison.Ordinal)
+                )
                 {
-                    AddEntry(
-                        zip,
-                        "sei.json",
-                        JsonSerializer.SerializeToUtf8Bytes(
-                            manifest,
-                            SeikoJsonContext.Default.SeiManifest
-                        )
+                    var entries = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+                    {
+                        ["sei.json"] = manifestBytes,
+                    };
+                    foreach (var (file, content) in artifact.Files)
+                    {
+                        entries[file] = Encoding.UTF8.GetBytes(content);
+                    }
+
+                    File.WriteAllBytes(
+                        zipPath,
+                        Compress(Tar(entries), artifact.ArchiveFormat)
                     );
+                }
+                else
+                {
+                    using var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create);
+                    AddEntry(zip, "sei.json", manifestBytes);
                     foreach (var (file, content) in artifact.Files)
                     {
                         AddEntry(zip, file, Encoding.UTF8.GetBytes(content));
