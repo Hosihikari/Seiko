@@ -222,19 +222,42 @@ internal sealed class ArtifactArchive : IDisposable
     {
         foreach (var entry in _zip!.Entries)
         {
+            var kind = ArtifactEntryKind.File;
+            try
+            {
+                using var probe = entry.Open();
+            }
+            catch (Exception ex) when (IsDecodeFailure(ex) || ex is NotSupportedException)
+            {
+                kind = ArtifactEntryKind.Unsupported;
+            }
+
             yield return new ArtifactArchiveEntry(
                 entry.FullName,
                 entry.Length,
-                ArtifactEntryKind.File,
-                () => new DecodedStream(entry.Open(), Label)
+                kind,
+                () => OpenZipEntry(entry)
             );
+        }
+    }
+
+    private Stream OpenZipEntry(ZipArchiveEntry entry)
+    {
+        try
+        {
+            return new DecodedStream(entry.Open(), Label);
+        }
+        catch (Exception ex) when (IsDecodeFailure(ex) || ex is NotSupportedException)
+        {
+            throw new SeikoException($"invalid {Label} archive ({ex.Message})", "io", ex);
         }
     }
 
     private IEnumerable<ArtifactArchiveEntry> ReadTar()
     {
         using var decoded = Wrap(_stream, _compression, leaveOpen: true);
-        using var reader = new TarReader(decoded, leaveOpen: true);
+        using var budgeted = new TarBudgetStream(decoded, DecodeLabel);
+        using var reader = new TarReader(budgeted, leaveOpen: true);
         while (true)
         {
             TarEntry? entry;
@@ -254,6 +277,17 @@ internal sealed class ArtifactArchive : IDisposable
             if (entry is null)
             {
                 yield break;
+            }
+
+            if (
+                entry.EntryType
+                is TarEntryType.GlobalExtendedAttributes
+                    or TarEntryType.ExtendedAttributes
+                    or TarEntryType.LongPath
+                    or TarEntryType.LongLink
+            )
+            {
+                continue;
             }
 
             var kind = entry.EntryType switch
@@ -419,6 +453,171 @@ internal sealed class ArtifactArchive : IDisposable
 
             return read;
         }
+    }
+
+    // Tar metadata blocks (PAX x/g, GNU long path/link) are headers too. The
+    // stream parser accounts every header and declared entry size before
+    // TarReader hides or consumes metadata, so all tar budgets cover them.
+    private sealed class TarBudgetStream : Stream
+    {
+        private readonly Stream _inner;
+        private readonly string _label;
+        private readonly byte[] _header = new byte[512];
+        private int _headerOffset;
+        private long _dataBytesRemaining;
+        private bool _ended;
+        private long _entries;
+        private long _declaredTotal;
+
+        public TarBudgetStream(Stream inner, string label)
+        {
+            _inner = inner;
+            _label = label;
+        }
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() { }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var read = _inner.Read(buffer, offset, count);
+            if (read > 0)
+            {
+                Account(buffer.AsSpan(offset, read));
+            }
+
+            return read;
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            var read = _inner.Read(buffer);
+            if (read > 0)
+            {
+                Account(buffer[..read]);
+            }
+
+            return read;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) =>
+            throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) =>
+            throw new NotSupportedException();
+
+        private void Account(ReadOnlySpan<byte> data)
+        {
+            while (!data.IsEmpty && !_ended)
+            {
+                if (_dataBytesRemaining > 0)
+                {
+                    var take = (int)Math.Min(_dataBytesRemaining, data.Length);
+                    _dataBytesRemaining -= take;
+                    data = data[take..];
+                    continue;
+                }
+
+                var headerTake = Math.Min(512 - _headerOffset, data.Length);
+                data[..headerTake].CopyTo(_header.AsSpan(_headerOffset));
+                _headerOffset += headerTake;
+                data = data[headerTake..];
+                if (_headerOffset == 512)
+                {
+                    _headerOffset = 0;
+                    AccountHeader();
+                }
+            }
+        }
+
+        private void AccountHeader()
+        {
+            var allZero = true;
+            foreach (var value in _header)
+            {
+                if (value != 0)
+                {
+                    allZero = false;
+                    break;
+                }
+            }
+
+            if (allZero)
+            {
+                _ended = true;
+                return;
+            }
+
+            var size = ParseSize(_header.AsSpan(124, 12));
+            _entries++;
+            ArchiveLimits.EnsureEntryCount((int)_entries);
+            ArchiveLimits.EnsureEntrySize(size);
+            _declaredTotal += size;
+            ArchiveLimits.EnsureTotal(_declaredTotal);
+            _dataBytesRemaining = ((size + 511) / 512) * 512;
+        }
+
+        private long ParseSize(ReadOnlySpan<byte> field)
+        {
+            if ((field[0] & 0x80) != 0)
+            {
+                var value = (long)(field[0] & 0x7F);
+                for (var index = 1; index < field.Length; index++)
+                {
+                    if (value > (long.MaxValue >> 8))
+                    {
+                        throw InvalidSize();
+                    }
+
+                    value = (value << 8) | field[index];
+                }
+
+                return value;
+            }
+
+            var size = 0L;
+            var digits = 0;
+            foreach (var value in field)
+            {
+                if (value is 0 or (byte)' ')
+                {
+                    continue;
+                }
+
+                if (value < (byte)'0' || value > (byte)'7')
+                {
+                    throw InvalidSize();
+                }
+
+                if (size > (long.MaxValue >> 3))
+                {
+                    throw InvalidSize();
+                }
+
+                size = (size << 3) + (value - (byte)'0');
+                digits++;
+            }
+
+            return digits == 0 ? 0 : size;
+        }
+
+        private SeikoException InvalidSize() =>
+            new($"invalid {_label} archive (invalid entry size)", "io");
     }
 
     // Turns decoder failures (a truncated tar entry, a corrupt zip stream)

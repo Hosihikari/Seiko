@@ -34,6 +34,14 @@ internal static class OriginSnapshot
     public static string Capture(string storeRoot, string name, string sourcePath, string sha256)
     {
         var expected = Hashing.NormalizeSha256(sha256);
+        if (new FileInfo(sourcePath).Length > ArchiveLimits.MaxTotalBytes)
+        {
+            throw new SeikoException(
+                $"artifact is larger than the {ArchiveLimits.MaxTotalBytes}-byte limit",
+                "checksum"
+            );
+        }
+
         var directory = Folder(storeRoot);
         Directory.CreateDirectory(directory);
         var destination = Path.Combine(directory, FileName(name, expected));

@@ -119,6 +119,14 @@ internal sealed class OriginSource : ISeiSource
             );
         }
 
+        if (new FileInfo(sourcePath).Length > ArchiveLimits.MaxTotalBytes)
+        {
+            throw new SeikoException(
+                $"artifact is larger than the {ArchiveLimits.MaxTotalBytes}-byte limit",
+                "checksum"
+            );
+        }
+
         session.Log?.Invoke($"{name}: copying {sourcePath}");
         session.ReportDownloading(name, 0, source.Size);
         File.Copy(sourcePath, destination, overwrite: true);
@@ -717,6 +725,14 @@ internal sealed class OriginSource : ISeiSource
         var manifests = 0;
         foreach (var entry in archive.Entries)
         {
+            if (entry.Kind == ArtifactEntryKind.Unsupported)
+            {
+                throw new SeikoException(
+                    $"{file}: unsupported {archive.Label} entry: {entry.Name}",
+                    "io"
+                );
+            }
+
             if (
                 entry.Kind != ArtifactEntryKind.File
                 || ArchiveLimits.NormalizeName(entry.Name) != "sei.json"
@@ -759,6 +775,14 @@ internal sealed class OriginSource : ISeiSource
                 }
 
                 buffer.Write(chunk, 0, read);
+            }
+
+            if (total != entry.Length)
+            {
+                throw new SeikoException(
+                    $"{file}: truncated {archive.Label} entry: {entry.Name}",
+                    "io"
+                );
             }
 
             bytes = buffer.ToArray();

@@ -1380,7 +1380,11 @@ public static class IndexVerifier
                     }
                     else if (!manifestOversize && manifestBytes is null)
                     {
-                        manifestBytes = ReadEntryBytes(entry, ArchiveLimits.MaxManifestBytes);
+                        manifestBytes = ReadEntryBytes(
+                            entry,
+                            ArchiveLimits.MaxManifestBytes,
+                            archive.Label
+                        );
                         if (manifestBytes is null)
                         {
                             manifestOversize = true;
@@ -1746,7 +1750,7 @@ public static class IndexVerifier
         }
     }
 
-    private static byte[]? ReadEntryBytes(ArtifactArchiveEntry entry, long limit)
+    private static byte[]? ReadEntryBytes(ArtifactArchiveEntry entry, long limit, string label)
     {
         using var stream = entry.Open();
         using var buffer = new MemoryStream();
@@ -1762,6 +1766,11 @@ public static class IndexVerifier
             }
 
             buffer.Write(chunk, 0, read);
+        }
+
+        if (total != entry.Length)
+        {
+            throw new SeikoException($"truncated {label} entry: {entry.Name}", "io");
         }
 
         return buffer.ToArray();
