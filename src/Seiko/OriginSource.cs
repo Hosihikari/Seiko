@@ -8,6 +8,8 @@ namespace Seiko;
 // the reserved `origin` id, so the lock tells them apart by `originPath`.
 internal sealed class OriginSource : ISeiSource
 {
+    private const string OneManifest = "artifact must have exactly one root sei.json";
+
     private readonly Dictionary<string, OriginSpec> _specs;
     private readonly Dictionary<string, string> _preferred = new(StringComparer.Ordinal);
 
@@ -721,6 +723,7 @@ internal sealed class OriginSource : ISeiSource
         using var archive =
             ArtifactArchive.TryOpen(path)
             ?? throw new SeikoException($"{file} is not a tar or zip archive", "io");
+        var formatName = archive.FormatName;
         byte[]? bytes = null;
         var manifests = 0;
         foreach (var entry in archive.Entries)
@@ -728,7 +731,7 @@ internal sealed class OriginSource : ISeiSource
             if (entry.Kind == ArtifactEntryKind.Unsupported)
             {
                 throw new SeikoException(
-                    $"{file}: unsupported {archive.Label} entry: {entry.Name}",
+                    $"{file}: unsupported {formatName} entry: {entry.Name}",
                     "io"
                 );
             }
@@ -744,10 +747,7 @@ internal sealed class OriginSource : ISeiSource
             manifests++;
             if (manifests > 1)
             {
-                throw new SeikoException(
-                    $"{file}: artifact must have exactly one root sei.json",
-                    "io"
-                );
+                throw new SeikoException($"{file}: {OneManifest}", "io");
             }
 
             if (entry.Length > ArchiveLimits.MaxManifestBytes)
@@ -758,39 +758,19 @@ internal sealed class OriginSource : ISeiSource
                 );
             }
 
-            using var stream = entry.Open();
-            using var buffer = new MemoryStream();
-            var chunk = new byte[81920];
-            long total = 0;
-            int read;
-            while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
-            {
-                total += read;
-                if (total > ArchiveLimits.MaxManifestBytes)
-                {
-                    throw new SeikoException(
-                        $"{file}: sei.json exceeds the {ArchiveLimits.MaxManifestBytes}-byte limit",
-                        "checksum"
-                    );
-                }
-
-                buffer.Write(chunk, 0, read);
-            }
-
-            if (total != entry.Length)
+            bytes = entry.ReadBytes(ArchiveLimits.MaxManifestBytes, formatName, file);
+            if (bytes is null)
             {
                 throw new SeikoException(
-                    $"{file}: truncated {archive.Label} entry: {entry.Name}",
-                    "io"
+                    $"{file}: sei.json exceeds the {ArchiveLimits.MaxManifestBytes}-byte limit",
+                    "checksum"
                 );
             }
-
-            bytes = buffer.ToArray();
         }
 
         if (manifests != 1 || bytes is null)
         {
-            throw new SeikoException($"{file}: artifact must have exactly one root sei.json", "io");
+            throw new SeikoException($"{file}: {OneManifest}", "io");
         }
 
         try

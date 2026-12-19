@@ -55,9 +55,7 @@ public sealed class ArtifactArchiveTests
             }
         );
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
-        var artifactPath = Assert.Single(
-            Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts"), "*.tar")
-        );
+        var artifactPath = ArtifactPath(fixture, "*.tar");
         var original = ReadTarEntries(artifactPath);
         var tar = BuildTar(writer =>
         {
@@ -92,18 +90,7 @@ public sealed class ArtifactArchiveTests
             archiveFormat: "tar"
         );
         var full = Path.Combine(fixture.Root, path);
-        var original = ReadTarEntries(full);
-        var tar = BuildTar(writer =>
-        {
-            writer.WriteEntry(
-                new PaxTarEntry(TarEntryType.SymbolicLink, "link") { LinkName = "hello.txt" }
-            );
-            foreach (var (name, data) in original)
-            {
-                WriteTarFile(writer, name, data);
-            }
-        });
-        File.WriteAllBytes(full, tar);
+        File.WriteAllBytes(full, WithTarEntry(full, SymlinkEntry("link", "hello.txt")));
 
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(fixture.Root, Rel(fixture, full), storeRoot: fixture.StoreDirectory)
@@ -131,9 +118,7 @@ public sealed class ArtifactArchiveTests
             }
         );
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
-        var artifactPath = Assert.Single(
-            Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts"), "*.zip")
-        );
+        var artifactPath = ArtifactPath(fixture, "*.zip");
         var bytes = SetZipCompressionMethod(File.ReadAllBytes(artifactPath), entryName, 12);
         ReplaceArtifact(fixture, "hello", "*.zip", bytes);
 
@@ -205,9 +190,7 @@ public sealed class ArtifactArchiveTests
             }
         );
         fixture.WriteConfig("win-x64");
-        var artifactPath = Assert.Single(
-            Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts"), "*.tar")
-        );
+        var artifactPath = ArtifactPath(fixture, "*.tar");
         var manifest = ReadTarEntries(artifactPath).Single(entry => entry.Name == "sei.json");
         var truncated = new byte[512 + manifest.Data.Length];
         RawTarHeader("sei.json", (byte)'0', manifest.Data.Length + 4)
@@ -335,22 +318,12 @@ public sealed class ArtifactArchiveTests
             }
         );
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
-        var artifactPath = Assert.Single(
-            Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts"), "*.tar")
+        var tar = WithTarEntry(
+            ArtifactPath(fixture, "*.tar"),
+            new PaxGlobalExtendedAttributesTarEntry(
+                [new KeyValuePair<string, string>("comment", "global")]
+            )
         );
-        var original = ReadTarEntries(artifactPath);
-        var tar = BuildTar(writer =>
-        {
-            writer.WriteEntry(
-                new PaxGlobalExtendedAttributesTarEntry(
-                    [new KeyValuePair<string, string>("comment", "global")]
-                )
-            );
-            foreach (var (name, data) in original)
-            {
-                WriteTarFile(writer, name, data);
-            }
-        });
         ReplaceArtifact(fixture, "hello", "*.tar", tar);
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
@@ -413,20 +386,10 @@ public sealed class ArtifactArchiveTests
             }
         );
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
-        var artifactPath = Assert.Single(
-            Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts"), "*.tar")
+        var tar = WithTarEntry(
+            ArtifactPath(fixture, "*.tar"),
+            SymlinkEntry("link", "hello.txt")
         );
-        var original = ReadTarEntries(artifactPath);
-        var tar = BuildTar(writer =>
-        {
-            writer.WriteEntry(
-                new PaxTarEntry(TarEntryType.SymbolicLink, "link") { LinkName = "hello.txt" }
-            );
-            foreach (var (name, data) in original)
-            {
-                WriteTarFile(writer, name, data);
-            }
-        });
         ReplaceArtifact(fixture, "hello", "*.tar", tar);
 
         var error = Assert.Throws<SeikoException>(() =>
@@ -457,9 +420,7 @@ public sealed class ArtifactArchiveTests
             }
         );
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
-        var artifactPath = Assert.Single(
-            Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts"), "*.tar")
-        );
+        var artifactPath = ArtifactPath(fixture, "*.tar");
         var bytes = File.ReadAllBytes(artifactPath);
         ReplaceArtifact(fixture, "hello", "*.tar", bytes[..(bytes.Length / 3)]);
 
@@ -514,8 +475,7 @@ public sealed class ArtifactArchiveTests
             }
         );
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
-        var artifacts = Path.Combine(fixture.SourceDirectory, "artifacts");
-        var original = Assert.Single(Directory.GetFiles(artifacts, "*." + format));
+        var original = ArtifactPath(fixture, "*." + format);
         var renamed = Path.ChangeExtension(original, extension);
         File.Move(original, renamed);
         PointArtifactUrl(fixture, "hello", "artifacts/" + Path.GetFileName(renamed));
@@ -598,20 +558,10 @@ public sealed class ArtifactArchiveTests
             }
         );
         fixture.WriteConfig("win-x64");
-        var artifactPath = Assert.Single(
-            Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts"), "*.tar")
+        var tar = WithTarEntry(
+            ArtifactPath(fixture, "*.tar"),
+            SymlinkEntry("link", "hello.txt")
         );
-        var original = ReadTarEntries(artifactPath);
-        var tar = BuildTar(writer =>
-        {
-            writer.WriteEntry(
-                new PaxTarEntry(TarEntryType.SymbolicLink, "link") { LinkName = "hello.txt" }
-            );
-            foreach (var (name, data) in original)
-            {
-                WriteTarFile(writer, name, data);
-            }
-        });
         ReplaceArtifact(fixture, "hello", "*.tar", tar);
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
@@ -639,9 +589,7 @@ public sealed class ArtifactArchiveTests
             }
         );
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
-        var artifactPath = Assert.Single(
-            Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts"), "*.tar")
-        );
+        var artifactPath = ArtifactPath(fixture, "*.tar");
         var original = ReadTarEntries(artifactPath);
         var manifest = original.Single(entry => entry.Name == "sei.json");
         var tar = BuildTar(writer =>
@@ -777,9 +725,7 @@ public sealed class ArtifactArchiveTests
             }
         );
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
-        var artifactPath = Assert.Single(
-            Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts"), "*." + format)
-        );
+        var artifactPath = ArtifactPath(fixture, "*." + format);
         var bytes = File.ReadAllBytes(artifactPath);
         ReplaceArtifact(fixture, "hello", "*." + format, bytes[..(bytes.Length / 2)]);
 
@@ -829,6 +775,27 @@ public sealed class ArtifactArchiveTests
 
     private static string Rel(Fixture fixture, string relative) =>
         Path.GetRelativePath(Directory.GetCurrentDirectory(), Path.Combine(fixture.Root, relative));
+
+    private static string ArtifactPath(Fixture fixture, string pattern) =>
+        Assert.Single(
+            Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts"), pattern)
+        );
+
+    private static TarEntry SymlinkEntry(string name, string target) =>
+        new PaxTarEntry(TarEntryType.SymbolicLink, name) { LinkName = target };
+
+    private static byte[] WithTarEntry(string path, TarEntry entry)
+    {
+        var original = ReadTarEntries(path);
+        return BuildTar(writer =>
+        {
+            writer.WriteEntry(entry);
+            foreach (var (name, data) in original)
+            {
+                WriteTarFile(writer, name, data);
+            }
+        });
+    }
 
     private static byte[] BuildTar(Action<TarWriter> write)
     {
@@ -946,9 +913,7 @@ public sealed class ArtifactArchiveTests
 
     private static void ReplaceArtifact(Fixture fixture, string name, string pattern, byte[] bytes)
     {
-        var path = Assert.Single(
-            Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts"), pattern)
-        );
+        var path = ArtifactPath(fixture, pattern);
         File.WriteAllBytes(path, bytes);
         var index = ReadSei(fixture, name);
         var source = index.Versions[0].Artifacts[0].Source;

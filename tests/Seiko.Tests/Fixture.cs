@@ -159,82 +159,59 @@ internal sealed class Fixture : IDisposable
         return buffer.ToArray();
     }
 
-    public static byte[] Gzip(byte[] content)
+    public static byte[] Gzip(byte[] content) => Compress(content, "tar.gz");
+
+    public static byte[] Compress(byte[] content, string format)
     {
-        using var buffer = new MemoryStream();
-        using (
-            var gzip = new System.IO.Compression.GZipStream(
-                buffer,
-                System.IO.Compression.CompressionLevel.Optimal,
-                leaveOpen: true
-            )
-        )
+        if (format == "tar")
         {
-            gzip.Write(content);
+            return content;
+        }
+
+        using var buffer = new MemoryStream();
+        using (Stream compressor = format switch
+        {
+            "tar.gz" => new GZipStream(buffer, CompressionLevel.Optimal, leaveOpen: true),
+            "tar.zlib" => new ZLibStream(buffer, CompressionLevel.Optimal, leaveOpen: true),
+            "tar.deflate" => new DeflateStream(buffer, CompressionLevel.Optimal, leaveOpen: true),
+            "tar.brotli" => new BrotliStream(buffer, CompressionLevel.Optimal, leaveOpen: true),
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(format),
+                format,
+                "unknown archive format"
+            ),
+        })
+        {
+            compressor.Write(content);
         }
 
         return buffer.ToArray();
     }
 
-    public static byte[] Compress(byte[] content, string format)
+    private static bool IsTar(string format) =>
+        format == "tar" || format.StartsWith("tar.", StringComparison.Ordinal);
+
+    private static void WriteArchive(
+        string path,
+        string format,
+        IReadOnlyDictionary<string, byte[]> entries
+    )
     {
-        using var buffer = new MemoryStream();
-        switch (format)
+        if (IsTar(format))
         {
-            case "tar.gz":
-                using (
-                    var gzip = new System.IO.Compression.GZipStream(
-                        buffer,
-                        System.IO.Compression.CompressionLevel.Optimal,
-                        leaveOpen: true
-                    )
-                )
-                {
-                    gzip.Write(content);
-                }
+            File.WriteAllBytes(path, Compress(Tar(entries), format));
+            return;
+        }
 
-                return buffer.ToArray();
-            case "tar.zlib":
-                using (
-                    var zlib = new System.IO.Compression.ZLibStream(
-                        buffer,
-                        System.IO.Compression.CompressionLevel.Optimal,
-                        leaveOpen: true
-                    )
-                )
-                {
-                    zlib.Write(content);
-                }
+        if (format != "zip")
+        {
+            throw new ArgumentOutOfRangeException(nameof(format), format, "unknown archive format");
+        }
 
-                return buffer.ToArray();
-            case "tar.deflate":
-                using (
-                    var deflate = new System.IO.Compression.DeflateStream(
-                        buffer,
-                        System.IO.Compression.CompressionLevel.Optimal,
-                        leaveOpen: true
-                    )
-                )
-                {
-                    deflate.Write(content);
-                }
-
-                return buffer.ToArray();
-            case "tar.brotli":
-                using (
-                    var brotli = new System.IO.Compression.BrotliStream(
-                        buffer,
-                        System.IO.Compression.CompressionLevel.Optimal,
-                        leaveOpen: true
-                    )
-                )
-                {
-                    brotli.Write(content);
-                }
-
-                return buffer.ToArray();
-            default:
-                return content;
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+        foreach (var (name, content) in entries)
+        {
+            AddEntry(zip, name, content);
         }
     }
 
@@ -301,28 +278,15 @@ internal sealed class Fixture : IDisposable
             manifest,
             SeikoJsonContext.Default.SeiManifest
         );
-        if (archiveFormat == "tar" || archiveFormat.StartsWith("tar.", StringComparison.Ordinal))
-        {
-            File.WriteAllBytes(
-                path,
-                Compress(
-                    Tar(
-                        new Dictionary<string, byte[]>(StringComparer.Ordinal)
-                        {
-                            ["sei.json"] = manifestBytes,
-                            [file] = Encoding.UTF8.GetBytes(content),
-                        }
-                    ),
-                    archiveFormat
-                )
-            );
-        }
-        else
-        {
-            using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
-            AddEntry(zip, "sei.json", manifestBytes);
-            AddEntry(zip, file, Encoding.UTF8.GetBytes(content));
-        }
+        WriteArchive(
+            path,
+            archiveFormat,
+            new Dictionary<string, byte[]>(StringComparer.Ordinal)
+            {
+                ["sei.json"] = manifestBytes,
+                [file] = Encoding.UTF8.GetBytes(content),
+            }
+        );
 
         return "dist/" + (fileName ?? name + ".sei");
     }
@@ -401,34 +365,16 @@ internal sealed class Fixture : IDisposable
                     manifest,
                     SeikoJsonContext.Default.SeiManifest
                 );
-                if (
-                    artifact.ArchiveFormat == "tar"
-                    || artifact.ArchiveFormat.StartsWith("tar.", StringComparison.Ordinal)
-                )
+                var entries = new Dictionary<string, byte[]>(StringComparer.Ordinal)
                 {
-                    var entries = new Dictionary<string, byte[]>(StringComparer.Ordinal)
-                    {
-                        ["sei.json"] = manifestBytes,
-                    };
-                    foreach (var (file, content) in artifact.Files)
-                    {
-                        entries[file] = Encoding.UTF8.GetBytes(content);
-                    }
+                    ["sei.json"] = manifestBytes,
+                };
+                foreach (var (file, content) in artifact.Files)
+                {
+                    entries[file] = Encoding.UTF8.GetBytes(content);
+                }
 
-                    File.WriteAllBytes(
-                        zipPath,
-                        Compress(Tar(entries), artifact.ArchiveFormat)
-                    );
-                }
-                else
-                {
-                    using var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create);
-                    AddEntry(zip, "sei.json", manifestBytes);
-                    foreach (var (file, content) in artifact.Files)
-                    {
-                        AddEntry(zip, file, Encoding.UTF8.GetBytes(content));
-                    }
-                }
+                WriteArchive(zipPath, artifact.ArchiveFormat, entries);
 
                 var info = new FileInfo(zipPath);
                 artifacts.Add(

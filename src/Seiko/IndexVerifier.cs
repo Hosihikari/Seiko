@@ -1282,6 +1282,7 @@ public static class IndexVerifier
         }
 
         var declaredTotal = 0L;
+        var formatName = archive.FormatName;
         var seenNames = new HashSet<string>(StringComparer.Ordinal);
         var collisions = new PathCollisions();
         var entryCount = 0;
@@ -1380,10 +1381,9 @@ public static class IndexVerifier
                     }
                     else if (!manifestOversize && manifestBytes is null)
                     {
-                        manifestBytes = ReadEntryBytes(
-                            entry,
+                        manifestBytes = entry.ReadBytes(
                             ArchiveLimits.MaxManifestBytes,
-                            archive.Label
+                            formatName
                         );
                         if (manifestBytes is null)
                         {
@@ -1748,32 +1748,6 @@ public static class IndexVerifier
                 }
             }
         }
-    }
-
-    private static byte[]? ReadEntryBytes(ArtifactArchiveEntry entry, long limit, string label)
-    {
-        using var stream = entry.Open();
-        using var buffer = new MemoryStream();
-        var chunk = new byte[81920];
-        long total = 0;
-        int read;
-        while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
-        {
-            total += read;
-            if (total > limit)
-            {
-                return null;
-            }
-
-            buffer.Write(chunk, 0, read);
-        }
-
-        if (total != entry.Length)
-        {
-            throw new SeikoException($"truncated {label} entry: {entry.Name}", "io");
-        }
-
-        return buffer.ToArray();
     }
 
     // A mode or preserve entry names a deployed file; an entry that nothing

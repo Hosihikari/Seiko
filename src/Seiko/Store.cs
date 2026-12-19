@@ -481,7 +481,7 @@ public sealed class Store
                 $"{Path.GetFileName(artifactPath)} is not a tar or zip archive",
                 "io"
             );
-        var label = archive.Label;
+        var label = archive.FormatName;
         var digests = new List<StoreFileDigest>();
         var seenManifest = false;
         var seenNames = new HashSet<string>(StringComparer.Ordinal);
@@ -555,7 +555,6 @@ public sealed class Store
             ArchiveLimits.EnsureTotal(declaredTotal);
 
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            using var input = entry.Open();
             using var output = new FileStream(
                 destination,
                 FileMode.CreateNew,
@@ -563,18 +562,16 @@ public sealed class Store
                 FileShare.None
             );
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[81920];
             long size = 0;
-            int read;
-            while ((read = input.Read(buffer)) > 0)
+            entry.ReadChunks((buffer, offset, count) =>
             {
-                output.Write(buffer, 0, read);
-                hash.AppendData(buffer, 0, read);
-                size += read;
+                output.Write(buffer, offset, count);
+                hash.AppendData(buffer, offset, count);
+                size += count;
                 ArchiveLimits.EnsureEntrySize(size);
-                writtenTotal += read;
+                writtenTotal += count;
                 ArchiveLimits.EnsureTotal(writtenTotal);
-            }
+            });
 
             if (size != entry.Length)
             {
