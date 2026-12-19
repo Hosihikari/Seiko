@@ -534,6 +534,15 @@ internal sealed class ArtifactArchive : IDisposable
         private bool _ended;
         private long _entries;
         private long _declaredTotal;
+        private long? _pendingSize;
+        private long _paxBytesRemaining;
+        private long _paxRecordRemaining;
+        private long _paxLength;
+        private int _paxLengthDigits;
+        private int _paxKeyMatch;
+        private bool _paxInValue;
+        private bool _paxValueValid;
+        private long _paxSize;
 
         public TarBudgetStream(Stream inner, string label)
             : base(inner, leaveOpen: true)
@@ -570,6 +579,13 @@ internal sealed class ArtifactArchive : IDisposable
                 if (_dataBytesRemaining > 0)
                 {
                     var take = (int)Math.Min(_dataBytesRemaining, data.Length);
+                    if (_paxBytesRemaining > 0)
+                    {
+                        var paxTake = (int)Math.Min(take, _paxBytesRemaining);
+                        ParsePax(data[..paxTake]);
+                        _paxBytesRemaining = Math.Max(0, _paxBytesRemaining - paxTake);
+                    }
+
                     _dataBytesRemaining -= take;
                     data = data[take..];
                     continue;
@@ -605,13 +621,140 @@ internal sealed class ArtifactArchive : IDisposable
                 return;
             }
 
+            var typeFlag = _header[156];
             var size = ParseSize(_header.AsSpan(124, 12));
+            if (_pendingSize is { } overridden)
+            {
+                size = overridden;
+                _pendingSize = null;
+            }
+
             _entries++;
             ArchiveLimits.EnsureEntryCount((int)_entries);
             ArchiveLimits.EnsureEntrySize(size);
             _declaredTotal += size;
             ArchiveLimits.EnsureTotal(_declaredTotal);
             _dataBytesRemaining = ((size + 511) / 512) * 512;
+            if (typeFlag == (byte)'x')
+            {
+                StartPax(size);
+            }
+        }
+
+        // A PAX extended header ('x') may carry "size=<decimal>", which
+        // TarReader applies to the next entry instead of the ustar size field.
+        // The records are parsed as they stream past so the budget uses the
+        // same effective size TarReader will read.
+        private void StartPax(long size)
+        {
+            _paxBytesRemaining = size;
+            _paxRecordRemaining = 0;
+            _paxLength = 0;
+            _paxLengthDigits = 0;
+            _paxKeyMatch = 0;
+            _paxInValue = false;
+            _paxValueValid = false;
+            _paxSize = 0;
+        }
+
+        private void ParsePax(ReadOnlySpan<byte> data)
+        {
+            foreach (var value in data)
+            {
+                if (_paxRecordRemaining == 0)
+                {
+                    if (value is >= (byte)'0' and <= (byte)'9')
+                    {
+                        if (_paxLength > (long.MaxValue - (value - (byte)'0')) / 10)
+                        {
+                            AbortPax();
+                            return;
+                        }
+
+                        _paxLength = _paxLength * 10 + (value - (byte)'0');
+                        _paxLengthDigits++;
+                    }
+                    else if (value == (byte)' ' && _paxLengthDigits > 0)
+                    {
+                        var record = _paxLength - _paxLengthDigits - 1;
+                        if (record <= 0)
+                        {
+                            AbortPax();
+                            return;
+                        }
+
+                        _paxRecordRemaining = record;
+                        _paxLength = 0;
+                        _paxLengthDigits = 0;
+                        _paxKeyMatch = 0;
+                        _paxInValue = false;
+                        _paxValueValid = false;
+                        _paxSize = 0;
+                    }
+                    else
+                    {
+                        AbortPax();
+                        return;
+                    }
+
+                    continue;
+                }
+
+                if (!_paxInValue)
+                {
+                    if (value == (byte)'=')
+                    {
+                        _paxInValue = true;
+                        _paxValueValid = _paxKeyMatch == 4;
+                        _paxSize = 0;
+                    }
+                    else if (_paxKeyMatch >= 0)
+                    {
+                        if (_paxKeyMatch < 4 && value == "size"u8[_paxKeyMatch])
+                        {
+                            _paxKeyMatch++;
+                        }
+                        else
+                        {
+                            _paxKeyMatch = -1;
+                        }
+                    }
+                }
+                else if (value == (byte)'\n' && _paxRecordRemaining == 1)
+                {
+                    if (_paxValueValid)
+                    {
+                        _pendingSize = _paxSize;
+                    }
+                }
+                else if (_paxValueValid)
+                {
+                    if (value is >= (byte)'0' and <= (byte)'9')
+                    {
+                        var digit = value - (byte)'0';
+                        if (_paxSize > (long.MaxValue - digit) / 10)
+                        {
+                            _paxValueValid = false;
+                        }
+                        else
+                        {
+                            _paxSize = _paxSize * 10 + digit;
+                        }
+                    }
+                    else
+                    {
+                        _paxValueValid = false;
+                    }
+                }
+
+                _paxRecordRemaining--;
+            }
+        }
+
+        private void AbortPax()
+        {
+            _paxBytesRemaining = 0;
+            _paxRecordRemaining = 0;
         }
 
         private long ParseSize(ReadOnlySpan<byte> field)

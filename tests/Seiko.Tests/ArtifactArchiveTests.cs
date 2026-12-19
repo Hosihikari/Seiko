@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Formats.Tar;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Xunit;
@@ -254,12 +255,42 @@ public sealed class ArtifactArchiveTests
             stream.SetLength(ArchiveLimits.MaxTotalBytes + 1);
         }
 
+        var preview = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Add(
+                fixture.Root,
+                Rel(fixture, full),
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true
+            )
+        );
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(fixture.Root, Rel(fixture, full), storeRoot: fixture.StoreDirectory)
         );
 
+        Assert.Equal("checksum", preview.Code);
         Assert.Equal("checksum", error.Code);
+        Assert.Contains("larger than", preview.Message, StringComparison.Ordinal);
         Assert.Contains("larger than", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Add_DryRunAcceptsAZipOriginWithUnsupportedPayloadCompression()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "hi");
+        var full = Path.Combine(fixture.Root, path);
+        File.WriteAllBytes(
+            full,
+            SetZipCompressionMethod(File.ReadAllBytes(full), "hello.txt", 12)
+        );
+
+        new SeikoClient().Add(
+            fixture.Root,
+            Rel(fixture, full),
+            storeRoot: fixture.StoreDirectory,
+            dryRun: true
+        );
     }
 
     [Fact]
@@ -331,6 +362,68 @@ public sealed class ArtifactArchiveTests
 
         Assert.Empty(result.Findings);
         Assert.Equal("hello", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+    }
+
+    [Fact]
+    public void Sync_InstallsATarWithPaxSizeOverride()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        ArchiveFormat = "tar",
+                        Files = { ["hello.txt"] = "hello" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var manifest = ReadTarEntries(ArtifactPath(fixture, "*.tar"))
+            .Single(entry => entry.Name == "sei.json");
+        var content = new string('a', 1000);
+        ReplaceArtifact(
+            fixture,
+            "hello",
+            "*.tar",
+            TarWithPaxSizeOverride(manifest.Data, "hello.txt", Encoding.UTF8.GetBytes(content))
+        );
+
+        var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
+        new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Empty(result.Findings);
+        Assert.Equal(content, File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+    }
+
+    [Fact]
+    public void Add_AcceptsATarWithPaxSizeOverride()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var path = fixture.WriteOrigin(
+            "hello",
+            "1.0.0",
+            "hello.txt",
+            "hi",
+            archiveFormat: "tar"
+        );
+        var full = Path.Combine(fixture.Root, path);
+        var manifest = ReadTarEntries(full).Single(entry => entry.Name == "sei.json");
+        var content = new string('a', 1000);
+        File.WriteAllBytes(
+            full,
+            TarWithPaxSizeOverride(manifest.Data, "hello.txt", Encoding.UTF8.GetBytes(content))
+        );
+
+        new SeikoClient().Add(fixture.Root, Rel(fixture, full), storeRoot: fixture.StoreDirectory);
+
+        Assert.Equal(content, File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
     }
 
     [Fact]
@@ -795,6 +888,67 @@ public sealed class ArtifactArchiveTests
                 WriteTarFile(writer, name, data);
             }
         });
+    }
+
+    private static byte[] TarWithPaxSizeOverride(byte[] manifest, string name, byte[] data)
+    {
+        using var buffer = new MemoryStream();
+        WriteRawTarEntry(buffer, "sei.json", (byte)'0', manifest);
+        var records = PaxRecords(
+            ("comment", "pax override"),
+            ("size", data.Length.ToString(CultureInfo.InvariantCulture))
+        );
+        WriteRawTarEntry(buffer, "PaxHeaders/" + name, (byte)'x', records);
+        WriteRawTarEntry(
+            buffer,
+            name,
+            (byte)'0',
+            data,
+            headerSize: 0,
+            paddedSize: data.Length
+        );
+        buffer.Write(new byte[1024]);
+        return buffer.ToArray();
+    }
+
+    private static byte[] PaxRecords(params (string Key, string Value)[] records)
+    {
+        using var buffer = new MemoryStream();
+        foreach (var (key, value) in records)
+        {
+            var body = $"{key}={value}\n";
+            var length = body.Length + 2;
+            while (true)
+            {
+                var candidate =
+                    length.ToString(CultureInfo.InvariantCulture).Length + 1 + body.Length;
+                if (candidate == length)
+                {
+                    break;
+                }
+
+                length = candidate;
+            }
+
+            buffer.Write(Encoding.ASCII.GetBytes($"{length} {body}"));
+        }
+
+        return buffer.ToArray();
+    }
+
+    private static void WriteRawTarEntry(
+        Stream output,
+        string name,
+        byte typeFlag,
+        byte[] data,
+        long? headerSize = null,
+        long? paddedSize = null
+    )
+    {
+        output.Write(RawTarHeader(name, typeFlag, headerSize ?? data.Length));
+        output.Write(data);
+        var size = paddedSize ?? data.Length;
+        output.Write(new byte[(int)((512 - size % 512) % 512)]);
     }
 
     private static byte[] BuildTar(Action<TarWriter> write)

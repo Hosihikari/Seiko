@@ -1266,6 +1266,7 @@ public sealed class SeikoClient
                     var full = OriginPaths.Resolve(stored, root);
                     if (File.Exists(full))
                     {
+                        ArchiveLimits.EnsureInputSize(new FileInfo(full).Length);
                         OriginSnapshot.Capture(
                             storePath,
                             origin.Name,

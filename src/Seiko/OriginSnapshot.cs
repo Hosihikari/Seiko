@@ -29,18 +29,40 @@ internal static class OriginSnapshot
     public static string FileName(string name, string sha256) =>
         $"{name}-{Hashing.NormalizeSha256(sha256)}.sei";
 
+    // A local copy counts the bytes it writes, because the source can grow
+    // after the pre-copy size check (ADR-0024 input budget).
+    public static void CopyBounded(string sourcePath, string destinationPath)
+    {
+        ArchiveLimits.EnsureInputSize(new FileInfo(sourcePath).Length);
+        using var source = new FileStream(
+            sourcePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read
+        );
+        using var destination = new FileStream(
+            destinationPath,
+            FileMode.Create,
+            FileAccess.Write,
+            FileShare.None
+        );
+        var buffer = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = source.Read(buffer)) > 0)
+        {
+            total += read;
+            ArchiveLimits.EnsureInputSize(total);
+            destination.Write(buffer, 0, read);
+        }
+    }
+
     // Returns the stored snapshot path, copying the source when it is not
     // already there. The digest is verified before the copy is published.
     public static string Capture(string storeRoot, string name, string sourcePath, string sha256)
     {
         var expected = Hashing.NormalizeSha256(sha256);
-        if (new FileInfo(sourcePath).Length > ArchiveLimits.MaxTotalBytes)
-        {
-            throw new SeikoException(
-                $"artifact is larger than the {ArchiveLimits.MaxTotalBytes}-byte limit",
-                "checksum"
-            );
-        }
+        ArchiveLimits.EnsureInputSize(new FileInfo(sourcePath).Length);
 
         var directory = Folder(storeRoot);
         Directory.CreateDirectory(directory);
@@ -56,7 +78,7 @@ internal static class OriginSnapshot
         var temp = destination + TempSuffix + Guid.NewGuid().ToString("N");
         try
         {
-            File.Copy(sourcePath, temp, overwrite: true);
+            CopyBounded(sourcePath, temp);
             var actual = Hashing.Sha256File(temp);
             if (!actual.Equals(expected, StringComparison.Ordinal))
             {

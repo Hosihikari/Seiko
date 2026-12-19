@@ -52,4 +52,15 @@ internal static class ArchiveLimits
             throw new SeikoException($"artifact expands beyond {MaxTotalBytes} bytes", "checksum");
         }
     }
+
+    public static void EnsureInputSize(long size)
+    {
+        if (size > MaxTotalBytes)
+        {
+            throw new SeikoException(
+                $"artifact is larger than the {MaxTotalBytes}-byte limit",
+                "checksum"
+            );
+        }
+    }
 }

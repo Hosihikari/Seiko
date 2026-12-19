@@ -121,17 +121,11 @@ internal sealed class OriginSource : ISeiSource
             );
         }
 
-        if (new FileInfo(sourcePath).Length > ArchiveLimits.MaxTotalBytes)
-        {
-            throw new SeikoException(
-                $"artifact is larger than the {ArchiveLimits.MaxTotalBytes}-byte limit",
-                "checksum"
-            );
-        }
+        ArchiveLimits.EnsureInputSize(new FileInfo(sourcePath).Length);
 
         session.Log?.Invoke($"{name}: copying {sourcePath}");
         session.ReportDownloading(name, 0, source.Size);
-        File.Copy(sourcePath, destination, overwrite: true);
+        OriginSnapshot.CopyBounded(sourcePath, destination);
         session.ReportDownloading(name, source.Size, source.Size);
         return Task.CompletedTask;
     }
@@ -313,6 +307,7 @@ internal sealed class OriginSource : ISeiSource
         var path = OriginPaths.Resolve(stored, Root);
         if (File.Exists(path))
         {
+            ArchiveLimits.EnsureInputSize(new FileInfo(path).Length);
             var actual = Hashing.Sha256File(path);
             if (string.Equals(actual, digest, StringComparison.Ordinal))
             {
@@ -396,6 +391,7 @@ internal sealed class OriginSource : ISeiSource
             }
 
             var artifact = manifest.Artifact!;
+            ArchiveLimits.EnsureInputSize(new FileInfo(path).Length);
             artifacts.Add(
                 new ArtifactEntry
                 {
@@ -719,6 +715,7 @@ internal sealed class OriginSource : ISeiSource
     // not to the package (ADR-0024 limits the manifest read on its own).
     private static ManifestHeader? ReadManifestHeader(string path)
     {
+        ArchiveLimits.EnsureInputSize(new FileInfo(path).Length);
         var file = Path.GetFileName(path);
         using var archive =
             ArtifactArchive.TryOpen(path)
@@ -728,7 +725,7 @@ internal sealed class OriginSource : ISeiSource
         var manifests = 0;
         foreach (var entry in archive.Entries)
         {
-            if (entry.Kind == ArtifactEntryKind.Unsupported)
+            if (entry.Kind == ArtifactEntryKind.Unsupported && formatName == "tar")
             {
                 throw new SeikoException(
                     $"{file}: unsupported {formatName} entry: {entry.Name}",
@@ -737,7 +734,7 @@ internal sealed class OriginSource : ISeiSource
             }
 
             if (
-                entry.Kind != ArtifactEntryKind.File
+                entry.Kind == ArtifactEntryKind.Directory
                 || ArchiveLimits.NormalizeName(entry.Name) != "sei.json"
             )
             {
