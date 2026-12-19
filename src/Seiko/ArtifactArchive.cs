@@ -11,18 +11,13 @@ internal enum ArtifactEntryKind
 }
 
 // One archive entry as the caller sees it. For tar the entry stream is only
-// valid until the enumerator advances, so Open() must be consumed inside the
+// valid until the enumerator advances, so entry data must be read inside the
 // loop body before the next entry is requested.
 internal sealed class ArtifactArchiveEntry
 {
     private readonly Func<Stream> _open;
 
-    public ArtifactArchiveEntry(
-        string name,
-        long length,
-        ArtifactEntryKind kind,
-        Func<Stream> open
-    )
+    public ArtifactArchiveEntry(string name, long length, ArtifactEntryKind kind, Func<Stream> open)
     {
         Name = name;
         Length = length;
@@ -37,10 +32,9 @@ internal sealed class ArtifactArchiveEntry
     public ArtifactEntryKind Kind { get; }
 
     public bool IsRootManifest =>
-        Kind != ArtifactEntryKind.Directory
-        && ArchiveLimits.NormalizeName(Name) == "sei.json";
+        Kind != ArtifactEntryKind.Directory && ArchiveLimits.NormalizeName(Name) == "sei.json";
 
-    public Stream Open() => _open();
+    private Stream Open() => _open();
 
     // Reads the whole entry into memory; returns null when the stream grows
     // past limit. prefix, when given, prefixes the truncated-entry error.
@@ -54,20 +48,17 @@ internal sealed class ArtifactArchiveEntry
         using var stream = Open();
         using var buffer = new MemoryStream();
         long total = 0;
-        var complete = ReadChunks(
-            stream,
-            (chunk, offset, count) =>
+        var complete = ReadChunks(stream, (chunk, offset, count) =>
+        {
+            total += count;
+            if (total > limit)
             {
-                total += count;
-                if (total > limit)
-                {
-                    return false;
-                }
-
-                buffer.Write(chunk, offset, count);
-                return true;
+                return false;
             }
-        );
+
+            buffer.Write(chunk, offset, count);
+            return true;
+        });
         if (!complete)
         {
             return null;
@@ -87,14 +78,11 @@ internal sealed class ArtifactArchiveEntry
     public void ReadChunks(Action<byte[], int, int> consume)
     {
         using var stream = Open();
-        ReadChunks(
-            stream,
-            (chunk, offset, count) =>
-            {
-                consume(chunk, offset, count);
-                return true;
-            }
-        );
+        ReadChunks(stream, (chunk, offset, count) =>
+        {
+            consume(chunk, offset, count);
+            return true;
+        });
     }
 
     private static bool ReadChunks(Stream stream, Func<byte[], int, int, bool> consume)
@@ -110,6 +98,63 @@ internal sealed class ArtifactArchiveEntry
         }
 
         return true;
+    }
+}
+
+internal enum ArtifactEntryStatus
+{
+    Accepted,
+    Skipped,
+    Unsupported,
+    TooLongOrDeep,
+    Traversal,
+    Unsafe,
+    Duplicate,
+}
+
+// Shared payload-entry rules: kind gating, normalized path limits, traversal,
+// and duplicate names. Callers decide how to report each status.
+internal sealed class ArtifactEntryValidator
+{
+    private readonly HashSet<string> _seenNames = new(StringComparer.Ordinal);
+
+    public IReadOnlySet<string> SeenNames => _seenNames;
+
+    public ArtifactEntryStatus Check(ArtifactArchiveEntry entry, out string name)
+    {
+        name = "";
+        if (entry.Kind == ArtifactEntryKind.Unsupported)
+        {
+            return ArtifactEntryStatus.Unsupported;
+        }
+
+        if (entry.Kind == ArtifactEntryKind.Directory)
+        {
+            return ArtifactEntryStatus.Skipped;
+        }
+
+        name = ArchiveLimits.NormalizeName(entry.Name);
+        if (name.Length == 0)
+        {
+            return ArtifactEntryStatus.Skipped;
+        }
+
+        if (ArchiveLimits.ExceedsEntryNameLimits(name))
+        {
+            return ArtifactEntryStatus.TooLongOrDeep;
+        }
+
+        if (name.Split('/').Any(segment => segment == ".."))
+        {
+            return ArtifactEntryStatus.Traversal;
+        }
+
+        if (!StoreDigests.IsSafeRelativePath(name))
+        {
+            return ArtifactEntryStatus.Unsafe;
+        }
+
+        return _seenNames.Add(name) ? ArtifactEntryStatus.Accepted : ArtifactEntryStatus.Duplicate;
     }
 }
 
@@ -136,34 +181,18 @@ internal sealed class ArtifactArchive : IDisposable
     > Decoders = new()
     {
         [TarCompression.None] = ("tar", source => source),
-        [TarCompression.GZip] = (
-            "gzip",
-            source =>
-                new BoundedStream(
-                    new GZipStream(source, CompressionMode.Decompress, leaveOpen: true)
-                )
-        ),
-        [TarCompression.ZLib] = (
-            "zlib",
-            source =>
-                new BoundedStream(
-                    new ZLibStream(source, CompressionMode.Decompress, leaveOpen: true)
-                )
-        ),
-        [TarCompression.Deflate] = (
-            "deflate",
-            source =>
-                new BoundedStream(
-                    new DeflateStream(source, CompressionMode.Decompress, leaveOpen: true)
-                )
-        ),
-        [TarCompression.Brotli] = (
-            "brotli",
-            source =>
-                new BoundedStream(
-                    new BrotliStream(source, CompressionMode.Decompress, leaveOpen: true)
-                )
-        ),
+        [TarCompression.GZip] = ("gzip", source => new BoundedStream(
+            new GZipStream(source, CompressionMode.Decompress, leaveOpen: true)
+        )),
+        [TarCompression.ZLib] = ("zlib", source => new BoundedStream(
+            new ZLibStream(source, CompressionMode.Decompress, leaveOpen: true)
+        )),
+        [TarCompression.Deflate] = ("deflate", source => new BoundedStream(
+            new DeflateStream(source, CompressionMode.Decompress, leaveOpen: true)
+        )),
+        [TarCompression.Brotli] = ("brotli", source => new BoundedStream(
+            new BrotliStream(source, CompressionMode.Decompress, leaveOpen: true)
+        )),
     };
 
     private static readonly TarCompression[] MagiclessProbes =
@@ -183,12 +212,13 @@ internal sealed class ArtifactArchive : IDisposable
         _compression = compression;
     }
 
-    public string FormatName => _zip is not null ? "zip" : "tar";
+    public bool IsTar => _zip is null;
+
+    public string FormatName => IsTar ? "tar" : "zip";
 
     private string CompressionLabel => Decoders[_compression].Label;
 
-    public IEnumerable<ArtifactArchiveEntry> Entries =>
-        _zip is not null ? ReadZip() : ReadTar();
+    public IEnumerable<ArtifactArchiveEntry> Entries => _zip is not null ? ReadZip() : ReadTar();
 
     // Returns null when the file is neither a tar nor a zip; unreadable files
     // still surface their IO error to the caller.
@@ -269,12 +299,7 @@ internal sealed class ArtifactArchive : IDisposable
     {
         try
         {
-            using var source = new FileStream(
-                path,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.Read
-            );
+            using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var decoded = Wrap(source, compression);
             Span<byte> header = stackalloc byte[512];
             var total = 0;
@@ -326,11 +351,8 @@ internal sealed class ArtifactArchive : IDisposable
                 kind = ArtifactEntryKind.Unsupported;
             }
 
-            yield return new ArtifactArchiveEntry(
-                entry.FullName,
-                entry.Length,
-                kind,
-                () => OpenZipEntry(entry)
+            yield return new ArtifactArchiveEntry(entry.FullName, entry.Length, kind, () =>
+                OpenZipEntry(entry)
             );
         }
     }
@@ -402,11 +424,8 @@ internal sealed class ArtifactArchive : IDisposable
             }
 
             var compressionLabel = CompressionLabel;
-            yield return new ArtifactArchiveEntry(
-                entry.Name,
-                entry.Length,
-                kind,
-                () => data is null ? Stream.Null : new DecodedStream(data, compressionLabel)
+            yield return new ArtifactArchiveEntry(entry.Name, entry.Length, kind, () =>
+                data is null ? Stream.Null : new DecodedStream(data, compressionLabel)
             );
         }
     }
@@ -509,9 +528,10 @@ internal sealed class ArtifactArchive : IDisposable
             set => throw new NotSupportedException();
         }
 
-        public override void Flush()
-        {
-        }
+        public override void Flush() { }
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            Read(buffer.AsSpan(offset, count));
 
         public override long Seek(long offset, SeekOrigin origin) =>
             throw new NotSupportedException();
@@ -541,12 +561,7 @@ internal sealed class ArtifactArchive : IDisposable
         private long _total;
 
         public BoundedStream(Stream inner)
-            : base(inner)
-        {
-        }
-
-        public override int Read(byte[] buffer, int offset, int count) =>
-            Count(Inner.Read(buffer, offset, count));
+            : base(inner) { }
 
         public override int Read(Span<byte> buffer) => Count(Inner.Read(buffer));
 
@@ -588,17 +603,6 @@ internal sealed class ArtifactArchive : IDisposable
             : base(inner, leaveOpen: true)
         {
             _label = label;
-        }
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            var read = Inner.Read(buffer, offset, count);
-            if (read > 0)
-            {
-                Account(buffer.AsSpan(offset, read));
-            }
-
-            return read;
         }
 
         public override int Read(Span<byte> buffer)
@@ -848,9 +852,6 @@ internal sealed class ArtifactArchive : IDisposable
         {
             _label = label;
         }
-
-        public override int Read(byte[] buffer, int offset, int count) =>
-            Read(buffer.AsSpan(offset, count));
 
         public override int Read(Span<byte> buffer)
         {

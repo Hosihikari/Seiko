@@ -14,19 +14,47 @@ public enum ArtifactFormat
     TarBrotli,
 }
 
-internal static class ArtifactFormatExtensions
+internal sealed record ArtifactFormatInfo(
+    string Extension,
+    bool IsZip,
+    Func<Stream, Stream>? Encoder = null
+);
+
+internal static class ArtifactFormats
 {
-    public static string Extension(this ArtifactFormat format) =>
-        format switch
+    public static readonly IReadOnlyDictionary<ArtifactFormat, ArtifactFormatInfo> All =
+        new Dictionary<ArtifactFormat, ArtifactFormatInfo>
         {
-            ArtifactFormat.Zip => "zip",
-            ArtifactFormat.Tar => "tar",
-            ArtifactFormat.TarDeflate => "tar.deflate",
-            ArtifactFormat.TarZlib => "tar.zlib",
-            ArtifactFormat.TarGZip => "tar.gz",
-            ArtifactFormat.TarBrotli => "tar.brotli",
-            _ => throw new ArgumentOutOfRangeException(nameof(format), format, null),
+            [ArtifactFormat.Zip] = new("zip", IsZip: true),
+            [ArtifactFormat.Tar] = new("tar", IsZip: false),
+            [ArtifactFormat.TarDeflate] = new(
+                "tar.deflate",
+                IsZip: false,
+                output => new DeflateStream(output, CompressionLevel.Optimal, leaveOpen: true)
+            ),
+            [ArtifactFormat.TarZlib] = new(
+                "tar.zlib",
+                IsZip: false,
+                output => new ZLibStream(output, CompressionLevel.Optimal, leaveOpen: true)
+            ),
+            [ArtifactFormat.TarGZip] = new(
+                "tar.gz",
+                IsZip: false,
+                output => new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true)
+            ),
+            [ArtifactFormat.TarBrotli] = new(
+                "tar.brotli",
+                IsZip: false,
+                output => new BrotliStream(output, CompressionLevel.Optimal, leaveOpen: true)
+            ),
         };
+
+    public static ArtifactFormatInfo Of(ArtifactFormat format) =>
+        All.TryGetValue(format, out var info)
+            ? info
+            : throw new ArgumentOutOfRangeException(nameof(format), format, null);
+
+    public static string Extension(this ArtifactFormat format) => Of(format).Extension;
 }
 
 internal sealed record DepFixture(string Name, string? Version);
@@ -137,6 +165,9 @@ internal sealed class Fixture : IDisposable
     public string SourceDirectory { get; }
     public string StoreDirectory { get; }
 
+    public string Rel(string relative) =>
+        Path.GetRelativePath(Directory.GetCurrentDirectory(), Path.Combine(Root, relative));
+
     // External bytes are written next to the artifacts so the test HTTP server
     // can expose them from the same root as the index.
     public string WriteExternal(string relative, byte[] content)
@@ -188,40 +219,14 @@ internal sealed class Fixture : IDisposable
 
     public static byte[] Compress(byte[] content, ArtifactFormat format)
     {
-        if (format == ArtifactFormat.Tar)
+        var encoder = ArtifactFormats.Of(format).Encoder;
+        if (encoder is null)
         {
             return content;
         }
 
         using var buffer = new MemoryStream();
-        using (Stream compressor = format switch
-        {
-            ArtifactFormat.TarGZip => new GZipStream(
-                buffer,
-                CompressionLevel.Optimal,
-                leaveOpen: true
-            ),
-            ArtifactFormat.TarZlib => new ZLibStream(
-                buffer,
-                CompressionLevel.Optimal,
-                leaveOpen: true
-            ),
-            ArtifactFormat.TarDeflate => new DeflateStream(
-                buffer,
-                CompressionLevel.Optimal,
-                leaveOpen: true
-            ),
-            ArtifactFormat.TarBrotli => new BrotliStream(
-                buffer,
-                CompressionLevel.Optimal,
-                leaveOpen: true
-            ),
-            _ => throw new ArgumentOutOfRangeException(
-                nameof(format),
-                format,
-                "unknown archive format"
-            ),
-        })
+        using (var compressor = encoder(buffer))
         {
             compressor.Write(content);
         }
@@ -235,7 +240,7 @@ internal sealed class Fixture : IDisposable
         IReadOnlyDictionary<string, byte[]> entries
     )
     {
-        if (format != ArtifactFormat.Zip)
+        if (!ArtifactFormats.Of(format).IsZip)
         {
             File.WriteAllBytes(path, Compress(Tar(entries), format));
             return;

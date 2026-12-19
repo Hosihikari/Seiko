@@ -94,7 +94,11 @@ public sealed class ArtifactArchiveTests
         File.WriteAllBytes(full, WithTarEntry(full, SymlinkEntry("link", "hello.txt")));
 
         var error = Assert.Throws<SeikoException>(() =>
-            new SeikoClient().Add(fixture.Root, Rel(fixture, full), storeRoot: fixture.StoreDirectory)
+            new SeikoClient().Add(
+                fixture.Root,
+                fixture.Rel(full),
+                storeRoot: fixture.StoreDirectory
+            )
         );
 
         Assert.Equal("io", error.Code);
@@ -114,7 +118,10 @@ public sealed class ArtifactArchiveTests
                 Version = "1.0.0",
                 Artifacts =
                 [
-                    new ArtifactFixture { Files = { ["hello.txt"] = "hello" } },
+                    new ArtifactFixture
+                    {
+                        Files = { ["hello.txt"] = "hello" },
+                    },
                 ],
             }
         );
@@ -192,20 +199,13 @@ public sealed class ArtifactArchiveTests
         );
         fixture.WriteConfig("win-x64");
         var artifactPath = ArtifactPath(fixture, "*.tar");
-        ReplaceArtifact(
-            fixture,
-            "hello",
-            "*.tar",
-            TruncatedTarManifest(artifactPath)
-        );
+        ReplaceArtifact(fixture, "hello", "*.tar", TruncatedTarManifest(artifactPath));
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "artifact-read"
-                && finding.Message.Contains("truncated tar entry", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "artifact-read"
+            && finding.Message.Contains("truncated tar entry", StringComparison.Ordinal)
         );
     }
 
@@ -225,7 +225,11 @@ public sealed class ArtifactArchiveTests
         File.WriteAllBytes(full, TruncatedTarManifest(full));
 
         var error = Assert.Throws<SeikoException>(() =>
-            new SeikoClient().Add(fixture.Root, Rel(fixture, full), storeRoot: fixture.StoreDirectory)
+            new SeikoClient().Add(
+                fixture.Root,
+                fixture.Rel(full),
+                storeRoot: fixture.StoreDirectory
+            )
         );
 
         Assert.Equal("io", error.Code);
@@ -253,13 +257,17 @@ public sealed class ArtifactArchiveTests
         var preview = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, full),
+                fixture.Rel(full),
                 storeRoot: fixture.StoreDirectory,
                 dryRun: true
             )
         );
         var error = Assert.Throws<SeikoException>(() =>
-            new SeikoClient().Add(fixture.Root, Rel(fixture, full), storeRoot: fixture.StoreDirectory)
+            new SeikoClient().Add(
+                fixture.Root,
+                fixture.Rel(full),
+                storeRoot: fixture.StoreDirectory
+            )
         );
 
         Assert.Equal("checksum", preview.Code);
@@ -275,14 +283,11 @@ public sealed class ArtifactArchiveTests
         fixture.WriteConfig("win-x64");
         var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "hi");
         var full = Path.Combine(fixture.Root, path);
-        File.WriteAllBytes(
-            full,
-            SetZipCompressionMethod(File.ReadAllBytes(full), "hello.txt", 12)
-        );
+        File.WriteAllBytes(full, SetZipCompressionMethod(File.ReadAllBytes(full), "hello.txt", 12));
 
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, full),
+            fixture.Rel(full),
             storeRoot: fixture.StoreDirectory,
             dryRun: true
         );
@@ -346,9 +351,9 @@ public sealed class ArtifactArchiveTests
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
         var tar = WithTarEntry(
             ArtifactPath(fixture, "*.tar"),
-            new PaxGlobalExtendedAttributesTarEntry(
-                [new KeyValuePair<string, string>("comment", "global")]
-            )
+            new PaxGlobalExtendedAttributesTarEntry([
+                new KeyValuePair<string, string>("comment", "global"),
+            ])
         );
         ReplaceArtifact(fixture, "hello", "*.tar", tar);
 
@@ -416,7 +421,7 @@ public sealed class ArtifactArchiveTests
             TarWithPaxSizeOverride(manifest.Data, "hello.txt", Encoding.UTF8.GetBytes(content))
         );
 
-        new SeikoClient().Add(fixture.Root, Rel(fixture, full), storeRoot: fixture.StoreDirectory);
+        new SeikoClient().Add(fixture.Root, fixture.Rel(full), storeRoot: fixture.StoreDirectory);
 
         Assert.Equal(content, File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
     }
@@ -448,9 +453,7 @@ public sealed class ArtifactArchiveTests
 
         Assert.Equal("io", error.Code);
         Assert.Contains("slip", error.Message, StringComparison.Ordinal);
-        Assert.False(
-            File.Exists(Path.Combine(Path.GetDirectoryName(fixture.Root)!, "escape.txt"))
-        );
+        Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(fixture.Root)!, "escape.txt")));
         Assert.False(File.Exists(Path.Combine(fixture.Root, "hello.txt")));
     }
 
@@ -474,10 +477,7 @@ public sealed class ArtifactArchiveTests
             }
         );
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
-        var tar = WithTarEntry(
-            ArtifactPath(fixture, "*.tar"),
-            SymlinkEntry("link", "hello.txt")
-        );
+        var tar = WithTarEntry(ArtifactPath(fixture, "*.tar"), SymlinkEntry("link", "hello.txt"));
         ReplaceArtifact(fixture, "hello", "*.tar", tar);
 
         var error = Assert.Throws<SeikoException>(() =>
@@ -532,22 +532,16 @@ public sealed class ArtifactArchiveTests
             archiveFormat: ArtifactFormat.Tar
         );
 
-        new SeikoClient().Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        new SeikoClient().Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
 
         Assert.Equal("hi", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
-        Assert.Equal(
-            "origin",
-            Assert.Single(new SeikoClient().ReadLock(fixture.Root)!.Sei).Source
-        );
+        Assert.Equal("origin", Assert.Single(new SeikoClient().ReadLock(fixture.Root)!.Sei).Source);
     }
 
     [Theory]
     [InlineData(ArtifactFormat.Tar, "zip")]
     [InlineData(ArtifactFormat.Zip, "tar")]
-    public void Sync_DetectsTheArchiveFormatFromItsBytes(
-        ArtifactFormat format,
-        string extension
-    )
+    public void Sync_DetectsTheArchiveFormatFromItsBytes(ArtifactFormat format, string extension)
     {
         using var fixture = new Fixture();
         fixture.AddSei(
@@ -649,10 +643,7 @@ public sealed class ArtifactArchiveTests
             }
         );
         fixture.WriteConfig("win-x64");
-        var tar = WithTarEntry(
-            ArtifactPath(fixture, "*.tar"),
-            SymlinkEntry("link", "hello.txt")
-        );
+        var tar = WithTarEntry(ArtifactPath(fixture, "*.tar"), SymlinkEntry("link", "hello.txt"));
         ReplaceArtifact(fixture, "hello", "*.tar", tar);
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
@@ -764,10 +755,7 @@ public sealed class ArtifactArchiveTests
 
         Assert.Empty(result.Findings);
         Assert.Equal("hello", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
-        Assert.Equal(
-            "data",
-            File.ReadAllText(Path.Combine(fixture.Root, "nested", "data.txt"))
-        );
+        Assert.Equal("data", File.ReadAllText(Path.Combine(fixture.Root, "nested", "data.txt")));
     }
 
     [Theory]
@@ -779,15 +767,9 @@ public sealed class ArtifactArchiveTests
     {
         using var fixture = new Fixture();
         fixture.WriteConfig("win-x64");
-        var path = fixture.WriteOrigin(
-            "hello",
-            "1.0.0",
-            "hello.txt",
-            "hi",
-            archiveFormat: format
-        );
+        var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "hi", archiveFormat: format);
 
-        new SeikoClient().Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        new SeikoClient().Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
 
         Assert.Equal("hi", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
     }
@@ -864,16 +846,16 @@ public sealed class ArtifactArchiveTests
     private const string Deflate64Zip =
         "UEsDBBUAAAAJAD2JkF1z3JmcHQAAAAAQAAAIAAAAZGF0YS50eHTlwYEAAAAAgCDW/SUGqeLxeDwej8fj8Xg8Ho+nGVBLAwQVAAAACQA9iZBdhi19DpsAAAA4AQAACAAAAHNlaS5qc29udc49DsIwDAXgvaeoMkNVpIqBUzCxIIYocVVLaRySlB+h3h0nSLQdMvqz5fc+VV2LoAYY5QV8QLLiVHe7pFaOwIMYwBgSmR7/E3Fo2qb9qQYHVoNVCIFX11tW58HDfcKAcc3kIn+Q5gz8a2FFtjeo4oqkj9hLFVlSSxaPOkU/0e5fxy6Hl+KLBYoVtiUWNPJNE5fgeKIoGOdqrr5QSwECPwAVAAAACQA9iZBdc9yZnB0AAAAAEAAACAAkAAAAAAAAACAAAAAAAAAAZGF0YS50eHQKACAAAAAAAAEAGAAaonA4PY3dAQAAAAAAAAAAAAAAAAAAAABQSwECPwAVAAAACQA9iZBdhi19DpsAAAA4AQAACAAkAAAAAAAAACAAAABDAAAAc2VpLmpzb24KACAAAAAAAAEAGAB8OB44PY3dAQAAAAAAAAAAAAAAAAAAAABQSwUGAAAAAAIAAgC0AAAABAEAAAAA";
 
-    private static string Rel(Fixture fixture, string relative) =>
-        Path.GetRelativePath(Directory.GetCurrentDirectory(), Path.Combine(fixture.Root, relative));
-
     private static string ArtifactPath(Fixture fixture, string pattern) =>
         Assert.Single(
             Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts"), pattern)
         );
 
     private static TarEntry SymlinkEntry(string name, string target) =>
-        new PaxTarEntry(TarEntryType.SymbolicLink, name) { LinkName = target };
+        new PaxTarEntry(TarEntryType.SymbolicLink, name)
+        {
+            LinkName = target,
+        };
 
     private static byte[] WithTarEntry(string path, TarEntry entry)
     {
@@ -892,8 +874,7 @@ public sealed class ArtifactArchiveTests
     {
         var manifest = ReadTarEntries(path).Single(entry => entry.Name == "sei.json");
         var truncated = new byte[512 + manifest.Data.Length];
-        RawTarHeader("sei.json", (byte)'0', manifest.Data.Length + 4)
-            .CopyTo(truncated, 0);
+        RawTarHeader("sei.json", (byte)'0', manifest.Data.Length + 4).CopyTo(truncated, 0);
         manifest.Data.CopyTo(truncated, 512);
         return truncated;
     }
@@ -907,14 +888,7 @@ public sealed class ArtifactArchiveTests
             ("size", data.Length.ToString(CultureInfo.InvariantCulture))
         );
         WriteRawTarEntry(buffer, "PaxHeaders/" + name, (byte)'x', records);
-        WriteRawTarEntry(
-            buffer,
-            name,
-            (byte)'0',
-            data,
-            headerSize: 0,
-            paddedSize: data.Length
-        );
+        WriteRawTarEntry(buffer, name, (byte)'0', data, headerSize: 0, paddedSize: data.Length);
         buffer.Write(new byte[1024]);
         return buffer.ToArray();
     }
@@ -973,10 +947,7 @@ public sealed class ArtifactArchiveTests
     private static void WriteTarFile(TarWriter writer, string name, byte[] data)
     {
         writer.WriteEntry(
-            new PaxTarEntry(TarEntryType.RegularFile, name)
-            {
-                DataStream = new MemoryStream(data),
-            }
+            new PaxTarEntry(TarEntryType.RegularFile, name) { DataStream = new MemoryStream(data) }
         );
     }
 
@@ -1051,7 +1022,8 @@ public sealed class ArtifactArchiveTests
         Encoding.ASCII.GetBytes("0000644\0").CopyTo(header, 100);
         Encoding.ASCII.GetBytes("0000000\0").CopyTo(header, 108);
         Encoding.ASCII.GetBytes("0000000\0").CopyTo(header, 116);
-        Encoding.ASCII.GetBytes(Convert.ToString(size, 8).PadLeft(11, '0') + "\0")
+        Encoding
+            .ASCII.GetBytes(Convert.ToString(size, 8).PadLeft(11, '0') + "\0")
             .CopyTo(header, 124);
         Encoding.ASCII.GetBytes("00000000000\0").CopyTo(header, 136);
         for (var index = 148; index < 156; index++)
@@ -1068,7 +1040,8 @@ public sealed class ArtifactArchiveTests
             sum += value;
         }
 
-        Encoding.ASCII.GetBytes(Convert.ToString(sum, 8).PadLeft(6, '0') + "\0 ")
+        Encoding
+            .ASCII.GetBytes(Convert.ToString(sum, 8).PadLeft(6, '0') + "\0 ")
             .CopyTo(header, 148);
         return header;
     }
@@ -1093,9 +1066,7 @@ public sealed class ArtifactArchiveTests
 
     private static SeiIndex ReadSei(Fixture fixture, string name) =>
         JsonSerializer.Deserialize(
-            File.ReadAllBytes(
-                Path.Combine(fixture.SourceDirectory, "sei", name + ".json")
-            ),
+            File.ReadAllBytes(Path.Combine(fixture.SourceDirectory, "sei", name + ".json")),
             SeikoJsonContext.Default.SeiIndex
         )!;
 

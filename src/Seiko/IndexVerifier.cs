@@ -1283,7 +1283,7 @@ public static class IndexVerifier
 
         var declaredTotal = 0L;
         var formatName = archive.FormatName;
-        var seenNames = new HashSet<string>(StringComparer.Ordinal);
+        var validator = new ArtifactEntryValidator();
         var collisions = new PathCollisions();
         var entryCount = 0;
         var manifestCount = 0;
@@ -1294,17 +1294,10 @@ public static class IndexVerifier
             foreach (var entry in archive.Entries)
             {
                 entryCount++;
-                if (entryCount > ArchiveLimits.MaxEntries)
-                {
-                    context.Error(
-                        "artifact-budget",
-                        $"{prefix}: artifact has {entryCount} entries; the limit is {ArchiveLimits.MaxEntries}",
-                        reference.Path
-                    );
-                    return;
-                }
+                ArchiveLimits.EnsureEntryCount(entryCount);
 
-                if (entry.Kind == ArtifactEntryKind.Unsupported)
+                var status = validator.Check(entry, out var name);
+                if (status == ArtifactEntryStatus.Unsupported)
                 {
                     context.Error(
                         "artifact-format",
@@ -1314,9 +1307,39 @@ public static class IndexVerifier
                     return;
                 }
 
-                if (entry.Kind == ArtifactEntryKind.Directory)
+                if (status == ArtifactEntryStatus.Skipped)
                 {
                     continue;
+                }
+
+                if (status == ArtifactEntryStatus.TooLongOrDeep)
+                {
+                    context.Error(
+                        "artifact-path",
+                        $"{prefix}: archive path is too long or too deep",
+                        reference.Path
+                    );
+                    return;
+                }
+
+                if (status is ArtifactEntryStatus.Traversal or ArtifactEntryStatus.Unsafe)
+                {
+                    context.Error(
+                        "artifact-path",
+                        $"{prefix}: unsafe archive path '{name}'",
+                        reference.Path
+                    );
+                    return;
+                }
+
+                if (status == ArtifactEntryStatus.Duplicate)
+                {
+                    context.Error(
+                        "artifact-duplicate",
+                        $"{prefix}: duplicate archive path '{name}'",
+                        reference.Path
+                    );
+                    return;
                 }
 
                 declaredTotal += entry.Length;
@@ -1333,51 +1356,12 @@ public static class IndexVerifier
                     return;
                 }
 
-                var name = ArchiveLimits.NormalizeName(entry.Name);
-                if (name.Length == 0)
-                {
-                    continue;
-                }
-
-                if (ArchiveLimits.ExceedsEntryNameLimits(name))
-                {
-                    context.Error(
-                        "artifact-path",
-                        $"{prefix}: archive path is too long or too deep",
-                        reference.Path
-                    );
-                    return;
-                }
-
-                if (!StoreDigests.IsSafeRelativePath(name))
-                {
-                    context.Error(
-                        "artifact-path",
-                        $"{prefix}: unsafe archive path '{name}'",
-                        reference.Path
-                    );
-                    return;
-                }
-
-                if (!seenNames.Add(name))
-                {
-                    context.Error(
-                        "artifact-duplicate",
-                        $"{prefix}: duplicate archive path '{name}'",
-                        reference.Path
-                    );
-                    return;
-                }
-
                 collisions.Add(name);
 
                 if (entry.IsRootManifest)
                 {
                     manifestCount++;
-                    manifestBytes ??= entry.ReadBytes(
-                        ArchiveLimits.MaxManifestBytes,
-                        formatName
-                    );
+                    manifestBytes ??= entry.ReadBytes(ArchiveLimits.MaxManifestBytes, formatName);
                 }
             }
         }
@@ -1451,11 +1435,7 @@ public static class IndexVerifier
 
         if (manifest is null)
         {
-            context.Error(
-                "manifest-invalid",
-                $"{prefix}: empty sei.json",
-                reference.Path
-            );
+            context.Error("manifest-invalid", $"{prefix}: empty sei.json", reference.Path);
             return;
         }
 
@@ -1550,14 +1530,8 @@ public static class IndexVerifier
         }
         else if (
             !DependenciesEqual(manifest.Artifact.Dependencies, reference.Artifact.Dependencies)
-            || !DependenciesEqual(
-                manifest.Artifact.Prerequisites,
-                reference.Artifact.Prerequisites
-            )
-            || !DependenciesEqual(
-                manifest.Artifact.OptionalPeers,
-                reference.Artifact.OptionalPeers
-            )
+            || !DependenciesEqual(manifest.Artifact.Prerequisites, reference.Artifact.Prerequisites)
+            || !DependenciesEqual(manifest.Artifact.OptionalPeers, reference.Artifact.OptionalPeers)
             || !DependenciesEqual(manifest.Artifact.Conflicts, reference.Artifact.Conflicts)
         )
         {
@@ -1669,7 +1643,7 @@ public static class IndexVerifier
 
         if (manifest.Artifact?.Modes is not null)
         {
-            var deployed = DeployedPaths(manifest, seenNames);
+            var deployed = DeployedPaths(manifest, validator.SeenNames);
             foreach (var (file, text) in manifest.Artifact.Modes)
             {
                 if (file is null || !deployed.Contains(file))
@@ -1723,7 +1697,7 @@ public static class IndexVerifier
 
         if (manifest.Artifact?.Preserve is { } preserve)
         {
-            var deployed = DeployedPaths(manifest, seenNames);
+            var deployed = DeployedPaths(manifest, validator.SeenNames);
             foreach (var file in preserve)
             {
                 if (string.IsNullOrEmpty(file) || !deployed.Contains(file))

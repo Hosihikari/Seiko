@@ -30,10 +30,9 @@ internal static class OriginSnapshot
         $"{name}-{Hashing.NormalizeSha256(sha256)}.sei";
 
     // A local copy counts the bytes it writes, because the source can grow
-    // after the pre-copy size check (ADR-0024 input budget).
+    // after the callers' pre-copy size check (ADR-0024 input budget).
     public static void CopyBounded(string sourcePath, string destinationPath)
     {
-        ArchiveLimits.EnsureInputSize(new FileInfo(sourcePath).Length);
         using var source = new FileStream(
             sourcePath,
             FileMode.Open,

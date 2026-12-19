@@ -575,8 +575,7 @@ internal sealed class OriginSource : ISeiSource
 
     private SeiManifest ReadManifest(string path, string name)
     {
-        var header =
-            ReadManifestHeader(path)
+        var header = ReadManifestHeader(path)
             ?? throw new SeikoException($"{Path.GetFileName(path)}: sei.json is empty", "io");
         var manifest = header.Manifest;
 
@@ -717,15 +716,14 @@ internal sealed class OriginSource : ISeiSource
     {
         ArchiveLimits.EnsureInputSize(new FileInfo(path).Length);
         var file = Path.GetFileName(path);
-        using var archive =
-            ArtifactArchive.TryOpen(path)
+        using var archive = ArtifactArchive.TryOpen(path)
             ?? throw new SeikoException($"{file} is not a tar or zip archive", "io");
         var formatName = archive.FormatName;
         byte[]? bytes = null;
         var manifests = 0;
         foreach (var entry in archive.Entries)
         {
-            if (entry.Kind == ArtifactEntryKind.Unsupported && formatName == "tar")
+            if (entry.Kind == ArtifactEntryKind.Unsupported && archive.IsTar)
             {
                 throw new SeikoException(
                     $"{file}: unsupported {formatName} entry: {entry.Name}",

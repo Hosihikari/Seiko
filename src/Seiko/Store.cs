@@ -456,8 +456,7 @@ public sealed class Store
         string directory
     )
     {
-        var state =
-            StoreDigests.TryRead(Root, artifact)
+        var state = StoreDigests.TryRead(Root, artifact)
             ?? throw new SeikoException(
                 $"cache metadata for {directory} is missing or unreadable",
                 "cache-repair"
@@ -475,16 +474,15 @@ public sealed class Store
     private static List<StoreFileDigest> Extract(string artifactPath, string directory)
     {
         Directory.CreateDirectory(directory);
-        using var archive =
-            ArtifactArchive.TryOpen(artifactPath)
+        using var archive = ArtifactArchive.TryOpen(artifactPath)
             ?? throw new SeikoException(
                 $"{Path.GetFileName(artifactPath)} is not a tar or zip archive",
                 "io"
             );
         var formatName = archive.FormatName;
+        var validator = new ArtifactEntryValidator();
         var digests = new List<StoreFileDigest>();
         var seenManifest = false;
-        var seenNames = new HashSet<string>(StringComparer.Ordinal);
         var root = Path.GetFullPath(directory) + Path.DirectorySeparatorChar;
         var declaredTotal = 0L;
         var writtenTotal = 0L;
@@ -495,23 +493,18 @@ public sealed class Store
             entryCount++;
             ArchiveLimits.EnsureEntryCount(entryCount);
 
-            if (entry.Kind == ArtifactEntryKind.Unsupported)
+            var status = validator.Check(entry, out var name);
+            if (status == ArtifactEntryStatus.Unsupported)
             {
                 throw new SeikoException($"unsupported {formatName} entry: {entry.Name}", "io");
             }
 
-            if (entry.Kind == ArtifactEntryKind.Directory)
+            if (status == ArtifactEntryStatus.Skipped)
             {
                 continue;
             }
 
-            var name = ArchiveLimits.NormalizeName(entry.Name);
-            if (name.Length == 0)
-            {
-                continue;
-            }
-
-            if (ArchiveLimits.ExceedsEntryNameLimits(name))
+            if (status == ArtifactEntryStatus.TooLongOrDeep)
             {
                 throw new SeikoException(
                     $"{formatName} entry path is too long or too deep: {name}",
@@ -519,17 +512,17 @@ public sealed class Store
                 );
             }
 
-            if (name.Split('/').Any(segment => segment == ".."))
+            if (status == ArtifactEntryStatus.Traversal)
             {
                 throw new SeikoException($"{formatName}-slip entry rejected: {name}", "io");
             }
 
-            if (!StoreDigests.IsSafeRelativePath(name))
+            if (status == ArtifactEntryStatus.Unsafe)
             {
                 throw new SeikoException($"unsafe {formatName} entry path: {name}", "io");
             }
 
-            if (!seenNames.Add(name))
+            if (status == ArtifactEntryStatus.Duplicate)
             {
                 throw new SeikoException($"duplicate {formatName} entry: {name}", "io");
             }
@@ -563,15 +556,17 @@ public sealed class Store
             );
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long size = 0;
-            entry.ReadChunks((buffer, offset, count) =>
-            {
-                output.Write(buffer, offset, count);
-                hash.AppendData(buffer, offset, count);
-                size += count;
-                ArchiveLimits.EnsureEntrySize(size);
-                writtenTotal += count;
-                ArchiveLimits.EnsureTotal(writtenTotal);
-            });
+            entry.ReadChunks(
+                (buffer, offset, count) =>
+                {
+                    output.Write(buffer, offset, count);
+                    hash.AppendData(buffer, offset, count);
+                    size += count;
+                    ArchiveLimits.EnsureEntrySize(size);
+                    writtenTotal += count;
+                    ArchiveLimits.EnsureTotal(writtenTotal);
+                }
+            );
 
             if (size != entry.Length)
             {

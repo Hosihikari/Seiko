@@ -12,7 +12,7 @@ public sealed class OriginTests
         fixture.WriteConfig("win-x64");
         var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "hi");
 
-        new SeikoClient().Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        new SeikoClient().Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
 
         Assert.Equal("hi", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
         var config = ConfigLoader.Load(fixture.Root);
@@ -39,7 +39,7 @@ public sealed class OriginTests
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[2.0.0]"));
         var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "hi");
 
-        new SeikoClient().Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        new SeikoClient().Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
 
         var spec = Assert.Single(ConfigLoader.Load(fixture.Root).Sei);
         Assert.Null(spec.Version);
@@ -57,7 +57,7 @@ public sealed class OriginTests
         fixture.WriteConfig("win-x64");
         var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "hi");
         var client = new SeikoClient();
-        client.Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
 
         client.Add(fixture.Root, "hello", storeRoot: fixture.StoreDirectory);
 
@@ -169,7 +169,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, "dist/other.sei"),
+                fixture.Rel("dist/other.sei"),
                 storeRoot: fixture.StoreDirectory
             )
         );
@@ -216,7 +216,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, path),
+                fixture.Rel(path),
                 storeRoot: fixture.StoreDirectory
             )
         );
@@ -233,7 +233,7 @@ public sealed class OriginTests
         var client = new SeikoClient();
         client.Add(
             fixture.Root,
-            Rel(fixture, fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one")),
+            fixture.Rel(fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one")),
             storeRoot: fixture.StoreDirectory
         );
 
@@ -251,7 +251,7 @@ public sealed class OriginTests
         fixture.WriteConfig("win-x64");
         var client = new SeikoClient();
         var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one");
-        client.Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
 
         // Rebuilt under the same version: the file is gone, so a replay must
         // still serve the granted bytes from the snapshot.
@@ -269,7 +269,7 @@ public sealed class OriginTests
         fixture.WriteConfig("win-x64");
         var client = new SeikoClient();
         var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one");
-        client.Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
         File.Delete(Path.Combine(fixture.Root, path));
         foreach (var snapshot in Directory.GetFiles(Path.Combine(fixture.StoreDirectory, "origin")))
         {
@@ -292,13 +292,13 @@ public sealed class OriginTests
         var client = new SeikoClient();
         client.Add(
             fixture.Root,
-            Rel(fixture, fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one")),
+            fixture.Rel(fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one")),
             storeRoot: fixture.StoreDirectory
         );
 
         client.Add(
             fixture.Root,
-            Rel(fixture, fixture.WriteOrigin("hello", "1.0.1", "hello.txt", "two")),
+            fixture.Rel(fixture.WriteOrigin("hello", "1.0.1", "hello.txt", "two")),
             storeRoot: fixture.StoreDirectory
         );
         client.Sync(fixture.Root, fixture.StoreDirectory);
@@ -315,7 +315,7 @@ public sealed class OriginTests
         var client = new SeikoClient();
         client.Add(
             fixture.Root,
-            Rel(fixture, fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one")),
+            fixture.Rel(fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one")),
             storeRoot: fixture.StoreDirectory
         );
 
@@ -336,7 +336,7 @@ public sealed class OriginTests
         fixture.WriteConfig("win-x64");
         var client = new SeikoClient();
         var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one");
-        client.Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
         File.Delete(Path.Combine(fixture.Root, path));
         File.Delete(Path.Combine(fixture.Root, "hello.txt"));
         client.Sync(fixture.Root, fixture.StoreDirectory, force: true);
@@ -353,7 +353,7 @@ public sealed class OriginTests
 
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, path),
+            fixture.Rel(path),
             storeRoot: fixture.StoreDirectory,
             offline: true
         );
@@ -385,7 +385,7 @@ public sealed class OriginTests
         var client = new SeikoClient();
         client.Add(
             fixture.Root,
-            Rel(fixture, fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one")),
+            fixture.Rel(fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one")),
             storeRoot: fixture.StoreDirectory
         );
         var folder = Path.Combine(fixture.StoreDirectory, "origin");
@@ -406,14 +406,14 @@ public sealed class OriginTests
         fixture.WriteConfig("win-x64");
         var client = new SeikoClient();
         var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one");
-        client.Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
         var snapshot = Assert.Single(
             Directory.GetFiles(Path.Combine(fixture.StoreDirectory, "origin"))
         );
         var expected = Hashing.Sha256File(snapshot);
         File.WriteAllText(snapshot, "tampered");
 
-        client.Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
 
         Assert.Equal(expected, Hashing.Sha256File(snapshot));
     }
@@ -440,13 +440,12 @@ public sealed class OriginTests
         // the selector's condition reached the locked artifact.
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, "dist/hello.sei"),
+            fixture.Rel("dist/hello.sei"),
             storeRoot: fixture.StoreDirectory
         );
 
-        var sei = Assert.Single(
-            new SeikoClient().ReadLock(fixture.Root)!.Sei,
-            item => item.Name == "hello"
+        var sei = Assert.Single(new SeikoClient().ReadLock(fixture.Root)!.Sei, item =>
+            item.Name == "hello"
         );
         Assert.Contains(sei.Artifact.Prerequisites, relation => relation.Name == "lib");
     }
@@ -483,7 +482,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, "dist/hello.sei"),
+                fixture.Rel("dist/hello.sei"),
                 storeRoot: fixture.StoreDirectory
             )
         );
@@ -498,7 +497,7 @@ public sealed class OriginTests
         fixture.WriteConfig("win-x64");
         var client = new SeikoClient();
         var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one");
-        client.Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
         File.Delete(Path.Combine(fixture.Root, path));
 
         client.Sync(fixture.Root, fixture.StoreDirectory, force: true);
@@ -517,7 +516,7 @@ public sealed class OriginTests
         var client = new SeikoClient();
         client.Add(
             fixture.Root,
-            Rel(fixture, fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one")),
+            fixture.Rel(fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one")),
             storeRoot: fixture.StoreDirectory
         );
 
@@ -554,7 +553,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -573,7 +572,7 @@ public sealed class OriginTests
         using var fixture = new Fixture();
         fixture.WriteConfig("win-x64");
         var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one");
-        new SeikoClient().Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        new SeikoClient().Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
         var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
         var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(lockPath))!;
         node["sei"]![0]!["originPath"] = Path.Combine(fixture.Root, path).Replace('\\', '/');
@@ -594,7 +593,7 @@ public sealed class OriginTests
 
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, path),
+            fixture.Rel(path),
             storeRoot: fixture.StoreDirectory,
             dryRun: true
         );
@@ -620,7 +619,7 @@ public sealed class OriginTests
         // Pin the linux file by hand, the way a moved declaration would look.
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, "dist/hello-win.sei"),
+            fixture.Rel("dist/hello-win.sei"),
             storeRoot: fixture.StoreDirectory
         );
         var client = new SeikoClient();
@@ -709,7 +708,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -742,7 +741,7 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         File.Delete(Path.Combine(fixture.Root, origin));
@@ -753,7 +752,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -770,11 +769,11 @@ public sealed class OriginTests
         fixture.WriteConfig("win-x64");
         var client = new SeikoClient();
         var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one");
-        client.Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
 
         // Second generation with a different version; both snapshots exist.
         path = fixture.WriteOrigin("hello", "1.0.1", "hello.txt", "two");
-        client.Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
 
         // Remove the original and every unpacked tree, including the target
         // generation's. The current lock only names 1.0.1, so the cache is
@@ -836,12 +835,11 @@ public sealed class OriginTests
         var client = new SeikoClient();
         client.Add(
             fixture.Root,
-            Rel(fixture, "dist/hello-b.sei"),
+            fixture.Rel("dist/hello-b.sei"),
             storeRoot: fixture.StoreDirectory
         );
-        var locked = Assert.Single(
-            client.ReadLock(fixture.Root)!.Sei,
-            item => item.Name == "hello"
+        var locked = Assert.Single(client.ReadLock(fixture.Root)!.Sei, item =>
+            item.Name == "hello"
         );
         Assert.Equal("dist/hello-b.sei", locked.OriginPath);
 
@@ -869,10 +867,10 @@ public sealed class OriginTests
         );
         // No --store on either call: the default store must hold the snapshot,
         // and it is named after the sei rather than the file.
-        client.Add(fixture.Root, Rel(fixture, path));
+        client.Add(fixture.Root, fixture.Rel(path));
         File.Delete(Path.Combine(fixture.Root, path));
 
-        client.Add(fixture.Root, Rel(fixture, path));
+        client.Add(fixture.Root, fixture.Rel(path));
 
         Assert.Equal(
             "dist/hello-default-1.0.0.sei",
@@ -893,18 +891,17 @@ public sealed class OriginTests
             "tools",
             fileName: "hello-tools-win.sei"
         );
-        client.Add(fixture.Root, Rel(fixture, tools), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(tools), storeRoot: fixture.StoreDirectory);
         // `hello` is also a prefix of this stem; the declaration decides, not
         // the length of the name nor the age of the snapshot.
         fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "base", fileName: "hello.sei");
-        client.Add(fixture.Root, Rel(fixture, "dist/hello.sei"), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel("dist/hello.sei"), storeRoot: fixture.StoreDirectory);
         File.Delete(Path.Combine(fixture.Root, tools));
 
-        client.Add(fixture.Root, Rel(fixture, tools), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(tools), storeRoot: fixture.StoreDirectory);
 
-        Assert.Contains(
-            ConfigLoader.Load(fixture.Root).Origin,
-            origin => string.Equals(origin.Name, "hello-tools", StringComparison.Ordinal)
+        Assert.Contains(ConfigLoader.Load(fixture.Root).Origin, origin =>
+            string.Equals(origin.Name, "hello-tools", StringComparison.Ordinal)
         );
         Assert.Equal("tools", File.ReadAllText(Path.Combine(fixture.Root, "tools.txt")));
     }
@@ -917,7 +914,7 @@ public sealed class OriginTests
         var client = new SeikoClient();
         var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one");
         var store = fixture.StoreDirectory;
-        client.Add(fixture.Root, Rel(fixture, path), storeRoot: store);
+        client.Add(fixture.Root, fixture.Rel(path), storeRoot: store);
 
         // Same version, same relations, different payload. The unpacked tree
         // stays, so only the file digest check can notice.
@@ -943,7 +940,7 @@ public sealed class OriginTests
         fixture.WriteConfig("win-x64");
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one")),
+            fixture.Rel(fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one")),
             storeRoot: fixture.StoreDirectory
         );
         var snapshot = Assert.Single(
@@ -999,12 +996,12 @@ public sealed class OriginTests
         // check the pre-check would demand it and this would fail offline.
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, "dist/hello-a.sei"),
+            fixture.Rel("dist/hello-a.sei"),
             storeRoot: fixture.StoreDirectory
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, "dist/hello-b.sei"),
+            fixture.Rel("dist/hello-b.sei"),
             storeRoot: fixture.StoreDirectory,
             offline: true
         );
@@ -1025,8 +1022,8 @@ public sealed class OriginTests
         var client = new SeikoClient();
         var hello = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "base");
         var tools = fixture.WriteOrigin("hello-tools", "1.0.0", "tools.txt", "tools");
-        client.Add(fixture.Root, Rel(fixture, hello), storeRoot: fixture.StoreDirectory);
-        client.Add(fixture.Root, Rel(fixture, tools), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(hello), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(tools), storeRoot: fixture.StoreDirectory);
 
         // The hello-tools snapshot is now the newer one; a `hello-*.sei` glob
         // would match it and hand `hello` the wrong manifest.
@@ -1084,7 +1081,7 @@ public sealed class OriginTests
         // The point is that it returns at all.
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory,
             offline: true
         );
@@ -1100,11 +1097,11 @@ public sealed class OriginTests
         var client = new SeikoClient();
         client.Add(
             fixture.Root,
-            Rel(fixture, fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "base")),
+            fixture.Rel(fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "base")),
             storeRoot: fixture.StoreDirectory
         );
         var tools = fixture.WriteOrigin("hello-tools", "1.0.0", "tools.txt", "tools");
-        client.Add(fixture.Root, Rel(fixture, tools), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(tools), storeRoot: fixture.StoreDirectory);
 
         // Remove both declarations, so the stem alone has to identify the file.
         client.Remove(fixture.Root, "hello", storeRoot: fixture.StoreDirectory);
@@ -1142,7 +1139,7 @@ public sealed class OriginTests
             "base",
             fileName: "hello-tools-win.sei"
         );
-        client.Add(fixture.Root, Rel(fixture, shared), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(shared), storeRoot: fixture.StoreDirectory);
 
         // The token is a bare name in the working directory, so it takes the
         // declaration branch; the copy there is hello's own artifact.
@@ -1199,7 +1196,7 @@ public sealed class OriginTests
             "base",
             fileName: "hello-tools-win.sei"
         );
-        client.Add(fixture.Root, Rel(fixture, shared), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(shared), storeRoot: fixture.StoreDirectory);
 
         // The token carries a path, so the declaration branch only applies if
         // the paths really are the same; here they are not, so the identity has
@@ -1207,15 +1204,13 @@ public sealed class OriginTests
         // path twice; reading the bytes lands it on `hello-tools`.
         client.Add(
             fixture.Root,
-            Rel(fixture, "elsewhere/hello-tools-win.sei"),
+            fixture.Rel("elsewhere/hello-tools-win.sei"),
             storeRoot: fixture.StoreDirectory
         );
 
-        Assert.Contains(
-            ConfigLoader.Load(fixture.Root).Origin,
-            origin =>
-                origin.Name == "hello-tools"
-                && origin.Paths.Any(path => path.Contains("elsewhere", StringComparison.Ordinal))
+        Assert.Contains(ConfigLoader.Load(fixture.Root).Origin, origin =>
+            origin.Name == "hello-tools"
+            && origin.Paths.Any(path => path.Contains("elsewhere", StringComparison.Ordinal))
         );
     }
 
@@ -1253,12 +1248,12 @@ public sealed class OriginTests
         // pre-check that walked lib 2.0.0 would now fail.
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory,
             offline: true
         );
@@ -1301,12 +1296,12 @@ public sealed class OriginTests
 
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory,
             offline: true
         );
@@ -1351,7 +1346,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -1370,12 +1365,12 @@ public sealed class OriginTests
         var client = new SeikoClient();
         var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one");
 
-        client.Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
         // `./dist/../dist/hello.sei` reaches the same file by another spelling;
         // the second add must refresh the condition, not append a duplicate.
         // Another spelling of the same file: the second add must refresh the
         // condition, not append a duplicate declaration.
-        client.Add(fixture.Root, "./" + Rel(fixture, path), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, "./" + fixture.Rel(path), storeRoot: fixture.StoreDirectory);
 
         Assert.Single(Assert.Single(ConfigLoader.Load(fixture.Root).Origin).Paths);
     }
@@ -1427,7 +1422,7 @@ public sealed class OriginTests
         // two stay resolvable, so the probe must get past them to notice X.
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         var metadata = Path.Combine(fixture.StoreDirectory, ".metadata");
@@ -1450,7 +1445,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -1495,12 +1490,12 @@ public sealed class OriginTests
         // Prime b 1.0.0 and hello, but not d.
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory,
             offline: true
         );
@@ -1550,7 +1545,7 @@ public sealed class OriginTests
 
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         File.Delete(
@@ -1563,7 +1558,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -1601,12 +1596,12 @@ public sealed class OriginTests
 
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory,
             offline: true
         );
@@ -1640,7 +1635,7 @@ public sealed class OriginTests
                 .Throws<SeikoException>(() =>
                     new SeikoClient().Add(
                         fixture.Root,
-                        Rel(fixture, origin),
+                        fixture.Rel(origin),
                         storeRoot: fixture.StoreDirectory
                     )
                 )
@@ -1650,7 +1645,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -1688,7 +1683,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -1721,7 +1716,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -1749,7 +1744,7 @@ public sealed class OriginTests
 
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, "dist/hello.sei"),
+            fixture.Rel("dist/hello.sei"),
             storeRoot: fixture.StoreDirectory,
             offline: true
         );
@@ -1774,7 +1769,7 @@ public sealed class OriginTests
 
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory,
             offline: true
         );
@@ -1884,7 +1879,7 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
@@ -1914,7 +1909,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -1957,7 +1952,7 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
@@ -1971,7 +1966,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -2018,7 +2013,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, "dist/hello.sei"),
+                fixture.Rel("dist/hello.sei"),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -2088,7 +2083,7 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         File.Delete(Path.Combine(fixture.Root, "seiko.lock.json"));
@@ -2116,7 +2111,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -2198,7 +2193,7 @@ public sealed class OriginTests
             dependencies: [("x", null)]
         );
         var client = new SeikoClient();
-        client.Add(fixture.Root, Rel(fixture, origin), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
         var index = new Uri(first.BaseUrl.TrimEnd('/') + "/index.json");
         var keptIndex = MetadataCache.PathFor(fixture.StoreDirectory, index.AbsoluteUri);
@@ -2243,7 +2238,7 @@ public sealed class OriginTests
             dependencies: [("x", null)]
         );
         var client = new SeikoClient();
-        client.Add(fixture.Root, Rel(fixture, origin), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
         var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(lockPath))!;
         node["sei"]!.AsArray().Single(item => item!["name"]!.GetValue<string>() == "x")!["source"] =
@@ -2296,7 +2291,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             client.AddMany(
                 fixture.Root,
-                [Rel(fixture, origin)],
+                [fixture.Rel(origin)],
                 remove: ["old"],
                 storeRoot: fixture.StoreDirectory,
                 offline: true
@@ -2339,7 +2334,7 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
@@ -2360,7 +2355,7 @@ public sealed class OriginTests
         // a 1.0.0, so a whole-graph union would demand it for nothing.
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory,
             offline: true
         );
@@ -2415,7 +2410,7 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
@@ -2443,7 +2438,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -2513,7 +2508,7 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
 
@@ -2544,7 +2539,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -2582,13 +2577,13 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
 
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory,
             offline: true
         );
@@ -2770,7 +2765,7 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
@@ -2790,7 +2785,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -2842,7 +2837,7 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
@@ -2871,7 +2866,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -2932,7 +2927,7 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
@@ -2952,7 +2947,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -3018,7 +3013,7 @@ public sealed class OriginTests
         Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             )
         );
@@ -3046,7 +3041,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -3225,7 +3220,7 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
@@ -3254,7 +3249,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -3303,7 +3298,7 @@ public sealed class OriginTests
         Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             )
         );
@@ -3333,7 +3328,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -3384,7 +3379,7 @@ public sealed class OriginTests
         Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             )
         );
@@ -3414,7 +3409,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -3531,7 +3526,7 @@ public sealed class OriginTests
         Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             )
         );
@@ -3574,7 +3569,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -3600,7 +3595,7 @@ public sealed class OriginTests
         var client = new SeikoClient();
         client.Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory,
             offline: true
         );
@@ -3692,7 +3687,7 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
@@ -3712,7 +3707,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -3766,7 +3761,7 @@ public sealed class OriginTests
         Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             )
         );
@@ -3796,7 +3791,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -3864,7 +3859,7 @@ public sealed class OriginTests
             dependencies: [("p", null), ("a", null)]
         );
         var client = new SeikoClient();
-        client.Add(fixture.Root, Rel(fixture, origin), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         // Make only the mirror's a1 disagree: same conditions, other bytes.
         var indexPath = Path.Combine(second.SourceDirectory, "sei", "a.json");
         var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(indexPath))!;
@@ -3880,7 +3875,7 @@ public sealed class OriginTests
         // Prime the mirror's a again without failing the test either way.
         try
         {
-            client.Add(fixture.Root, Rel(fixture, origin), storeRoot: fixture.StoreDirectory);
+            client.Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         }
         catch (SeikoException)
         {
@@ -3956,7 +3951,7 @@ public sealed class OriginTests
             dependencies: [("z", null), ("a", null)]
         );
         var client = new SeikoClient();
-        client.Add(fixture.Root, Rel(fixture, origin), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         // The mirror's cached z gets a different digest than the first
         // source's; its a goes cold, so reading it would show up as a gap.
         var zPath = MetadataCache.PathFor(
@@ -3976,7 +3971,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             client.Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -4037,7 +4032,7 @@ public sealed class OriginTests
             // Online the graph fails on the root range; the metadata does not.
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             );
         }
@@ -4080,7 +4075,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -4158,7 +4153,7 @@ public sealed class OriginTests
         {
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             );
         }
@@ -4202,7 +4197,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -4310,7 +4305,7 @@ public sealed class OriginTests
         var client = new SeikoClient();
         try
         {
-            client.Add(fixture.Root, Rel(fixture, origin), storeRoot: fixture.StoreDirectory);
+            client.Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         }
         catch (SeikoException)
         {
@@ -4337,7 +4332,7 @@ public sealed class OriginTests
         // priming read here first).
         try
         {
-            client.Add(fixture.Root, Rel(fixture, origin), storeRoot: fixture.StoreDirectory);
+            client.Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         }
         catch (SeikoException) { }
 
@@ -4349,7 +4344,7 @@ public sealed class OriginTests
         );
         try
         {
-            client.Add(fixture.Root, Rel(fixture, origin), storeRoot: fixture.StoreDirectory);
+            client.Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         }
         catch (SeikoException) { }
 
@@ -4358,7 +4353,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             client.Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -4412,7 +4407,7 @@ public sealed class OriginTests
             // The broken third source already fails the online run.
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             );
         }
@@ -4442,7 +4437,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -4468,7 +4463,7 @@ public sealed class OriginTests
             fileName: "hello-a.sei"
         );
         var client = new SeikoClient();
-        client.Add(fixture.Root, Rel(fixture, one), storeRoot: fixture.StoreDirectory);
+        client.Add(fixture.Root, fixture.Rel(one), storeRoot: fixture.StoreDirectory);
         fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "two", fileName: "hello-b.sei");
         WriteOriginConfig(fixture, "hello", "dist/hello-b.sei", "selectors = [ { rid = \"*\" } ]");
         // Only the lock's own snapshot survives: the original file is gone
@@ -4535,7 +4530,7 @@ public sealed class OriginTests
         {
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             );
         }
@@ -4565,7 +4560,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -4606,7 +4601,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -4730,7 +4725,7 @@ public sealed class OriginTests
         {
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             );
         }
@@ -4768,7 +4763,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -4822,7 +4817,7 @@ public sealed class OriginTests
         {
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             );
         }
@@ -4851,7 +4846,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -4896,7 +4891,7 @@ public sealed class OriginTests
         Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             )
         );
@@ -4931,7 +4926,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -5012,7 +5007,7 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
 
@@ -5041,7 +5036,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -5094,7 +5089,7 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(
             fixture.Root,
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
 
@@ -5113,7 +5108,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -5160,7 +5155,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             )
         );
@@ -5208,7 +5203,7 @@ public sealed class OriginTests
             // Online the tie is a real ambiguity; only the caches matter here.
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             );
         }
@@ -5236,7 +5231,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -5290,7 +5285,7 @@ public sealed class OriginTests
         {
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             );
         }
@@ -5308,7 +5303,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -5364,7 +5359,7 @@ public sealed class OriginTests
         {
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory
             );
         }
@@ -5380,7 +5375,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, origin),
+                fixture.Rel(origin),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -5708,7 +5703,7 @@ public sealed class OriginTests
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(
                 fixture.Root,
-                Rel(fixture, "dist/hello.sei"),
+                fixture.Rel("dist/hello.sei"),
                 storeRoot: fixture.StoreDirectory,
                 offline: true
             )
@@ -6120,9 +6115,8 @@ public sealed class OriginTests
             );
 
             Assert.Contains(resolver.Resolve([new() { Name = "x" }]), sei => sei.Name == "x");
-            Assert.Contains(
-                resolver.Warnings(),
-                warning => warning.Contains("skipped critical version(s) of x")
+            Assert.Contains(resolver.Warnings(), warning =>
+                warning.Contains("skipped critical version(s) of x")
             );
 
             Assert.Contains(resolver.Resolve([new() { Name = "y" }]), sei => sei.Name == "y");
@@ -6174,7 +6168,7 @@ public sealed class OriginTests
         // config chose, so it must survive unchanged.
         new SeikoClient().Add(
             fixture.Root,
-            "./" + Rel(fixture, origin),
+            "./" + fixture.Rel(origin),
             storeRoot: fixture.StoreDirectory
         );
 
@@ -6191,7 +6185,7 @@ public sealed class OriginTests
 
         var (stdout, stderr, exitCode) = Cli.Run([
             "add",
-            Rel(fixture, origin),
+            fixture.Rel(origin),
             "--root",
             fixture.Root,
             "--store",
@@ -6294,9 +6288,6 @@ public sealed class OriginTests
         Assert.Contains("relative", error.Message);
         Assert.Empty(ConfigLoader.Load(fixture.Root).Origin);
     }
-
-    private static string Rel(Fixture fixture, string relative) =>
-        Path.GetRelativePath(Directory.GetCurrentDirectory(), Path.Combine(fixture.Root, relative));
 
     // The gap entries of an offline summary, in order, without the prose. A
     // failure-carrying message wraps the list in parentheses, and the search
