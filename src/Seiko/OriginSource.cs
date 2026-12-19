@@ -733,10 +733,7 @@ internal sealed class OriginSource : ISeiSource
                 );
             }
 
-            if (
-                entry.Kind == ArtifactEntryKind.Directory
-                || ArchiveLimits.NormalizeName(entry.Name) != "sei.json"
-            )
+            if (!entry.IsRootManifest)
             {
                 continue;
             }
@@ -745,14 +742,6 @@ internal sealed class OriginSource : ISeiSource
             if (manifests > 1)
             {
                 throw new SeikoException($"{file}: {OneManifest}", "io");
-            }
-
-            if (entry.Length > ArchiveLimits.MaxManifestBytes)
-            {
-                throw new SeikoException(
-                    $"{file}: sei.json exceeds the {ArchiveLimits.MaxManifestBytes}-byte limit",
-                    "checksum"
-                );
             }
 
             bytes = entry.ReadBytes(ArchiveLimits.MaxManifestBytes, formatName, file);

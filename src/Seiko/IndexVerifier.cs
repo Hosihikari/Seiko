@@ -1287,7 +1287,6 @@ public static class IndexVerifier
         var collisions = new PathCollisions();
         var entryCount = 0;
         var manifestCount = 0;
-        var manifestOversize = false;
         byte[]? manifestBytes = null;
 
         try
@@ -1372,24 +1371,13 @@ public static class IndexVerifier
 
                 collisions.Add(name);
 
-                if (name == "sei.json")
+                if (entry.IsRootManifest)
                 {
                     manifestCount++;
-                    if (entry.Length > ArchiveLimits.MaxManifestBytes)
-                    {
-                        manifestOversize = true;
-                    }
-                    else if (!manifestOversize && manifestBytes is null)
-                    {
-                        manifestBytes = entry.ReadBytes(
-                            ArchiveLimits.MaxManifestBytes,
-                            formatName
-                        );
-                        if (manifestBytes is null)
-                        {
-                            manifestOversize = true;
-                        }
-                    }
+                    manifestBytes ??= entry.ReadBytes(
+                        ArchiveLimits.MaxManifestBytes,
+                        formatName
+                    );
                 }
             }
         }
@@ -1433,7 +1421,7 @@ public static class IndexVerifier
             return;
         }
 
-        if (manifestOversize || manifestBytes is null)
+        if (manifestBytes is null)
         {
             context.Error(
                 "manifest-budget",

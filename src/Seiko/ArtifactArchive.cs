@@ -36,26 +36,41 @@ internal sealed class ArtifactArchiveEntry
 
     public ArtifactEntryKind Kind { get; }
 
+    public bool IsRootManifest =>
+        Kind != ArtifactEntryKind.Directory
+        && ArchiveLimits.NormalizeName(Name) == "sei.json";
+
     public Stream Open() => _open();
 
     // Reads the whole entry into memory; returns null when the stream grows
     // past limit. prefix, when given, prefixes the truncated-entry error.
     public byte[]? ReadBytes(long limit, string formatName, string? prefix = null)
     {
+        if (Length > limit)
+        {
+            return null;
+        }
+
         using var stream = Open();
         using var buffer = new MemoryStream();
-        var chunk = new byte[81920];
         long total = 0;
-        int read;
-        while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
-        {
-            total += read;
-            if (total > limit)
+        var complete = ReadChunks(
+            stream,
+            (chunk, offset, count) =>
             {
-                return null;
-            }
+                total += count;
+                if (total > limit)
+                {
+                    return false;
+                }
 
-            buffer.Write(chunk, 0, read);
+                buffer.Write(chunk, offset, count);
+                return true;
+            }
+        );
+        if (!complete)
+        {
+            return null;
         }
 
         if (total != Length)
@@ -72,12 +87,29 @@ internal sealed class ArtifactArchiveEntry
     public void ReadChunks(Action<byte[], int, int> consume)
     {
         using var stream = Open();
+        ReadChunks(
+            stream,
+            (chunk, offset, count) =>
+            {
+                consume(chunk, offset, count);
+                return true;
+            }
+        );
+    }
+
+    private static bool ReadChunks(Stream stream, Func<byte[], int, int, bool> consume)
+    {
         var chunk = new byte[81920];
         int read;
         while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
         {
-            consume(chunk, 0, read);
+            if (!consume(chunk, 0, read))
+            {
+                return false;
+            }
         }
+
+        return true;
     }
 }
 
@@ -100,29 +132,37 @@ internal sealed class ArtifactArchive : IDisposable
 
     private static readonly Dictionary<
         TarCompression,
-        (string Label, Func<Stream, bool, Stream> Create)
+        (string Label, Func<Stream, Stream> Create)
     > Decoders = new()
     {
-        [TarCompression.None] = ("tar", (source, _) => source),
+        [TarCompression.None] = ("tar", source => source),
         [TarCompression.GZip] = (
             "gzip",
-            (source, leaveOpen) =>
-                new BoundedStream(new GZipStream(source, CompressionMode.Decompress, leaveOpen))
+            source =>
+                new BoundedStream(
+                    new GZipStream(source, CompressionMode.Decompress, leaveOpen: true)
+                )
         ),
         [TarCompression.ZLib] = (
             "zlib",
-            (source, leaveOpen) =>
-                new BoundedStream(new ZLibStream(source, CompressionMode.Decompress, leaveOpen))
+            source =>
+                new BoundedStream(
+                    new ZLibStream(source, CompressionMode.Decompress, leaveOpen: true)
+                )
         ),
         [TarCompression.Deflate] = (
             "deflate",
-            (source, leaveOpen) =>
-                new BoundedStream(new DeflateStream(source, CompressionMode.Decompress, leaveOpen))
+            source =>
+                new BoundedStream(
+                    new DeflateStream(source, CompressionMode.Decompress, leaveOpen: true)
+                )
         ),
         [TarCompression.Brotli] = (
             "brotli",
-            (source, leaveOpen) =>
-                new BoundedStream(new BrotliStream(source, CompressionMode.Decompress, leaveOpen))
+            source =>
+                new BoundedStream(
+                    new BrotliStream(source, CompressionMode.Decompress, leaveOpen: true)
+                )
         ),
     };
 
@@ -235,7 +275,7 @@ internal sealed class ArtifactArchive : IDisposable
                 FileAccess.Read,
                 FileShare.Read
             );
-            using var decoded = Wrap(source, compression, leaveOpen: true);
+            using var decoded = Wrap(source, compression);
             Span<byte> header = stackalloc byte[512];
             var total = 0;
             while (total < header.Length)
@@ -257,11 +297,14 @@ internal sealed class ArtifactArchive : IDisposable
         }
     }
 
-    private static Stream Wrap(Stream source, TarCompression compression, bool leaveOpen) =>
-        Decoders[compression].Create(source, leaveOpen);
+    private static Stream Wrap(Stream source, TarCompression compression) =>
+        Decoders[compression].Create(source);
 
     private static bool IsDecodeFailure(Exception ex) =>
         ex is InvalidDataException or InvalidOperationException or IOException;
+
+    private static bool IsZipFailure(Exception ex) =>
+        IsDecodeFailure(ex) || ex is NotSupportedException;
 
     private static bool IsZlibHeader(byte first, byte second) =>
         (first & 0x0F) == 8
@@ -278,7 +321,7 @@ internal sealed class ArtifactArchive : IDisposable
             {
                 using var probe = entry.Open();
             }
-            catch (Exception ex) when (IsDecodeFailure(ex) || ex is NotSupportedException)
+            catch (Exception ex) when (IsZipFailure(ex))
             {
                 kind = ArtifactEntryKind.Unsupported;
             }
@@ -298,7 +341,7 @@ internal sealed class ArtifactArchive : IDisposable
         {
             return new DecodedStream(entry.Open(), FormatName);
         }
-        catch (Exception ex) when (IsDecodeFailure(ex) || ex is NotSupportedException)
+        catch (Exception ex) when (IsZipFailure(ex))
         {
             throw new SeikoException($"invalid {FormatName} archive ({ex.Message})", "io", ex);
         }
@@ -306,7 +349,7 @@ internal sealed class ArtifactArchive : IDisposable
 
     private IEnumerable<ArtifactArchiveEntry> ReadTar()
     {
-        using var decoded = Wrap(_stream, _compression, leaveOpen: true);
+        using var decoded = Wrap(_stream, _compression);
         using var budgeted = new TarBudgetStream(decoded, CompressionLabel);
         using var reader = new TarReader(budgeted, leaveOpen: true);
         while (true)
@@ -353,17 +396,17 @@ internal sealed class ArtifactArchive : IDisposable
             if (kind == ArtifactEntryKind.File && data is null && entry.Length != 0)
             {
                 throw new SeikoException(
-                    $"invalid tar archive: entry '{entry.Name}' has no data",
+                    $"invalid {CompressionLabel} archive: entry '{entry.Name}' has no data",
                     "io"
                 );
             }
 
-            var label = CompressionLabel;
+            var compressionLabel = CompressionLabel;
             yield return new ArtifactArchiveEntry(
                 entry.Name,
                 entry.Length,
                 kind,
-                () => data is null ? Stream.Null : new DecodedStream(data, label)
+                () => data is null ? Stream.Null : new DecodedStream(data, compressionLabel)
             );
         }
     }
@@ -378,18 +421,8 @@ internal sealed class ArtifactArchive : IDisposable
             return false;
         }
 
-        var allZero = true;
-        foreach (var value in block)
-        {
-            if (value != 0)
-            {
-                allZero = false;
-                break;
-            }
-        }
-
         // An empty tar is just the end-of-archive zero blocks.
-        if (allZero)
+        if (IsAllZero(block))
         {
             return true;
         }
@@ -427,6 +460,19 @@ internal sealed class ArtifactArchive : IDisposable
         }
 
         return expected == unsignedSum || expected == signedSum;
+    }
+
+    private static bool IsAllZero(ReadOnlySpan<byte> data)
+    {
+        foreach (var value in data)
+        {
+            if (value != 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public void Dispose()
@@ -509,13 +555,7 @@ internal sealed class ArtifactArchive : IDisposable
             if (read > 0)
             {
                 _total += read;
-                if (_total > ArchiveLimits.MaxTotalBytes)
-                {
-                    throw new SeikoException(
-                        $"artifact expands beyond {ArchiveLimits.MaxTotalBytes} bytes",
-                        "checksum"
-                    );
-                }
+                ArchiveLimits.EnsureTotal(_total);
             }
 
             return read;
@@ -605,17 +645,7 @@ internal sealed class ArtifactArchive : IDisposable
 
         private void AccountHeader()
         {
-            var allZero = true;
-            foreach (var value in _header)
-            {
-                if (value != 0)
-                {
-                    allZero = false;
-                    break;
-                }
-            }
-
-            if (allZero)
+            if (IsAllZero(_header))
             {
                 _ended = true;
                 return;
@@ -820,25 +850,13 @@ internal sealed class ArtifactArchive : IDisposable
         }
 
         public override int Read(byte[] buffer, int offset, int count) =>
-            Guard(() => Inner.Read(buffer, offset, count));
+            Read(buffer.AsSpan(offset, count));
 
         public override int Read(Span<byte> buffer)
         {
             try
             {
                 return Inner.Read(buffer);
-            }
-            catch (Exception ex) when (IsDecodeFailure(ex))
-            {
-                throw Invalid(ex);
-            }
-        }
-
-        private int Guard(Func<int> read)
-        {
-            try
-            {
-                return read();
             }
             catch (Exception ex) when (IsDecodeFailure(ex))
             {

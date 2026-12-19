@@ -22,7 +22,7 @@ public sealed class ArtifactArchiveTests
                 [
                     new ArtifactFixture
                     {
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["hello.txt"] = "hello", ["nested/data.txt"] = "data" },
                     },
                 ],
@@ -49,7 +49,7 @@ public sealed class ArtifactArchiveTests
                 [
                     new ArtifactFixture
                     {
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["hello.txt"] = "hello" },
                     },
                 ],
@@ -88,7 +88,7 @@ public sealed class ArtifactArchiveTests
             "1.0.0",
             "hello.txt",
             "hi",
-            archiveFormat: "tar"
+            archiveFormat: ArtifactFormat.Tar
         );
         var full = Path.Combine(fixture.Root, path);
         File.WriteAllBytes(full, WithTarEntry(full, SymlinkEntry("link", "hello.txt")));
@@ -146,7 +146,7 @@ public sealed class ArtifactArchiveTests
                 [
                     new ArtifactFixture
                     {
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["hello.txt"] = "hello" },
                     },
                 ],
@@ -184,7 +184,7 @@ public sealed class ArtifactArchiveTests
                 [
                     new ArtifactFixture
                     {
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["hello.txt"] = "hello" },
                     },
                 ],
@@ -192,12 +192,12 @@ public sealed class ArtifactArchiveTests
         );
         fixture.WriteConfig("win-x64");
         var artifactPath = ArtifactPath(fixture, "*.tar");
-        var manifest = ReadTarEntries(artifactPath).Single(entry => entry.Name == "sei.json");
-        var truncated = new byte[512 + manifest.Data.Length];
-        RawTarHeader("sei.json", (byte)'0', manifest.Data.Length + 4)
-            .CopyTo(truncated, 0);
-        manifest.Data.CopyTo(truncated, 512);
-        ReplaceArtifact(fixture, "hello", "*.tar", truncated);
+        ReplaceArtifact(
+            fixture,
+            "hello",
+            "*.tar",
+            TruncatedTarManifest(artifactPath)
+        );
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
@@ -219,15 +219,10 @@ public sealed class ArtifactArchiveTests
             "1.0.0",
             "hello.txt",
             "hi",
-            archiveFormat: "tar"
+            archiveFormat: ArtifactFormat.Tar
         );
         var full = Path.Combine(fixture.Root, path);
-        var manifest = ReadTarEntries(full).Single(entry => entry.Name == "sei.json");
-        var truncated = new byte[512 + manifest.Data.Length];
-        RawTarHeader("sei.json", (byte)'0', manifest.Data.Length + 4)
-            .CopyTo(truncated, 0);
-        manifest.Data.CopyTo(truncated, 512);
-        File.WriteAllBytes(full, truncated);
+        File.WriteAllBytes(full, TruncatedTarManifest(full));
 
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Add(fixture.Root, Rel(fixture, full), storeRoot: fixture.StoreDirectory)
@@ -247,7 +242,7 @@ public sealed class ArtifactArchiveTests
             "1.0.0",
             "hello.txt",
             "hi",
-            archiveFormat: "tar"
+            archiveFormat: ArtifactFormat.Tar
         );
         var full = Path.Combine(fixture.Root, path);
         using (var stream = new FileStream(full, FileMode.Open, FileAccess.Write, FileShare.None))
@@ -306,7 +301,7 @@ public sealed class ArtifactArchiveTests
                 [
                     new ArtifactFixture
                     {
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["hello.txt"] = "hello" },
                     },
                 ],
@@ -342,7 +337,7 @@ public sealed class ArtifactArchiveTests
                 [
                     new ArtifactFixture
                     {
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["hello.txt"] = "hello" },
                     },
                 ],
@@ -377,7 +372,7 @@ public sealed class ArtifactArchiveTests
                 [
                     new ArtifactFixture
                     {
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["hello.txt"] = "hello" },
                     },
                 ],
@@ -411,7 +406,7 @@ public sealed class ArtifactArchiveTests
             "1.0.0",
             "hello.txt",
             "hi",
-            archiveFormat: "tar"
+            archiveFormat: ArtifactFormat.Tar
         );
         var full = Path.Combine(fixture.Root, path);
         var manifest = ReadTarEntries(full).Single(entry => entry.Name == "sei.json");
@@ -439,7 +434,7 @@ public sealed class ArtifactArchiveTests
                 [
                     new ArtifactFixture
                     {
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["hello.txt"] = "hello", ["../escape.txt"] = "evil" },
                     },
                 ],
@@ -472,7 +467,7 @@ public sealed class ArtifactArchiveTests
                 [
                     new ArtifactFixture
                     {
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["hello.txt"] = "hello" },
                     },
                 ],
@@ -506,7 +501,7 @@ public sealed class ArtifactArchiveTests
                 [
                     new ArtifactFixture
                     {
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["hello.txt"] = "hello" },
                     },
                 ],
@@ -534,7 +529,7 @@ public sealed class ArtifactArchiveTests
             "1.0.0",
             "hello.txt",
             "hi",
-            archiveFormat: "tar"
+            archiveFormat: ArtifactFormat.Tar
         );
 
         new SeikoClient().Add(fixture.Root, Rel(fixture, path), storeRoot: fixture.StoreDirectory);
@@ -547,9 +542,12 @@ public sealed class ArtifactArchiveTests
     }
 
     [Theory]
-    [InlineData("tar", "zip")]
-    [InlineData("zip", "tar")]
-    public void Sync_DetectsTheArchiveFormatFromItsBytes(string format, string extension)
+    [InlineData(ArtifactFormat.Tar, "zip")]
+    [InlineData(ArtifactFormat.Zip, "tar")]
+    public void Sync_DetectsTheArchiveFormatFromItsBytes(
+        ArtifactFormat format,
+        string extension
+    )
     {
         using var fixture = new Fixture();
         fixture.AddSei(
@@ -568,7 +566,7 @@ public sealed class ArtifactArchiveTests
             }
         );
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
-        var original = ArtifactPath(fixture, "*." + format);
+        var original = ArtifactPath(fixture, "*." + format.Extension());
         var renamed = Path.ChangeExtension(original, extension);
         File.Move(original, renamed);
         PointArtifactUrl(fixture, "hello", "artifacts/" + Path.GetFileName(renamed));
@@ -591,7 +589,7 @@ public sealed class ArtifactArchiveTests
                 [
                     new ArtifactFixture
                     {
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["hello.txt"] = "hello" },
                     },
                 ],
@@ -618,7 +616,7 @@ public sealed class ArtifactArchiveTests
                 [
                     new ArtifactFixture
                     {
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["hello.txt"] = "hello", ["../escape.txt"] = "evil" },
                     },
                 ],
@@ -644,7 +642,7 @@ public sealed class ArtifactArchiveTests
                 [
                     new ArtifactFixture
                     {
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["hello.txt"] = "hello" },
                     },
                 ],
@@ -675,7 +673,7 @@ public sealed class ArtifactArchiveTests
                 [
                     new ArtifactFixture
                     {
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["hello.txt"] = "hello" },
                     },
                 ],
@@ -714,13 +712,13 @@ public sealed class ArtifactArchiveTests
                     new ArtifactFixture
                     {
                         Rid = "win-x64",
-                        ArchiveFormat = "tar",
+                        ArchiveFormat = ArtifactFormat.Tar,
                         Files = { ["tar.txt"] = "tar" },
                     },
                     new ArtifactFixture
                     {
                         Rid = "linux-x64",
-                        ArchiveFormat = "zip",
+                        ArchiveFormat = ArtifactFormat.Zip,
                         Files = { ["zip.txt"] = "zip" },
                     },
                 ],
@@ -737,11 +735,11 @@ public sealed class ArtifactArchiveTests
     }
 
     [Theory]
-    [InlineData("tar.deflate")]
-    [InlineData("tar.zlib")]
-    [InlineData("tar.gz")]
-    [InlineData("tar.brotli")]
-    public void Sync_InstallsCompressedTarArtifact(string format)
+    [InlineData(ArtifactFormat.TarDeflate)]
+    [InlineData(ArtifactFormat.TarZlib)]
+    [InlineData(ArtifactFormat.TarGZip)]
+    [InlineData(ArtifactFormat.TarBrotli)]
+    public void Sync_InstallsCompressedTarArtifact(ArtifactFormat format)
     {
         using var fixture = new Fixture();
         fixture.AddSei(
@@ -773,11 +771,11 @@ public sealed class ArtifactArchiveTests
     }
 
     [Theory]
-    [InlineData("tar.deflate")]
-    [InlineData("tar.zlib")]
-    [InlineData("tar.gz")]
-    [InlineData("tar.brotli")]
-    public void Add_AcceptsACompressedTarOriginFile(string format)
+    [InlineData(ArtifactFormat.TarDeflate)]
+    [InlineData(ArtifactFormat.TarZlib)]
+    [InlineData(ArtifactFormat.TarGZip)]
+    [InlineData(ArtifactFormat.TarBrotli)]
+    public void Add_AcceptsACompressedTarOriginFile(ArtifactFormat format)
     {
         using var fixture = new Fixture();
         fixture.WriteConfig("win-x64");
@@ -795,11 +793,11 @@ public sealed class ArtifactArchiveTests
     }
 
     [Theory]
-    [InlineData("tar.deflate")]
-    [InlineData("tar.zlib")]
-    [InlineData("tar.gz")]
-    [InlineData("tar.brotli")]
-    public void Sync_RejectsATruncatedCompressedTar(string format)
+    [InlineData(ArtifactFormat.TarDeflate)]
+    [InlineData(ArtifactFormat.TarZlib)]
+    [InlineData(ArtifactFormat.TarGZip)]
+    [InlineData(ArtifactFormat.TarBrotli)]
+    public void Sync_RejectsATruncatedCompressedTar(ArtifactFormat format)
     {
         using var fixture = new Fixture();
         fixture.AddSei(
@@ -818,9 +816,9 @@ public sealed class ArtifactArchiveTests
             }
         );
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
-        var artifactPath = ArtifactPath(fixture, "*." + format);
+        var artifactPath = ArtifactPath(fixture, "*." + format.Extension());
         var bytes = File.ReadAllBytes(artifactPath);
-        ReplaceArtifact(fixture, "hello", "*." + format, bytes[..(bytes.Length / 2)]);
+        ReplaceArtifact(fixture, "hello", "*." + format.Extension(), bytes[..(bytes.Length / 2)]);
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
         var error = Assert.Throws<SeikoException>(() =>
@@ -888,6 +886,16 @@ public sealed class ArtifactArchiveTests
                 WriteTarFile(writer, name, data);
             }
         });
+    }
+
+    private static byte[] TruncatedTarManifest(string path)
+    {
+        var manifest = ReadTarEntries(path).Single(entry => entry.Name == "sei.json");
+        var truncated = new byte[512 + manifest.Data.Length];
+        RawTarHeader("sei.json", (byte)'0', manifest.Data.Length + 4)
+            .CopyTo(truncated, 0);
+        manifest.Data.CopyTo(truncated, 512);
+        return truncated;
     }
 
     private static byte[] TarWithPaxSizeOverride(byte[] manifest, string name, byte[] data)
@@ -974,7 +982,7 @@ public sealed class ArtifactArchiveTests
 
     private static List<(string Name, byte[] Data)> ReadTarEntries(string path)
     {
-        var entries = new List<(string, byte[])>();
+        var entries = new List<(string Name, byte[] Data)>();
         using var stream = File.OpenRead(path);
         using var reader = new TarReader(stream);
         while (reader.GetNextEntry(copyData: false) is { } entry)

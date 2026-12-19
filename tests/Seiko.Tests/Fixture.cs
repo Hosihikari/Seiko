@@ -4,6 +4,31 @@ using System.Text.Json;
 
 namespace Seiko.Tests;
 
+public enum ArtifactFormat
+{
+    Zip,
+    Tar,
+    TarDeflate,
+    TarZlib,
+    TarGZip,
+    TarBrotli,
+}
+
+internal static class ArtifactFormatExtensions
+{
+    public static string Extension(this ArtifactFormat format) =>
+        format switch
+        {
+            ArtifactFormat.Zip => "zip",
+            ArtifactFormat.Tar => "tar",
+            ArtifactFormat.TarDeflate => "tar.deflate",
+            ArtifactFormat.TarZlib => "tar.zlib",
+            ArtifactFormat.TarGZip => "tar.gz",
+            ArtifactFormat.TarBrotli => "tar.brotli",
+            _ => throw new ArgumentOutOfRangeException(nameof(format), format, null),
+        };
+}
+
 internal sealed record DepFixture(string Name, string? Version);
 
 internal sealed record SpecFixture(string Name, string? Version = null);
@@ -41,7 +66,7 @@ internal sealed class ArtifactFixture
     public List<ExternalArchiveFixture> ExternalArchives { get; init; } = [];
     public int ManifestSchemaVersion { get; init; } = SeiManifest.CurrentSchemaVersion;
     public string? OverriddenDigest { get; init; }
-    public string ArchiveFormat { get; init; } = "zip";
+    public ArtifactFormat ArchiveFormat { get; init; } = ArtifactFormat.Zip;
 }
 
 internal sealed class VersionFixture
@@ -159,11 +184,11 @@ internal sealed class Fixture : IDisposable
         return buffer.ToArray();
     }
 
-    public static byte[] Gzip(byte[] content) => Compress(content, "tar.gz");
+    public static byte[] Gzip(byte[] content) => Compress(content, ArtifactFormat.TarGZip);
 
-    public static byte[] Compress(byte[] content, string format)
+    public static byte[] Compress(byte[] content, ArtifactFormat format)
     {
-        if (format == "tar")
+        if (format == ArtifactFormat.Tar)
         {
             return content;
         }
@@ -171,10 +196,26 @@ internal sealed class Fixture : IDisposable
         using var buffer = new MemoryStream();
         using (Stream compressor = format switch
         {
-            "tar.gz" => new GZipStream(buffer, CompressionLevel.Optimal, leaveOpen: true),
-            "tar.zlib" => new ZLibStream(buffer, CompressionLevel.Optimal, leaveOpen: true),
-            "tar.deflate" => new DeflateStream(buffer, CompressionLevel.Optimal, leaveOpen: true),
-            "tar.brotli" => new BrotliStream(buffer, CompressionLevel.Optimal, leaveOpen: true),
+            ArtifactFormat.TarGZip => new GZipStream(
+                buffer,
+                CompressionLevel.Optimal,
+                leaveOpen: true
+            ),
+            ArtifactFormat.TarZlib => new ZLibStream(
+                buffer,
+                CompressionLevel.Optimal,
+                leaveOpen: true
+            ),
+            ArtifactFormat.TarDeflate => new DeflateStream(
+                buffer,
+                CompressionLevel.Optimal,
+                leaveOpen: true
+            ),
+            ArtifactFormat.TarBrotli => new BrotliStream(
+                buffer,
+                CompressionLevel.Optimal,
+                leaveOpen: true
+            ),
             _ => throw new ArgumentOutOfRangeException(
                 nameof(format),
                 format,
@@ -188,24 +229,16 @@ internal sealed class Fixture : IDisposable
         return buffer.ToArray();
     }
 
-    private static bool IsTar(string format) =>
-        format == "tar" || format.StartsWith("tar.", StringComparison.Ordinal);
-
     private static void WriteArchive(
         string path,
-        string format,
+        ArtifactFormat format,
         IReadOnlyDictionary<string, byte[]> entries
     )
     {
-        if (IsTar(format))
+        if (format != ArtifactFormat.Zip)
         {
             File.WriteAllBytes(path, Compress(Tar(entries), format));
             return;
-        }
-
-        if (format != "zip")
-        {
-            throw new ArgumentOutOfRangeException(nameof(format), format, "unknown archive format");
         }
 
         using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
@@ -230,7 +263,7 @@ internal sealed class Fixture : IDisposable
         string? dependencyLevel = null,
         (string Name, string? Version)[]? artifactPrerequisites = null,
         List<GroupFixture>? groups = null,
-        string archiveFormat = "zip"
+        ArtifactFormat archiveFormat = ArtifactFormat.Zip
     )
     {
         var directory = Path.Combine(Root, "dist");
@@ -310,9 +343,10 @@ internal sealed class Fixture : IDisposable
             for (var i = 0; i < version.Artifacts.Count; i++)
             {
                 var artifact = version.Artifacts[i];
-                var extension = artifact.ArchiveFormat;
-                var zipName = $"{name}-{version.Version}-{_artifactIndex++}.{extension}";
-                var zipPath = Path.Combine(SourceDirectory, "artifacts", zipName);
+                var format = artifact.ArchiveFormat;
+                var artifactName =
+                    $"{name}-{version.Version}-{_artifactIndex++}.{format.Extension()}";
+                var artifactPath = Path.Combine(SourceDirectory, "artifacts", artifactName);
                 var manifest = new SeiManifest
                 {
                     SchemaVersion = artifact.ManifestSchemaVersion,
@@ -374,9 +408,9 @@ internal sealed class Fixture : IDisposable
                     entries[file] = Encoding.UTF8.GetBytes(content);
                 }
 
-                WriteArchive(zipPath, artifact.ArchiveFormat, entries);
+                WriteArchive(artifactPath, format, entries);
 
-                var info = new FileInfo(zipPath);
+                var info = new FileInfo(artifactPath);
                 artifacts.Add(
                     new ArtifactEntry
                     {
@@ -441,8 +475,8 @@ internal sealed class Fixture : IDisposable
                                 },
                         Source = new ArtifactLocation
                         {
-                            Url = "artifacts/" + zipName,
-                            Sha256 = artifact.OverriddenDigest ?? Hashing.Sha256File(zipPath),
+                            Url = "artifacts/" + artifactName,
+                            Sha256 = artifact.OverriddenDigest ?? Hashing.Sha256File(artifactPath),
                             Size = info.Length,
                         },
                     }

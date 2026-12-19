@@ -481,7 +481,7 @@ public sealed class Store
                 $"{Path.GetFileName(artifactPath)} is not a tar or zip archive",
                 "io"
             );
-        var label = archive.FormatName;
+        var formatName = archive.FormatName;
         var digests = new List<StoreFileDigest>();
         var seenManifest = false;
         var seenNames = new HashSet<string>(StringComparer.Ordinal);
@@ -497,7 +497,7 @@ public sealed class Store
 
             if (entry.Kind == ArtifactEntryKind.Unsupported)
             {
-                throw new SeikoException($"unsupported {label} entry: {entry.Name}", "io");
+                throw new SeikoException($"unsupported {formatName} entry: {entry.Name}", "io");
             }
 
             if (entry.Kind == ArtifactEntryKind.Directory)
@@ -514,27 +514,27 @@ public sealed class Store
             if (ArchiveLimits.ExceedsEntryNameLimits(name))
             {
                 throw new SeikoException(
-                    $"{label} entry path is too long or too deep: {name}",
+                    $"{formatName} entry path is too long or too deep: {name}",
                     "io"
                 );
             }
 
             if (name.Split('/').Any(segment => segment == ".."))
             {
-                throw new SeikoException($"{label}-slip entry rejected: {name}", "io");
+                throw new SeikoException($"{formatName}-slip entry rejected: {name}", "io");
             }
 
             if (!StoreDigests.IsSafeRelativePath(name))
             {
-                throw new SeikoException($"unsafe {label} entry path: {name}", "io");
+                throw new SeikoException($"unsafe {formatName} entry path: {name}", "io");
             }
 
             if (!seenNames.Add(name))
             {
-                throw new SeikoException($"duplicate {label} entry: {name}", "io");
+                throw new SeikoException($"duplicate {formatName} entry: {name}", "io");
             }
 
-            if (name == "sei.json")
+            if (entry.IsRootManifest)
             {
                 if (seenManifest)
                 {
@@ -547,7 +547,7 @@ public sealed class Store
             var destination = Path.GetFullPath(Path.Combine(directory, name));
             if (!destination.StartsWith(root, StringComparison.Ordinal))
             {
-                throw new SeikoException($"{label}-slip entry rejected: {name}", "io");
+                throw new SeikoException($"{formatName}-slip entry rejected: {name}", "io");
             }
 
             ArchiveLimits.EnsureEntrySize(entry.Length);
@@ -575,7 +575,7 @@ public sealed class Store
 
             if (size != entry.Length)
             {
-                throw new SeikoException($"truncated {label} entry: {name}", "io");
+                throw new SeikoException($"truncated {formatName} entry: {name}", "io");
             }
 
             digests.Add(
