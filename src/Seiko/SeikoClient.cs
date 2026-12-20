@@ -281,8 +281,8 @@ public sealed class SeikoClient
 
         // Only sources this call built are the scope's to release; a
         // preloaded scope keeps its own and is disposed by whoever made it.
-        var sources =
-            preloaded?.Sources ?? LoadSources(config, root, proxy, session, storePath, offline);
+        var sources = preloaded?.Sources
+            ?? LoadSources(config, root, proxy, session, storePath, offline);
         if (preloaded is null)
         {
             scope.Sources = sources;
@@ -688,8 +688,7 @@ public sealed class SeikoClient
         IReadOnlyDictionary<string, DeployedFile> state
     )
     {
-        var previous =
-            existing?.Sei.ToDictionary(sei => sei.Name, StringComparer.Ordinal)
+        var previous = existing?.Sei.ToDictionary(sei => sei.Name, StringComparer.Ordinal)
             ?? new Dictionary<string, LockedSei>(StringComparer.Ordinal);
         var current = proposed.Sei.ToDictionary(sei => sei.Name, StringComparer.Ordinal);
         var changes = new List<PlannedChange>();
@@ -1382,10 +1381,9 @@ public sealed class SeikoClient
 
                 foreach (var target in defaultRangeTargets)
                 {
-                    var selected =
-                        resolved.FirstOrDefault(sei =>
-                            string.Equals(sei.Name, target.Name, StringComparison.Ordinal)
-                        )
+                    var selected = resolved.FirstOrDefault(sei =>
+                        string.Equals(sei.Name, target.Name, StringComparison.Ordinal)
+                    )
                         ?? throw new SeikoException(
                             $"no resolved version for {target.Name}",
                             "resolve"
@@ -1424,32 +1422,28 @@ public sealed class SeikoClient
                 );
             }
 
-            return WriteSpecsAndSync(
-                root,
-                config.Sei,
-                config.Origin,
-                transaction =>
-                    SyncLocked(
-                        root,
-                        storePath,
-                        allowPrerelease,
-                        SyncMode.Normal,
-                        jobs,
-                        proxy,
-                        progress,
-                        log,
-                        cancellationToken,
-                        updateNames: null,
-                        latestInstallable,
-                        allowCritical,
-                        transaction,
-                        adopt: adopt,
-                        force: force,
-                        offline: offline,
-                        resetPreserved: resetPreserved,
-                        preloaded: preloaded,
-                        originsOverrideAllowed: true
-                    )
+            return WriteSpecsAndSync(root, config.Sei, config.Origin, transaction =>
+                SyncLocked(
+                    root,
+                    storePath,
+                    allowPrerelease,
+                    SyncMode.Normal,
+                    jobs,
+                    proxy,
+                    progress,
+                    log,
+                    cancellationToken,
+                    updateNames: null,
+                    latestInstallable,
+                    allowCritical,
+                    transaction,
+                    adopt: adopt,
+                    force: force,
+                    offline: offline,
+                    resetPreserved: resetPreserved,
+                    preloaded: preloaded,
+                    originsOverrideAllowed: true
+                )
             );
         }
         finally
@@ -1938,7 +1932,7 @@ public sealed class SeikoClient
                         transaction.MoveToTrash(PurgeConfigPath(name));
                         transaction.MoveToTrash(PurgeDataPath(name));
                     }
-                    : null
+            : null
             );
         }
         finally
@@ -2035,13 +2029,12 @@ public sealed class SeikoClient
             {
                 foreach (var target in targets)
                 {
-                    var version =
-                        FindLatestVersion(
-                            preloaded!.Sources,
-                            target.Name,
-                            allowPrerelease,
-                            allowCritical
-                        )
+                    var version = FindLatestVersion(
+                        preloaded!.Sources,
+                        target.Name,
+                        allowPrerelease,
+                        allowCritical
+                    )
                         ?? throw new SeikoException(
                             $"no version of {target.Name} found in any source",
                             "source"
@@ -2103,11 +2096,8 @@ public sealed class SeikoClient
             }
 
             return writeConfig
-                ? WriteSpecsAndSync(
-                    root,
-                    config.Sei,
-                    config.Origin,
-                    transaction => Sync(transaction)
+                ? WriteSpecsAndSync(root, config.Sei, config.Origin, transaction =>
+                    Sync(transaction)
                 )
                 : Sync(null);
         }
@@ -2954,11 +2944,10 @@ public sealed class SeikoClient
             throw new SeikoException("no local state; run `sk sync` first", "lock");
         }
 
-        var state =
-            JsonSerializer.Deserialize(
-                File.ReadAllBytes(statePath),
-                SeikoJsonContext.Default.LocalState
-            ) ?? throw new SeikoException("invalid local state", "lock");
+        var state = JsonSerializer.Deserialize(
+            File.ReadAllBytes(statePath),
+            SeikoJsonContext.Default.LocalState
+        ) ?? throw new SeikoException("invalid local state", "lock");
         if (state.SchemaVersion != LocalState.CurrentSchemaVersion)
         {
             throw new SeikoException(
@@ -3089,8 +3078,7 @@ public sealed class SeikoClient
 
         // The same reader the sync preview uses: the plan may not pass a state
         // the run would reject (ADR-0040).
-        var state =
-            ReadCurrentState(root)
+        var state = ReadCurrentState(root)
             ?? throw new SeikoException("no local state; run `sk sync` first", "lock");
 
         var target = toGeneration ?? state.Generation - 1;
@@ -3110,8 +3098,7 @@ public sealed class SeikoClient
             : "";
         var configChanges = DiffLines(currentConfig, targetSnapshot.ConfigText, "config");
 
-        var currentLock =
-            LockFile.Read(Path.Combine(root, "seiko.lock.json"))
+        var currentLock = LockFile.Read(Path.Combine(root, "seiko.lock.json"))
             ?? throw new SeikoException("no lock; run `sk sync`", "lock");
         var lockChanges = DiffSei(currentLock, snapshotLock);
 
@@ -3404,8 +3391,7 @@ public sealed class SeikoClient
             throw new SeikoException($"generation {target} not found", "lock");
         }
 
-        var lockFile =
-            LockFile.Read(lockPath)
+        var lockFile = LockFile.Read(lockPath)
             ?? throw new SeikoException($"generation {target} has no lock", "lock");
 
         var configPath = Path.Combine(directory, "seiko.conf");
@@ -3903,8 +3889,7 @@ public sealed class SeikoClient
     public IReadOnlyList<IReadOnlyList<WhyLink>> WhyDetailed(string root, string name)
     {
         root = Path.GetFullPath(root);
-        var lockFile =
-            LockFile.Read(Path.Combine(root, "seiko.lock.json"))
+        var lockFile = LockFile.Read(Path.Combine(root, "seiko.lock.json"))
             ?? throw new SeikoException("no lock; run `sk sync`", "lock");
         var byName = lockFile.Sei.ToDictionary(sei => sei.Name, StringComparer.Ordinal);
         if (!byName.ContainsKey(name))
@@ -4025,8 +4010,7 @@ public sealed class SeikoClient
     )
     {
         root = Path.GetFullPath(root);
-        var lockFile =
-            LockFile.Read(Path.Combine(root, "seiko.lock.json"))
+        var lockFile = LockFile.Read(Path.Combine(root, "seiko.lock.json"))
             ?? throw new SeikoException("no lock; run `sk sync`", "lock");
         var config = ConfigLoader.Load(root);
         var storePath = Path.GetFullPath(storeRoot ?? DefaultStorePath());

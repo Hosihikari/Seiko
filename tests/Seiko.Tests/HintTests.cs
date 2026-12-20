@@ -47,9 +47,8 @@ public sealed class HintTests
 
         var result = new Doctor().Run(fixture.Root, fixture.StoreDirectory);
 
-        Assert.All(
-            result.Findings,
-            finding => Assert.False(string.IsNullOrWhiteSpace(finding.Hint))
+        Assert.All(result.Findings, finding =>
+            Assert.False(string.IsNullOrWhiteSpace(finding.Hint))
         );
     }
 

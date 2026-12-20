@@ -19,14 +19,11 @@ internal static class ReadableFile
     }
 
     public static void Copy(string source, string destination, bool overwrite) =>
-        WithReadAccess(
-            source,
-            () =>
-            {
-                File.Copy(source, destination, overwrite);
-                return 0;
-            }
-        );
+        WithReadAccess(source, () =>
+        {
+            File.Copy(source, destination, overwrite);
+            return 0;
+        });
 
     private static UnixFileMode? AddReadAccess(string path)
     {

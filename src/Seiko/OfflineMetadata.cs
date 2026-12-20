@@ -387,19 +387,14 @@ internal static class OfflineMetadata
                 return;
             }
 
-            CrossSourceCheck.Verify(
-                _real,
-                owned,
-                "checksum",
-                (source, name) =>
+            CrossSourceCheck.Verify(_real, owned, "checksum", (source, name) =>
+            {
+                var index = _real.IndexOf(source);
+                if (index >= 0 && index != _owner.GetValueOrDefault(name, -1))
                 {
-                    var index = _real.IndexOf(source);
-                    if (index >= 0 && index != _owner.GetValueOrDefault(name, -1))
-                    {
-                        Read(index, name);
-                    }
+                    Read(index, name);
                 }
-            );
+            });
         }
 
         private SeiIndex? Read(int index, string name)

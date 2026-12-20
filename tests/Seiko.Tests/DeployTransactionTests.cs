@@ -633,9 +633,8 @@ public sealed class DeployTransactionTests
         new SeikoClient().SourceAdd(fixture.Root, "extra", "extra/index.json");
         DeploymentTransaction.Recover(fixture.Root, stateDirectory);
 
-        Assert.Contains(
-            new SeikoClient().ListSources(fixture.Root),
-            source => source.Id == "extra"
+        Assert.Contains(new SeikoClient().ListSources(fixture.Root), source =>
+            source.Id == "extra"
         );
     }
 

@@ -29,13 +29,11 @@ public sealed class StoreTests
             SeikoJsonContext.Default.StoreDigestsState
         )!;
         Assert.Equal(sha, state.Artifact);
-        Assert.All(
-            state.Files,
-            file =>
-                Assert.Equal(
-                    Hashing.Sha256File(Path.Combine(fixture.StoreDirectory, sha, file.Path)),
-                    file.Sha256
-                )
+        Assert.All(state.Files, file =>
+            Assert.Equal(
+                Hashing.Sha256File(Path.Combine(fixture.StoreDirectory, sha, file.Path)),
+                file.Sha256
+            )
         );
     }
 

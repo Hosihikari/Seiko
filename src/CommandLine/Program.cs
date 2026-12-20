@@ -58,11 +58,8 @@ var init = new Command(
 var initRoot = RootOption();
 init.Add(initRoot);
 init.SetAction(parseResult =>
-    Run(
-        "init",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () => Init(parseResult.GetValue(initRoot), IsJson(parseResult))
+    Run("init", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        Init(parseResult.GetValue(initRoot), IsJson(parseResult))
     )
 );
 
@@ -108,29 +105,25 @@ sync.Add(syncAdopt);
 sync.Add(syncForce);
 sync.Add(syncResetPreserved);
 sync.SetAction(parseResult =>
-    Run(
-        "sync",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            Sync(
-                parseResult.GetValue(syncRoot),
-                parseResult.GetValue(syncStore),
-                parseResult.GetValue(syncPre),
-                parseResult.GetValue(syncFrozen),
-                parseResult.GetValue(syncLocked),
-                parseResult.GetValue(syncJobs) ?? DownloadSession.DefaultJobs,
-                parseResult.GetValue(syncProxy),
-                parseResult.GetValue(syncLatestInstallable),
-                parseResult.GetValue(syncAllowCritical),
-                parseResult.GetValue(syncDryRun),
-                parseResult.GetValue(syncAdopt),
-                parseResult.GetValue(syncForce),
-                parseResult.GetValue(syncResetPreserved),
-                IsOffline(parseResult),
-                IsDiagnostics(parseResult),
-                IsJson(parseResult)
-            )
+    Run("sync", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        Sync(
+            parseResult.GetValue(syncRoot),
+            parseResult.GetValue(syncStore),
+            parseResult.GetValue(syncPre),
+            parseResult.GetValue(syncFrozen),
+            parseResult.GetValue(syncLocked),
+            parseResult.GetValue(syncJobs) ?? DownloadSession.DefaultJobs,
+            parseResult.GetValue(syncProxy),
+            parseResult.GetValue(syncLatestInstallable),
+            parseResult.GetValue(syncAllowCritical),
+            parseResult.GetValue(syncDryRun),
+            parseResult.GetValue(syncAdopt),
+            parseResult.GetValue(syncForce),
+            parseResult.GetValue(syncResetPreserved),
+            IsOffline(parseResult),
+            IsDiagnostics(parseResult),
+            IsJson(parseResult)
+        )
     )
 );
 sync.Aliases.Add("install");
@@ -185,29 +178,25 @@ add.Add(addAdopt);
 add.Add(addForce);
 add.Add(addResetPreserved);
 add.SetAction(parseResult =>
-    Run(
-        "add",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            Add(
-                parseResult.GetValue(addRoot),
-                parseResult.GetValue(addSpec)!,
-                parseResult.GetValue(addRemove),
-                parseResult.GetValue(addStore),
-                parseResult.GetValue(addPre),
-                parseResult.GetValue(addJobs) ?? DownloadSession.DefaultJobs,
-                parseResult.GetValue(addProxy),
-                parseResult.GetValue(addLatestInstallable),
-                parseResult.GetValue(addAllowCritical),
-                parseResult.GetValue(addDryRun),
-                parseResult.GetValue(addAdopt),
-                parseResult.GetValue(addForce),
-                parseResult.GetValue(addResetPreserved),
-                IsOffline(parseResult),
-                IsDiagnostics(parseResult),
-                IsJson(parseResult)
-            )
+    Run("add", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        Add(
+            parseResult.GetValue(addRoot),
+            parseResult.GetValue(addSpec)!,
+            parseResult.GetValue(addRemove),
+            parseResult.GetValue(addStore),
+            parseResult.GetValue(addPre),
+            parseResult.GetValue(addJobs) ?? DownloadSession.DefaultJobs,
+            parseResult.GetValue(addProxy),
+            parseResult.GetValue(addLatestInstallable),
+            parseResult.GetValue(addAllowCritical),
+            parseResult.GetValue(addDryRun),
+            parseResult.GetValue(addAdopt),
+            parseResult.GetValue(addForce),
+            parseResult.GetValue(addResetPreserved),
+            IsOffline(parseResult),
+            IsDiagnostics(parseResult),
+            IsJson(parseResult)
+        )
     )
 );
 
@@ -243,28 +232,24 @@ remove.Add(removeAdopt);
 remove.Add(removeForce);
 remove.Add(removeResetPreserved);
 remove.SetAction(parseResult =>
-    Run(
-        "remove",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            Remove(
-                parseResult.GetValue(removeRoot),
-                parseResult.GetValue(removeName)!,
-                parseResult.GetValue(removeStore),
-                parseResult.GetValue(removePre),
-                parseResult.GetValue(removeJobs) ?? DownloadSession.DefaultJobs,
-                parseResult.GetValue(removeProxy),
-                parseResult.GetValue(removeAllowCritical),
-                parseResult.GetValue(removeDryRun),
-                parseResult.GetValue(removePurge),
-                parseResult.GetValue(removeAdopt),
-                parseResult.GetValue(removeForce),
-                parseResult.GetValue(removeResetPreserved),
-                IsOffline(parseResult),
-                IsDiagnostics(parseResult),
-                IsJson(parseResult)
-            )
+    Run("remove", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        Remove(
+            parseResult.GetValue(removeRoot),
+            parseResult.GetValue(removeName)!,
+            parseResult.GetValue(removeStore),
+            parseResult.GetValue(removePre),
+            parseResult.GetValue(removeJobs) ?? DownloadSession.DefaultJobs,
+            parseResult.GetValue(removeProxy),
+            parseResult.GetValue(removeAllowCritical),
+            parseResult.GetValue(removeDryRun),
+            parseResult.GetValue(removePurge),
+            parseResult.GetValue(removeAdopt),
+            parseResult.GetValue(removeForce),
+            parseResult.GetValue(removeResetPreserved),
+            IsOffline(parseResult),
+            IsDiagnostics(parseResult),
+            IsJson(parseResult)
+        )
     )
 );
 
@@ -314,29 +299,25 @@ update.Add(updateAdopt);
 update.Add(updateForce);
 update.Add(updateResetPreserved);
 update.SetAction(parseResult =>
-    Run(
-        "update",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            Update(
-                parseResult.GetValue(updateRoot),
-                parseResult.GetValue(updateName),
-                parseResult.GetValue(updateLatest),
-                parseResult.GetValue(updateStore),
-                parseResult.GetValue(updatePre),
-                parseResult.GetValue(updateJobs) ?? DownloadSession.DefaultJobs,
-                parseResult.GetValue(updateProxy),
-                parseResult.GetValue(updateLatestInstallable),
-                parseResult.GetValue(updateAllowCritical),
-                parseResult.GetValue(updateDryRun),
-                parseResult.GetValue(updateAdopt),
-                parseResult.GetValue(updateForce),
-                parseResult.GetValue(updateResetPreserved),
-                IsOffline(parseResult),
-                IsDiagnostics(parseResult),
-                IsJson(parseResult)
-            )
+    Run("update", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        Update(
+            parseResult.GetValue(updateRoot),
+            parseResult.GetValue(updateName),
+            parseResult.GetValue(updateLatest),
+            parseResult.GetValue(updateStore),
+            parseResult.GetValue(updatePre),
+            parseResult.GetValue(updateJobs) ?? DownloadSession.DefaultJobs,
+            parseResult.GetValue(updateProxy),
+            parseResult.GetValue(updateLatestInstallable),
+            parseResult.GetValue(updateAllowCritical),
+            parseResult.GetValue(updateDryRun),
+            parseResult.GetValue(updateAdopt),
+            parseResult.GetValue(updateForce),
+            parseResult.GetValue(updateResetPreserved),
+            IsOffline(parseResult),
+            IsDiagnostics(parseResult),
+            IsJson(parseResult)
+        )
     )
 );
 
@@ -344,11 +325,8 @@ var list = new Command("list", Loc.Get("cmd.list"));
 var listRoot = RootOption();
 list.Add(listRoot);
 list.SetAction(parseResult =>
-    Run(
-        "list",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () => List(parseResult.GetValue(listRoot), IsJson(parseResult))
+    Run("list", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        List(parseResult.GetValue(listRoot), IsJson(parseResult))
     )
 );
 
@@ -376,21 +354,17 @@ rollback.Add(rollbackTo);
 rollback.Add(rollbackDryRun);
 rollback.Add(rollbackProxy);
 rollback.SetAction(parseResult =>
-    Run(
-        "rollback",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            Rollback(
-                parseResult.GetValue(rollbackRoot),
-                parseResult.GetValue(rollbackStore),
-                parseResult.GetValue(rollbackTo),
-                parseResult.GetValue(rollbackProxy),
-                IsOffline(parseResult),
-                IsDiagnostics(parseResult),
-                IsJson(parseResult),
-                parseResult.GetValue(rollbackDryRun)
-            )
+    Run("rollback", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        Rollback(
+            parseResult.GetValue(rollbackRoot),
+            parseResult.GetValue(rollbackStore),
+            parseResult.GetValue(rollbackTo),
+            parseResult.GetValue(rollbackProxy),
+            IsOffline(parseResult),
+            IsDiagnostics(parseResult),
+            IsJson(parseResult),
+            parseResult.GetValue(rollbackDryRun)
+        )
     )
 );
 
@@ -401,16 +375,12 @@ var generationStore = StoreOption();
 generationList.Add(generationRoot);
 generationList.Add(generationStore);
 generationList.SetAction(parseResult =>
-    Run(
-        "generation_list",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            Generations(
-                parseResult.GetValue(generationRoot),
-                parseResult.GetValue(generationStore),
-                IsJson(parseResult)
-            )
+    Run("generation_list", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        Generations(
+            parseResult.GetValue(generationRoot),
+            parseResult.GetValue(generationStore),
+            IsJson(parseResult)
+        )
     )
 );
 generation.Add(generationList);
@@ -441,22 +411,18 @@ search.Add(searchLimit);
 search.Add(searchRoot);
 search.Add(searchProxy);
 search.SetAction(parseResult =>
-    Run(
-        "search",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            Search(
-                parseResult.GetValue(searchRoot),
-                parseResult.GetValue(searchTerms) ?? [],
-                parseResult.GetValue(searchProxy),
-                IsOffline(parseResult),
-                IsDiagnostics(parseResult),
-                IsJson(parseResult),
-                parseResult.GetValue(searchTag),
-                parseResult.GetValue(searchLicense),
-                parseResult.GetValue(searchLimit)
-            )
+    Run("search", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        Search(
+            parseResult.GetValue(searchRoot),
+            parseResult.GetValue(searchTerms) ?? [],
+            parseResult.GetValue(searchProxy),
+            IsOffline(parseResult),
+            IsDiagnostics(parseResult),
+            IsJson(parseResult),
+            parseResult.GetValue(searchTag),
+            parseResult.GetValue(searchLicense),
+            parseResult.GetValue(searchLimit)
+        )
     )
 );
 
@@ -478,20 +444,16 @@ info.Add(infoVersions);
 info.Add(infoRoot);
 info.Add(infoProxy);
 info.SetAction(parseResult =>
-    Run(
-        "info",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            Info(
-                parseResult.GetValue(infoRoot),
-                parseResult.GetValue(infoName)!,
-                parseResult.GetValue(infoProxy),
-                IsOffline(parseResult),
-                IsDiagnostics(parseResult),
-                IsJson(parseResult),
-                parseResult.GetValue(infoVersions)
-            )
+    Run("info", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        Info(
+            parseResult.GetValue(infoRoot),
+            parseResult.GetValue(infoName)!,
+            parseResult.GetValue(infoProxy),
+            IsOffline(parseResult),
+            IsDiagnostics(parseResult),
+            IsJson(parseResult),
+            parseResult.GetValue(infoVersions)
+        )
     )
 );
 
@@ -511,18 +473,14 @@ doctor.Add(doctorRoot);
 doctor.Add(doctorStore);
 doctor.Add(doctorClean);
 doctor.SetAction(parseResult =>
-    Run(
-        "doctor",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            RunDoctor(
-                "doctor",
-                parseResult.GetValue(doctorRoot),
-                parseResult.GetValue(doctorStore),
-                parseResult.GetValue(doctorClean),
-                IsJson(parseResult)
-            )
+    Run("doctor", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        RunDoctor(
+            "doctor",
+            parseResult.GetValue(doctorRoot),
+            parseResult.GetValue(doctorStore),
+            parseResult.GetValue(doctorClean),
+            IsJson(parseResult)
+        )
     )
 );
 
@@ -533,18 +491,14 @@ var checkStore = StoreOption();
 check.Add(checkRoot);
 check.Add(checkStore);
 check.SetAction(parseResult =>
-    Run(
-        "check",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            RunDoctor(
-                "check",
-                parseResult.GetValue(checkRoot),
-                parseResult.GetValue(checkStore),
-                clean: false,
-                IsJson(parseResult)
-            )
+    Run("check", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        RunDoctor(
+            "check",
+            parseResult.GetValue(checkRoot),
+            parseResult.GetValue(checkStore),
+            clean: false,
+            IsJson(parseResult)
+        )
     )
 );
 
@@ -554,12 +508,8 @@ var whyName = new Argument<string>("name") { Description = Loc.Get("opt.sei-name
 why.Add(whyName);
 why.Add(whyRoot);
 why.SetAction(parseResult =>
-    Run(
-        "why",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            Why(parseResult.GetValue(whyRoot), parseResult.GetValue(whyName)!, IsJson(parseResult))
+    Run("why", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        Why(parseResult.GetValue(whyRoot), parseResult.GetValue(whyName)!, IsJson(parseResult))
     )
 );
 
@@ -571,19 +521,15 @@ outdated.Add(outdatedRoot);
 outdated.Add(outdatedProxy);
 outdated.Add(outdatedPre);
 outdated.SetAction(parseResult =>
-    Run(
-        "outdated",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            Outdated(
-                parseResult.GetValue(outdatedRoot),
-                parseResult.GetValue(outdatedProxy),
-                parseResult.GetValue(outdatedPre),
-                IsOffline(parseResult),
-                IsDiagnostics(parseResult),
-                IsJson(parseResult)
-            )
+    Run("outdated", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        Outdated(
+            parseResult.GetValue(outdatedRoot),
+            parseResult.GetValue(outdatedProxy),
+            parseResult.GetValue(outdatedPre),
+            IsOffline(parseResult),
+            IsDiagnostics(parseResult),
+            IsJson(parseResult)
+        )
     )
 );
 
@@ -608,19 +554,15 @@ audit.Add(auditProxy);
 audit.Add(auditSecurity);
 audit.Add(auditFailOn);
 audit.SetAction(parseResult =>
-    Run(
-        "audit",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            Audit(
-                parseResult.GetValue(auditRoot),
-                parseResult.GetValue(auditProxy),
-                parseResult.GetValue(auditSecurity),
-                parseResult.GetValue(auditFailOn),
-                IsOffline(parseResult),
-                IsJson(parseResult)
-            )
+    Run("audit", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        Audit(
+            parseResult.GetValue(auditRoot),
+            parseResult.GetValue(auditProxy),
+            parseResult.GetValue(auditSecurity),
+            parseResult.GetValue(auditFailOn),
+            IsOffline(parseResult),
+            IsJson(parseResult)
+        )
     )
 );
 
@@ -629,11 +571,8 @@ var sourceList = new Command("list", Loc.Get("cmd.source.list"));
 var sourceListRoot = RootOption();
 sourceList.Add(sourceListRoot);
 sourceList.SetAction(parseResult =>
-    Run(
-        "source_list",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () => SourceListCommand(parseResult.GetValue(sourceListRoot), IsJson(parseResult))
+    Run("source_list", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        SourceListCommand(parseResult.GetValue(sourceListRoot), IsJson(parseResult))
     )
 );
 
@@ -649,18 +588,14 @@ sourceStatus.Add(sourceStatusId);
 sourceStatus.Add(sourceStatusRoot);
 sourceStatus.Add(sourceStatusProxy);
 sourceStatus.SetAction(parseResult =>
-    Run(
-        "source_status",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            SourceStatusCommand(
-                parseResult.GetValue(sourceStatusRoot),
-                parseResult.GetValue(sourceStatusId),
-                parseResult.GetValue(sourceStatusProxy),
-                IsOffline(parseResult),
-                IsJson(parseResult)
-            )
+    Run("source_status", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        SourceStatusCommand(
+            parseResult.GetValue(sourceStatusRoot),
+            parseResult.GetValue(sourceStatusId),
+            parseResult.GetValue(sourceStatusProxy),
+            IsOffline(parseResult),
+            IsJson(parseResult)
+        )
     )
 );
 source.Add(sourceStatus);
@@ -680,18 +615,14 @@ sourceAdd.Add(sourceAddIndex);
 sourceAdd.Add(sourceAddRoot);
 sourceAdd.Add(sourceAddTokenHosts);
 sourceAdd.SetAction(parseResult =>
-    Run(
-        "source_add",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            SourceAddCommand(
-                parseResult.GetValue(sourceAddRoot),
-                parseResult.GetValue(sourceAddId)!,
-                parseResult.GetValue(sourceAddIndex)!,
-                parseResult.GetValue(sourceAddTokenHosts),
-                IsJson(parseResult)
-            )
+    Run("source_add", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        SourceAddCommand(
+            parseResult.GetValue(sourceAddRoot),
+            parseResult.GetValue(sourceAddId)!,
+            parseResult.GetValue(sourceAddIndex)!,
+            parseResult.GetValue(sourceAddTokenHosts),
+            IsJson(parseResult)
+        )
     )
 );
 
@@ -701,16 +632,12 @@ var sourceRemoveId = new Argument<string>("id") { Description = Loc.Get("opt.sou
 sourceRemove.Add(sourceRemoveId);
 sourceRemove.Add(sourceRemoveRoot);
 sourceRemove.SetAction(parseResult =>
-    Run(
-        "source_remove",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            SourceRemoveCommand(
-                parseResult.GetValue(sourceRemoveRoot),
-                parseResult.GetValue(sourceRemoveId)!,
-                IsJson(parseResult)
-            )
+    Run("source_remove", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        SourceRemoveCommand(
+            parseResult.GetValue(sourceRemoveRoot),
+            parseResult.GetValue(sourceRemoveId)!,
+            IsJson(parseResult)
+        )
     )
 );
 
@@ -725,16 +652,12 @@ var configGetKey = new Argument<string>("key") { Description = Loc.Get("opt.conf
 configGet.Add(configGetKey);
 configGet.Add(configGetRoot);
 configGet.SetAction(parseResult =>
-    Run(
-        "config_get",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            ConfigGetCommand(
-                parseResult.GetValue(configGetRoot),
-                parseResult.GetValue(configGetKey)!,
-                IsJson(parseResult)
-            )
+    Run("config_get", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        ConfigGetCommand(
+            parseResult.GetValue(configGetRoot),
+            parseResult.GetValue(configGetKey)!,
+            IsJson(parseResult)
+        )
     )
 );
 
@@ -746,17 +669,13 @@ configSet.Add(configSetKey);
 configSet.Add(configSetValue);
 configSet.Add(configSetRoot);
 configSet.SetAction(parseResult =>
-    Run(
-        "config_set",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            ConfigSetCommand(
-                parseResult.GetValue(configSetRoot),
-                parseResult.GetValue(configSetKey)!,
-                parseResult.GetValue(configSetValue)!,
-                IsJson(parseResult)
-            )
+    Run("config_set", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        ConfigSetCommand(
+            parseResult.GetValue(configSetRoot),
+            parseResult.GetValue(configSetKey)!,
+            parseResult.GetValue(configSetValue)!,
+            IsJson(parseResult)
+        )
     )
 );
 
@@ -768,11 +687,8 @@ var cacheStatus = new Command("status", Loc.Get("cmd.cache.status"));
 var cacheStatusStore = StoreOption();
 cacheStatus.Add(cacheStatusStore);
 cacheStatus.SetAction(parseResult =>
-    Run(
-        "cache_status",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () => CacheStatusCommand(parseResult.GetValue(cacheStatusStore), IsJson(parseResult))
+    Run("cache_status", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        CacheStatusCommand(parseResult.GetValue(cacheStatusStore), IsJson(parseResult))
     )
 );
 
@@ -780,11 +696,8 @@ var cacheVerify = new Command("verify", Loc.Get("cmd.cache.verify"));
 var cacheVerifyStore = StoreOption();
 cacheVerify.Add(cacheVerifyStore);
 cacheVerify.SetAction(parseResult =>
-    Run(
-        "cache_verify",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () => CacheVerifyCommand(parseResult.GetValue(cacheVerifyStore), IsJson(parseResult))
+    Run("cache_verify", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        CacheVerifyCommand(parseResult.GetValue(cacheVerifyStore), IsJson(parseResult))
     )
 );
 
@@ -794,16 +707,12 @@ var cacheCleanStore = StoreOption();
 cacheClean.Add(cacheCleanRoot);
 cacheClean.Add(cacheCleanStore);
 cacheClean.SetAction(parseResult =>
-    Run(
-        "cache_clean",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            CacheCleanCommand(
-                parseResult.GetValue(cacheCleanRoot),
-                parseResult.GetValue(cacheCleanStore),
-                IsJson(parseResult)
-            )
+    Run("cache_clean", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        CacheCleanCommand(
+            parseResult.GetValue(cacheCleanRoot),
+            parseResult.GetValue(cacheCleanStore),
+            IsJson(parseResult)
+        )
     )
 );
 
@@ -829,18 +738,14 @@ indexVerify.Add(indexVerifyArtifacts);
 indexVerify.Add(indexVerifyStrict);
 indexVerify.Add(indexVerifyProxy);
 indexVerify.SetAction(parseResult =>
-    Run(
-        "index_verify",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            IndexVerifyCommand(
-                parseResult.GetValue(indexVerifyPath),
-                parseResult.GetValue(indexVerifyArtifacts),
-                parseResult.GetValue(indexVerifyStrict),
-                parseResult.GetValue(indexVerifyProxy),
-                IsJson(parseResult)
-            )
+    Run("index_verify", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        IndexVerifyCommand(
+            parseResult.GetValue(indexVerifyPath),
+            parseResult.GetValue(indexVerifyArtifacts),
+            parseResult.GetValue(indexVerifyStrict),
+            parseResult.GetValue(indexVerifyProxy),
+            IsJson(parseResult)
+        )
     )
 );
 index.Add(indexVerify);
@@ -855,16 +760,12 @@ var indexCatalogCheck = new Option<bool>("--check") { Description = Loc.Get("opt
 indexCatalog.Add(indexCatalogPath);
 indexCatalog.Add(indexCatalogCheck);
 indexCatalog.SetAction(parseResult =>
-    Run(
-        "index_catalog",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () =>
-            IndexCatalogCommand(
-                parseResult.GetValue(indexCatalogPath),
-                parseResult.GetValue(indexCatalogCheck),
-                IsJson(parseResult)
-            )
+    Run("index_catalog", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        IndexCatalogCommand(
+            parseResult.GetValue(indexCatalogPath),
+            parseResult.GetValue(indexCatalogCheck),
+            IsJson(parseResult)
+        )
     )
 );
 index.Add(indexCatalog);
@@ -873,11 +774,8 @@ var completion = new Command("completion", Loc.Get("cmd.completion"));
 var completionShell = new Argument<string>("shell") { Description = Loc.Get("opt.shell") };
 completion.Add(completionShell);
 completion.SetAction(parseResult =>
-    Run(
-        "completion",
-        parseResult.GetValue(colorOption) ?? "auto",
-        IsJson(parseResult),
-        () => Completion(parseResult.GetValue(completionShell)!, IsJson(parseResult))
+    Run("completion", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        Completion(parseResult.GetValue(completionShell)!, IsJson(parseResult))
     )
 );
 
@@ -1281,30 +1179,25 @@ static int Add(
     bool diagnostics,
     bool json
 ) =>
-    RunMutation(
-        "add",
-        json,
-        dryRun,
-        diagnostics,
-        (progress, log) =>
-            new SeikoClient().AddMany(
-                ResolveRoot(rootOption),
-                specifications,
-                remove,
-                store,
-                pre,
-                jobs,
-                proxy,
-                progress,
-                log,
-                latestInstallable: latestInstallable,
-                allowCritical: allowCritical,
-                dryRun: dryRun,
-                adopt: adopt,
-                force: force,
-                offline: offline,
-                resetPreserved: resetPreserved
-            )
+    RunMutation("add", json, dryRun, diagnostics, (progress, log) =>
+        new SeikoClient().AddMany(
+            ResolveRoot(rootOption),
+            specifications,
+            remove,
+            store,
+            pre,
+            jobs,
+            proxy,
+            progress,
+            log,
+            latestInstallable: latestInstallable,
+            allowCritical: allowCritical,
+            dryRun: dryRun,
+            adopt: adopt,
+            force: force,
+            offline: offline,
+            resetPreserved: resetPreserved
+        )
     );
 
 static int Remove(
@@ -1324,29 +1217,24 @@ static int Remove(
     bool diagnostics,
     bool json
 ) =>
-    RunMutation(
-        "remove",
-        json,
-        dryRun,
-        diagnostics,
-        (progress, log) =>
-            new SeikoClient().Remove(
-                ResolveRoot(rootOption),
-                name,
-                store,
-                pre,
-                jobs,
-                proxy,
-                progress,
-                log,
-                allowCritical: allowCritical,
-                dryRun: dryRun,
-                purge: purge,
-                adopt: adopt,
-                force: force,
-                offline: offline,
-                resetPreserved: resetPreserved
-            )
+    RunMutation("remove", json, dryRun, diagnostics, (progress, log) =>
+        new SeikoClient().Remove(
+            ResolveRoot(rootOption),
+            name,
+            store,
+            pre,
+            jobs,
+            proxy,
+            progress,
+            log,
+            allowCritical: allowCritical,
+            dryRun: dryRun,
+            purge: purge,
+            adopt: adopt,
+            force: force,
+            offline: offline,
+            resetPreserved: resetPreserved
+        )
     );
 
 static int Update(
@@ -1367,30 +1255,25 @@ static int Update(
     bool diagnostics,
     bool json
 ) =>
-    RunMutation(
-        "update",
-        json,
-        dryRun,
-        diagnostics,
-        (progress, log) =>
-            new SeikoClient().Update(
-                ResolveRoot(rootOption),
-                name,
-                latest,
-                store,
-                pre,
-                jobs,
-                proxy,
-                progress,
-                log,
-                latestInstallable: latestInstallable,
-                allowCritical: allowCritical,
-                dryRun: dryRun,
-                adopt: adopt,
-                force: force,
-                offline: offline,
-                resetPreserved: resetPreserved
-            )
+    RunMutation("update", json, dryRun, diagnostics, (progress, log) =>
+        new SeikoClient().Update(
+            ResolveRoot(rootOption),
+            name,
+            latest,
+            store,
+            pre,
+            jobs,
+            proxy,
+            progress,
+            log,
+            latestInstallable: latestInstallable,
+            allowCritical: allowCritical,
+            dryRun: dryRun,
+            adopt: adopt,
+            force: force,
+            offline: offline,
+            resetPreserved: resetPreserved
+        )
     );
 
 static int Why(string? rootOption, string name, bool json)

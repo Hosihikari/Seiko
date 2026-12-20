@@ -116,13 +116,7 @@ public sealed class ArtifactArchiveTests
             new VersionFixture
             {
                 Version = "1.0.0",
-                Artifacts =
-                [
-                    new ArtifactFixture
-                    {
-                        Files = { ["hello.txt"] = "hello" },
-                    },
-                ],
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "hello" } }],
             }
         );
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
@@ -852,10 +846,7 @@ public sealed class ArtifactArchiveTests
         );
 
     private static TarEntry SymlinkEntry(string name, string target) =>
-        new PaxTarEntry(TarEntryType.SymbolicLink, name)
-        {
-            LinkName = target,
-        };
+        new PaxTarEntry(TarEntryType.SymbolicLink, name) { LinkName = target };
 
     private static byte[] WithTarEntry(string path, TarEntry entry)
     {

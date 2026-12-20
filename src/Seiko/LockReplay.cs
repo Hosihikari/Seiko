@@ -76,16 +76,14 @@ public static class LockReplay
         var result = new List<ResolvedSei>();
         foreach (var locked in lockFile.Sei.OrderBy(p => p.Name, StringComparer.Ordinal))
         {
-            var source =
-                sources.FirstOrDefault(s =>
-                    string.Equals(s.Id, locked.Source, StringComparison.Ordinal)
-                )
+            var source = sources.FirstOrDefault(s =>
+                string.Equals(s.Id, locked.Source, StringComparison.Ordinal)
+            )
                 ?? throw Fail(
                     $"--frozen: source '{locked.Source}' for {locked.Name} is not configured"
                 );
 
-            var index =
-                source.GetSei(locked.Name)
+            var index = source.GetSei(locked.Name)
                 ?? throw Fail($"--frozen: {locked.Name} is not in source '{locked.Source}'");
             SourceValidation.EnsureIndex(index, locked.Source, "lock");
             if (!NuGetVersion.TryParse(locked.Version, out var version))
@@ -133,8 +131,7 @@ public static class LockReplay
                 );
             }
 
-            var match =
-                MatchArtifact(sameDigest, locked)
+            var match = MatchArtifact(sameDigest, locked)
                 ?? throw Fail(
                     $"--frozen: artifact metadata of {locked.Name} {locked.Version} changed in source '{locked.Source}'"
                 );

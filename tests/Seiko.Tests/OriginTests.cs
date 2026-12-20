@@ -739,11 +739,7 @@ public sealed class OriginTests
             "one",
             dependencies: [("a", null)]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         File.Delete(Path.Combine(fixture.Root, origin));
         Directory.Delete(Path.Combine(fixture.StoreDirectory, ".metadata"), recursive: true);
 
@@ -1246,11 +1242,7 @@ public sealed class OriginTests
 
         // Prime the cache for lib and the origin, then drop only extra's, so a
         // pre-check that walked lib 2.0.0 would now fail.
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         new SeikoClient().Add(
             fixture.Root,
             fixture.Rel(origin),
@@ -1294,11 +1286,7 @@ public sealed class OriginTests
             "b"
         );
 
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         new SeikoClient().Add(
             fixture.Root,
             fixture.Rel(origin),
@@ -1420,11 +1408,7 @@ public sealed class OriginTests
 
         // Prime everything, then keep only hello's and b's index caches: those
         // two stay resolvable, so the probe must get past them to notice X.
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         var metadata = Path.Combine(fixture.StoreDirectory, ".metadata");
         var index = new Uri(server.BaseUrl.TrimEnd('/') + "/index.json");
         var keepB = MetadataCache.PathFor(
@@ -1488,11 +1472,7 @@ public sealed class OriginTests
         );
 
         // Prime b 1.0.0 and hello, but not d.
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         new SeikoClient().Add(
             fixture.Root,
             fixture.Rel(origin),
@@ -1543,11 +1523,7 @@ public sealed class OriginTests
             dependencies: [("x", null)]
         );
 
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         File.Delete(
             MetadataCache.PathFor(
                 fixture.StoreDirectory,
@@ -1594,11 +1570,7 @@ public sealed class OriginTests
             dependencies: [("x", null)]
         );
 
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         new SeikoClient().Add(
             fixture.Root,
             fixture.Rel(origin),
@@ -1877,11 +1849,7 @@ public sealed class OriginTests
             "one",
             dependencies: [("b", null)]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
         var index = new Uri(server.BaseUrl.TrimEnd('/') + "/index.json");
         var keep = new[] { "b", "x" }
@@ -1950,11 +1918,7 @@ public sealed class OriginTests
             "one",
             dependencies: [("x", null)]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
         var index = new Uri(first.BaseUrl.TrimEnd('/') + "/index.json");
         var kept = MetadataCache.PathFor(fixture.StoreDirectory, index.AbsoluteUri);
@@ -2081,11 +2045,7 @@ public sealed class OriginTests
             "one",
             dependencies: [("b", null), ("a", null)]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         File.Delete(Path.Combine(fixture.Root, "seiko.lock.json"));
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
         var index = new Uri(server.BaseUrl.TrimEnd('/') + "/index.json");
@@ -2332,11 +2292,7 @@ public sealed class OriginTests
             "one",
             dependencies: [("a", null)]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
         var index = new Uri(server.BaseUrl.TrimEnd('/') + "/index.json");
         var keepA = MetadataCache.PathFor(
@@ -2408,11 +2364,7 @@ public sealed class OriginTests
             "one",
             dependencies: [("x", null), ("a", null)]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
         var index = new Uri(server.BaseUrl.TrimEnd('/') + "/index.json");
         // Only a stays cached; x must stay unknown, or it is not a placeholder.
@@ -2506,11 +2458,7 @@ public sealed class OriginTests
             "one",
             dependencies: [("a", null), ("c", null), ("z", null), ("w", null)]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
 
         // Prime everything except w, so the leaf carries a placeholder.
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
@@ -2575,11 +2523,7 @@ public sealed class OriginTests
             "one",
             dependencies: [.. names.Select(name => (name, (string?)null))]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
 
         new SeikoClient().Add(
             fixture.Root,
@@ -2763,11 +2707,7 @@ public sealed class OriginTests
             "one",
             dependencies: [("x", "[2.0.0]"), ("b", null)]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
         var index = new Uri(server.BaseUrl.TrimEnd('/') + "/index.json");
         var keep = MetadataCache.PathFor(
@@ -2835,11 +2775,7 @@ public sealed class OriginTests
             "one",
             dependencies: [("o", null)]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
         var firstIndex = new Uri(first.BaseUrl.TrimEnd('/') + "/index.json");
         var secondIndex = new Uri(secondServer.BaseUrl.TrimEnd('/') + "/index.json");
@@ -2925,11 +2861,7 @@ public sealed class OriginTests
             "one",
             dependencies: [("ax", null), ("b", null)]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
         var index = new Uri(server.BaseUrl.TrimEnd('/') + "/index.json");
         var keep = MetadataCache.PathFor(
@@ -3218,11 +3150,7 @@ public sealed class OriginTests
             "one",
             dependencies: [("o", null)]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
         var firstIndex = new Uri(first.BaseUrl.TrimEnd('/') + "/index.json");
         var secondIndex = new Uri(secondServer.BaseUrl.TrimEnd('/') + "/index.json");
@@ -3685,11 +3613,7 @@ public sealed class OriginTests
             "one",
             dependencies: [("x", null), ("b", null)]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
         var index = new Uri(server.BaseUrl.TrimEnd('/') + "/index.json");
         var keep = MetadataCache.PathFor(
@@ -5005,11 +4929,7 @@ public sealed class OriginTests
             "one",
             dependencies: [("x", "[1.0.0,4.0.0)")]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
 
         // Give the mirror's cached x a second, equally specific artifact after
         // the fact: online this would be a real ambiguity, offline it is only
@@ -5087,11 +5007,7 @@ public sealed class OriginTests
             "one",
             dependencies: [("a", null)]
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory
-        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
 
         // cold goes cold; everything else has to stay cached, or gaps would
         // rescue the verdict before the tie is ever judged.

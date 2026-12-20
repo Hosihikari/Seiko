@@ -998,11 +998,9 @@ public sealed class PreserveTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "manifest-preserve"
-                && finding.Message.Contains("schemaVersion 4", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "manifest-preserve"
+            && finding.Message.Contains("schemaVersion 4", StringComparison.Ordinal)
         );
     }
 
@@ -1030,11 +1028,9 @@ public sealed class PreserveTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "manifest-preserve"
-                && finding.Message.Contains("schemaVersion 4", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "manifest-preserve"
+            && finding.Message.Contains("schemaVersion 4", StringComparison.Ordinal)
         );
     }
 
@@ -1061,11 +1057,9 @@ public sealed class PreserveTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "manifest-preserve"
-                && finding.Message.Contains("nope.txt", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "manifest-preserve"
+            && finding.Message.Contains("nope.txt", StringComparison.Ordinal)
         );
     }
 
@@ -1091,9 +1085,8 @@ public sealed class PreserveTests
         fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.0.0]"));
 
         // Empty but present: the field itself still needs 4.
-        RewriteManifest(
-            fixture,
-            node => node["artifact"]!["preserve"] = new System.Text.Json.Nodes.JsonArray()
+        RewriteManifest(fixture, node =>
+            node["artifact"]!["preserve"] = new System.Text.Json.Nodes.JsonArray()
         );
 
         var error = Assert.Throws<SeikoException>(() =>
@@ -1247,9 +1240,8 @@ public sealed class PreserveTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            result.Findings,
-            finding => finding.Message.Contains("preserve", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Message.Contains("preserve", StringComparison.Ordinal)
         );
         Assert.True(result.Errors > 0);
     }
@@ -1297,11 +1289,9 @@ public sealed class PreserveTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "manifest-mismatch"
-                && finding.Message.Contains("preserve", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "manifest-mismatch"
+            && finding.Message.Contains("preserve", StringComparison.Ordinal)
         );
     }
 }

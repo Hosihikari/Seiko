@@ -35,9 +35,8 @@ public sealed class LocalSourceTests
 
         new SeikoClient().SourceAdd(fixture.Root, "extra", directory);
 
-        Assert.Contains(
-            new SeikoClient().ListSources(fixture.Root),
-            source => source.Id == "extra"
+        Assert.Contains(new SeikoClient().ListSources(fixture.Root), source =>
+            source.Id == "extra"
         );
     }
 
@@ -50,9 +49,8 @@ public sealed class LocalSourceTests
         // An unreachable host must still be accepted: `source add` is offline.
         new SeikoClient().SourceAdd(fixture.Root, "remote", "https://example.invalid/index.json");
 
-        Assert.Contains(
-            new SeikoClient().ListSources(fixture.Root),
-            source => source.Id == "remote"
+        Assert.Contains(new SeikoClient().ListSources(fixture.Root), source =>
+            source.Id == "remote"
         );
     }
 

@@ -282,16 +282,13 @@ public sealed class WorkflowTests
 
         var item = Assert.Single(client.Outdated(fixture.Root), entry => entry.Name == "dep");
 
-        Assert.Contains(
-            item.Blockers,
-            blocker =>
-                blocker.Relation == "declaration"
-                && blocker.Target == "dep"
-                && blocker.Range == "[1.0.0]"
+        Assert.Contains(item.Blockers, blocker =>
+            blocker.Relation == "declaration"
+            && blocker.Target == "dep"
+            && blocker.Range == "[1.0.0]"
         );
-        Assert.Contains(
-            item.Blockers,
-            blocker => blocker.Relation == "dependency" && blocker.Target == "app"
+        Assert.Contains(item.Blockers, blocker =>
+            blocker.Relation == "dependency" && blocker.Target == "app"
         );
     }
 
@@ -469,9 +466,8 @@ public sealed class WorkflowTests
         Assert.Equal("lib", item.Name);
         Assert.Equal("1.0.0", item.LatestInRange);
         Assert.Equal("2.0.0", item.Latest);
-        Assert.Contains(
-            item.Blockers,
-            blocker => blocker.Relation == "dependency" && blocker.Target == "app"
+        Assert.Contains(item.Blockers, blocker =>
+            blocker.Relation == "dependency" && blocker.Target == "app"
         );
     }
 
@@ -915,9 +911,8 @@ public sealed class WorkflowTests
         var status = client.CacheStatus(fixture.StoreDirectory);
         Assert.Equal(1, status.StagingItems);
         Assert.Equal(8, status.StagingBytes);
-        Assert.Contains(
-            client.CacheVerify(fixture.StoreDirectory),
-            finding => finding.Code == "cache-staging"
+        Assert.Contains(client.CacheVerify(fixture.StoreDirectory), finding =>
+            finding.Code == "cache-staging"
         );
 
         var clean = client.CacheClean(fixture.Root, fixture.StoreDirectory);

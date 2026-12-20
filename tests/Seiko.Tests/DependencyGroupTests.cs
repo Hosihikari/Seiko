@@ -1308,11 +1308,9 @@ public sealed class DependencyGroupTests
 
         var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory, dryRun: true);
 
-        Assert.Contains(
-            result.Preview!.Diagnostics,
-            diagnostic =>
-                diagnostic.Kind == "artifact-group"
-                && diagnostic.Message.Contains("#0", StringComparison.Ordinal)
+        Assert.Contains(result.Preview!.Diagnostics, diagnostic =>
+            diagnostic.Kind == "artifact-group"
+            && diagnostic.Message.Contains("#0", StringComparison.Ordinal)
         );
     }
 
@@ -1412,11 +1410,9 @@ public sealed class DependencyGroupTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "manifest-group"
-                && finding.Message.Contains("schemaVersion 4", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "manifest-group"
+            && finding.Message.Contains("schemaVersion 4", StringComparison.Ordinal)
         );
     }
 
@@ -1484,11 +1480,9 @@ public sealed class DependencyGroupTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "artifact-group-ambiguous"
-                && finding.Message.Contains("same conditions", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "artifact-group-ambiguous"
+            && finding.Message.Contains("same conditions", StringComparison.Ordinal)
         );
     }
 
@@ -1824,11 +1818,9 @@ public sealed class DependencyGroupTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "manifest-group"
-                && finding.Message.Contains("schemaVersion 4", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "manifest-group"
+            && finding.Message.Contains("schemaVersion 4", StringComparison.Ordinal)
         );
     }
 
@@ -1858,11 +1850,9 @@ public sealed class DependencyGroupTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "manifest-mismatch"
-                && finding.Message.Contains("dependencyGroups", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "manifest-mismatch"
+            && finding.Message.Contains("dependencyGroups", StringComparison.Ordinal)
         );
     }
 

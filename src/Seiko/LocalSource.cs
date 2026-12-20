@@ -25,11 +25,10 @@ public sealed class LocalSource : ISeiSource
             );
         }
 
-        Index =
-            JsonSerializer.Deserialize(
-                File.ReadAllBytes(IndexPath),
-                SeikoJsonContext.Default.IndexRoot
-            ) ?? throw new SeikoException($"source '{config.Id}': invalid index", "source");
+        Index = JsonSerializer.Deserialize(
+            File.ReadAllBytes(IndexPath),
+            SeikoJsonContext.Default.IndexRoot
+        ) ?? throw new SeikoException($"source '{config.Id}': invalid index", "source");
 
         if (Index.SchemaVersion != IndexRoot.CurrentSchemaVersion)
         {

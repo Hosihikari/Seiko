@@ -67,13 +67,11 @@ public sealed class IndexPackageVerifyTests
         var result = IndexVerifier.VerifyPath(path);
 
         Assert.Equal(2, result.Findings.Count(finding => finding.Code == "sei-side-field"));
-        Assert.Contains(
-            result.Findings,
-            finding => finding.Message.Contains("upstream", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Message.Contains("upstream", StringComparison.Ordinal)
         );
-        Assert.Contains(
-            result.Findings,
-            finding => finding.Message.Contains("source*", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Message.Contains("source*", StringComparison.Ordinal)
         );
         Assert.True(result.Errors > 0);
     }

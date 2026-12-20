@@ -130,9 +130,8 @@ public sealed class GenerationTests
         Assert.Equal(2, preview.FromGeneration);
         Assert.Equal(1, preview.ToGeneration);
         Assert.Contains(preview.LockChanges, change => change.Contains("hello 2.0.0 -> 1.0.0"));
-        Assert.Contains(
-            preview.ConfigChanges,
-            change => change.StartsWith("- config:", StringComparison.Ordinal)
+        Assert.Contains(preview.ConfigChanges, change =>
+            change.StartsWith("- config:", StringComparison.Ordinal)
         );
         Assert.Equal("two", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
         Assert.Equal(before, File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));

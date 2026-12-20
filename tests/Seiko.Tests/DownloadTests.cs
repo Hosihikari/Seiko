@@ -464,13 +464,11 @@ public sealed class DownloadTests
         );
 
         Assert.Contains(events, item => item.Phase == SyncPhase.Resolved && item.SeiTotal == 1);
-        Assert.Contains(
-            events,
-            item => item.Phase == SyncPhase.Downloading && item.Name == "hello"
+        Assert.Contains(events, item =>
+            item.Phase == SyncPhase.Downloading && item.Name == "hello"
         );
-        Assert.Contains(
-            events,
-            item => item.Phase == SyncPhase.Completed && item.SeiCompleted == 1
+        Assert.Contains(events, item =>
+            item.Phase == SyncPhase.Completed && item.SeiCompleted == 1
         );
         Assert.Contains(events, item => item.Phase == SyncPhase.Deploying);
     }

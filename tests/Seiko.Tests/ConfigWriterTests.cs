@@ -123,9 +123,8 @@ sei = []
             "https://example.invalid/index.json",
             tokenHosts: ["cdn.example.invalid"]
         );
-        var mirror = Assert.Single(
-            client.ListSources(fixture.Root),
-            source => source.Id == "mirror"
+        var mirror = Assert.Single(client.ListSources(fixture.Root), source =>
+            source.Id == "mirror"
         );
         Assert.Equal(["cdn.example.invalid"], mirror.TokenHosts);
         Assert.Equal("win-x64", client.ConfigGet(fixture.Root, "rid"));

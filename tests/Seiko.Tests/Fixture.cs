@@ -32,21 +32,21 @@ internal static class ArtifactFormats
                 IsZip: false,
                 output => new DeflateStream(output, CompressionLevel.Optimal, leaveOpen: true)
             ),
-            [ArtifactFormat.TarZlib] = new(
-                "tar.zlib",
-                IsZip: false,
-                output => new ZLibStream(output, CompressionLevel.Optimal, leaveOpen: true)
-            ),
-            [ArtifactFormat.TarGZip] = new(
-                "tar.gz",
-                IsZip: false,
-                output => new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true)
-            ),
-            [ArtifactFormat.TarBrotli] = new(
-                "tar.brotli",
-                IsZip: false,
-                output => new BrotliStream(output, CompressionLevel.Optimal, leaveOpen: true)
-            ),
+            [ArtifactFormat.TarZlib] = new("tar.zlib", IsZip: false, output => new ZLibStream(
+                output,
+                CompressionLevel.Optimal,
+                leaveOpen: true
+            )),
+            [ArtifactFormat.TarGZip] = new("tar.gz", IsZip: false, output => new GZipStream(
+                output,
+                CompressionLevel.Optimal,
+                leaveOpen: true
+            )),
+            [ArtifactFormat.TarBrotli] = new("tar.brotli", IsZip: false, output => new BrotliStream(
+                output,
+                CompressionLevel.Optimal,
+                leaveOpen: true
+            )),
         };
 
     public static ArtifactFormatInfo Of(ArtifactFormat format) =>

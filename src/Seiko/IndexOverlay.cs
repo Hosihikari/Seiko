@@ -63,9 +63,8 @@ internal static class IndexOverlay
         var severity = advisory?.Severity?.Trim();
         var index = severity is null
             ? -1
-            : Array.FindIndex(
-                SeverityOrder,
-                item => string.Equals(item, severity, StringComparison.OrdinalIgnoreCase)
+            : Array.FindIndex(SeverityOrder, item =>
+                string.Equals(item, severity, StringComparison.OrdinalIgnoreCase)
             );
         return index;
     }

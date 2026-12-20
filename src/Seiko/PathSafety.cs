@@ -59,7 +59,8 @@ internal static class PathSafety
                         or UnauthorizedAccessException
                         or ArgumentException
                         or NotSupportedException
-            ) { }
+            )
+        { }
 
         return false;
     }

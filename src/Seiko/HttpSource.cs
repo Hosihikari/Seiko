@@ -957,8 +957,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
         else
         {
             var bytes = FetchBytes(uri);
-            index =
-                JsonSerializer.Deserialize(bytes, SeikoJsonContext.Default.IndexRoot)
+            index = JsonSerializer.Deserialize(bytes, SeikoJsonContext.Default.IndexRoot)
                 ?? throw new SeikoException($"source '{Id}': invalid index", "source");
             if (cachePath is not null)
             {

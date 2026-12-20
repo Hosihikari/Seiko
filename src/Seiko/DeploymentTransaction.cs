@@ -294,11 +294,10 @@ internal sealed class DeploymentTransaction
         DeploymentJournal journal;
         try
         {
-            journal =
-                JsonSerializer.Deserialize(
-                    File.ReadAllBytes(journalPath),
-                    SeikoJsonContext.Default.DeploymentJournal
-                ) ?? throw new SeikoException("invalid deployment transaction journal", "deploy");
+            journal = JsonSerializer.Deserialize(
+                File.ReadAllBytes(journalPath),
+                SeikoJsonContext.Default.DeploymentJournal
+            ) ?? throw new SeikoException("invalid deployment transaction journal", "deploy");
         }
         catch (JsonException ex)
         {

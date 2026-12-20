@@ -118,9 +118,8 @@ public sealed class IndexOverlayTests
         // maintainer's critical severity survives a lower source advisory.
         var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
         Assert.Equal("1.0.0", Assert.Single(result.Lock.Sei).Version);
-        Assert.Contains(
-            result.Warnings,
-            warning => warning.Contains("critical", StringComparison.Ordinal)
+        Assert.Contains(result.Warnings, warning =>
+            warning.Contains("critical", StringComparison.Ordinal)
         );
     }
 

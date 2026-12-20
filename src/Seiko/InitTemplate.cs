@@ -36,8 +36,7 @@ public static class InitTemplate
         return path;
     }
 
-    public static string Create() =>
-        $$"""
+    public static string Create() => $$"""
 # Seiko install root
 schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
 

@@ -119,9 +119,8 @@ public sealed class DryRunTests
             dryRun: true
         );
 
-        Assert.Contains(
-            result.Preview!.Changes,
-            change => change.Action == "remove" && change.Name == "hello"
+        Assert.Contains(result.Preview!.Changes, change =>
+            change.Action == "remove" && change.Name == "hello"
         );
         Assert.Single(ConfigLoader.Load(fixture.Root).Sei);
         Assert.NotNull(client.ReadLock(fixture.Root));
@@ -182,12 +181,10 @@ public sealed class DryRunTests
 
         var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory, dryRun: true);
 
-        Assert.Contains(
-            result.Preview!.Diagnostics,
-            diagnostic =>
-                diagnostic.Name == "hello"
-                && diagnostic.Kind == "dependency"
-                && diagnostic.Message.Contains("dep")
+        Assert.Contains(result.Preview!.Diagnostics, diagnostic =>
+            diagnostic.Name == "hello"
+            && diagnostic.Kind == "dependency"
+            && diagnostic.Message.Contains("dep")
         );
         Assert.Contains(result.Preview.Diagnostics, diagnostic => diagnostic.Kind == "artifact");
     }
@@ -213,9 +210,8 @@ public sealed class DryRunTests
 
         var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory, dryRun: true);
 
-        Assert.Contains(
-            result.Preview!.Blocked,
-            block => block.Code == "newer-version" && block.Message.Contains("2.0.0")
+        Assert.Contains(result.Preview!.Blocked, block =>
+            block.Code == "newer-version" && block.Message.Contains("2.0.0")
         );
         Assert.Equal(0, result.FilesDeployed);
     }

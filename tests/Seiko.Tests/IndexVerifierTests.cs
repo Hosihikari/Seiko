@@ -50,11 +50,9 @@ public sealed class IndexVerifierTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "index-schema"
-                && finding.Message.Contains("unsupported index schemaVersion")
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "index-schema"
+            && finding.Message.Contains("unsupported index schemaVersion")
         );
     }
 
@@ -139,11 +137,9 @@ public sealed class IndexVerifierTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "manifest-mismatch"
-                && finding.Message.Contains("dependency", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "manifest-mismatch"
+            && finding.Message.Contains("dependency", StringComparison.Ordinal)
         );
     }
 
@@ -585,11 +581,9 @@ public sealed class IndexVerifierTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "artifact-external"
-                && finding.Message.Contains("path is null", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "artifact-external"
+            && finding.Message.Contains("path is null", StringComparison.Ordinal)
         );
     }
 
@@ -605,11 +599,9 @@ public sealed class IndexVerifierTests
         File.WriteAllText(path, node.ToJsonString());
 
         var nullElement = IndexVerifier.Verify(fixture.SourceDirectory);
-        Assert.Contains(
-            nullElement.Findings,
-            finding =>
-                finding.Code == "artifact-external"
-                && finding.Message.Contains("declaration is null", StringComparison.Ordinal)
+        Assert.Contains(nullElement.Findings, finding =>
+            finding.Code == "artifact-external"
+            && finding.Message.Contains("declaration is null", StringComparison.Ordinal)
         );
 
         node = JsonNode.Parse(File.ReadAllText(path))!;
@@ -622,11 +614,9 @@ public sealed class IndexVerifierTests
         File.WriteAllText(path, node.ToJsonString());
 
         var nullMembers = IndexVerifier.Verify(fixture.SourceDirectory);
-        Assert.Contains(
-            nullMembers.Findings,
-            finding =>
-                finding.Code == "artifact-external"
-                && finding.Message.Contains("has no members", StringComparison.Ordinal)
+        Assert.Contains(nullMembers.Findings, finding =>
+            finding.Code == "artifact-external"
+            && finding.Message.Contains("has no members", StringComparison.Ordinal)
         );
     }
 
@@ -643,9 +633,8 @@ public sealed class IndexVerifierTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory);
 
-        Assert.Contains(
-            result.Findings,
-            finding => finding.Code == "artifact-external" && finding.Message.Contains("userinfo")
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "artifact-external" && finding.Message.Contains("userinfo")
         );
     }
 
@@ -658,11 +647,8 @@ public sealed class IndexVerifierTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "manifest-external"
-                && finding.Message.Contains("also exists inside")
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "manifest-external" && finding.Message.Contains("also exists inside")
         );
     }
 
@@ -678,11 +664,9 @@ public sealed class IndexVerifierTests
 
         var checkedResult = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            checkedResult.Findings,
-            finding =>
-                finding.Code == "manifest-external"
-                && finding.Message.Contains("also exists inside", StringComparison.Ordinal)
+        Assert.Contains(checkedResult.Findings, finding =>
+            finding.Code == "manifest-external"
+            && finding.Message.Contains("also exists inside", StringComparison.Ordinal)
         );
     }
 
@@ -712,13 +696,8 @@ public sealed class IndexVerifierTests
         var result = IndexVerifier.Verify(fixture.SourceDirectory);
 
         Assert.Contains(result.Findings, finding => finding.Code == "artifact-external");
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Message.Contains(
-                    "by case or Unicode normalization",
-                    StringComparison.Ordinal
-                )
+        Assert.Contains(result.Findings, finding =>
+            finding.Message.Contains("by case or Unicode normalization", StringComparison.Ordinal)
         );
     }
 
@@ -811,9 +790,8 @@ public sealed class IndexVerifierTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory);
 
-        Assert.DoesNotContain(
-            result.Findings,
-            finding => finding.Code == "artifact-external-summary"
+        Assert.DoesNotContain(result.Findings, finding =>
+            finding.Code == "artifact-external-summary"
         );
     }
 
@@ -863,11 +841,9 @@ public sealed class IndexVerifierTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "manifest-external"
-                && finding.Message.Contains("both a file and a directory", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "manifest-external"
+            && finding.Message.Contains("both a file and a directory", StringComparison.Ordinal)
         );
     }
 
@@ -896,11 +872,9 @@ public sealed class IndexVerifierTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "artifact-external"
-                && finding.Message.Contains("both a file and a directory", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "artifact-external"
+            && finding.Message.Contains("both a file and a directory", StringComparison.Ordinal)
         );
     }
 
@@ -1134,11 +1108,9 @@ public sealed class IndexVerifierTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory);
 
-        Assert.Contains(
-            result.Findings,
-            finding =>
-                finding.Code == "artifact-external"
-                && finding.Message.Contains("both a file and a directory", StringComparison.Ordinal)
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "artifact-external"
+            && finding.Message.Contains("both a file and a directory", StringComparison.Ordinal)
         );
     }
 
@@ -1221,9 +1193,8 @@ public sealed class IndexVerifierTests
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
 
-        Assert.Contains(
-            result.Findings,
-            finding => finding.Code == "artifact-size" || finding.Code == "artifact-read"
+        Assert.Contains(result.Findings, finding =>
+            finding.Code == "artifact-size" || finding.Code == "artifact-read"
         );
     }
 
@@ -1304,9 +1275,8 @@ public sealed class IndexVerifierTests
         );
 
         Assert.Empty(result.Findings);
-        Assert.DoesNotContain(
-            logs,
-            line => line.Contains("REREVIEW_SENTINEL", StringComparison.Ordinal)
+        Assert.DoesNotContain(logs, line =>
+            line.Contains("REREVIEW_SENTINEL", StringComparison.Ordinal)
         );
     }
 

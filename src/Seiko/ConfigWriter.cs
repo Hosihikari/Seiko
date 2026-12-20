@@ -67,8 +67,7 @@ public static class ConfigWriter
             }
             else
             {
-                var insertAt =
-                    FindSection(lines, "sources")?.Start
+                var insertAt = FindSection(lines, "sources")?.Start
                     ?? FindSection(lines, "sei")?.Start
                     ?? lines.Count;
                 lines.Insert(insertAt, expected);
@@ -213,8 +212,9 @@ public static class ConfigWriter
             return;
         }
 
-        var insertAt =
-            FindSection(lines, "sei")?.Start ?? FindSection(lines, "sources")?.Start ?? lines.Count;
+        var insertAt = FindSection(lines, "sei")?.Start
+            ?? FindSection(lines, "sources")?.Start
+            ?? lines.Count;
         if (insertAt == lines.Count && lines.Count > 0 && lines[^1].Length > 0)
         {
             lines.Add("");

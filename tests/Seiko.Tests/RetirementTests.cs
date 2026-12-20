@@ -31,13 +31,11 @@ public sealed class RetirementTests
         var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
 
         Assert.Equal("1.0.0", Assert.Single(result.Lock.Sei).Version);
-        Assert.Contains(
-            result.Warnings,
-            warning =>
-                warning.Contains(
-                    "skipped critical version(s) of hello: 2.0.0",
-                    StringComparison.Ordinal
-                )
+        Assert.Contains(result.Warnings, warning =>
+            warning.Contains(
+                "skipped critical version(s) of hello: 2.0.0",
+                StringComparison.Ordinal
+            )
         );
     }
 
@@ -64,13 +62,11 @@ public sealed class RetirementTests
         var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
 
         Assert.Equal("1.0.0", Assert.Single(result.Lock.Sei).Version);
-        Assert.Contains(
-            result.Warnings,
-            warning =>
-                warning.Contains(
-                    "skipped critical version(s) of hello: 2.0.0",
-                    StringComparison.Ordinal
-                )
+        Assert.Contains(result.Warnings, warning =>
+            warning.Contains(
+                "skipped critical version(s) of hello: 2.0.0",
+                StringComparison.Ordinal
+            )
         );
     }
 
@@ -100,9 +96,8 @@ public sealed class RetirementTests
         );
 
         Assert.Equal("2.0.0", Assert.Single(result.Lock.Sei).Version);
-        Assert.Contains(
-            result.Warnings,
-            warning => warning.Contains("hello 2.0.0 is critical", StringComparison.Ordinal)
+        Assert.Contains(result.Warnings, warning =>
+            warning.Contains("hello 2.0.0 is critical", StringComparison.Ordinal)
         );
     }
 
@@ -152,9 +147,8 @@ public sealed class RetirementTests
         var result = client.Sync(fixture.Root, fixture.StoreDirectory, mode: SyncMode.Frozen);
 
         Assert.Equal("1.0.0", Assert.Single(result.Lock.Sei).Version);
-        Assert.Contains(
-            result.Warnings,
-            warning => warning.Contains("hello 1.0.0 is yanked", StringComparison.Ordinal)
+        Assert.Contains(result.Warnings, warning =>
+            warning.Contains("hello 1.0.0 is yanked", StringComparison.Ordinal)
         );
     }
 
@@ -175,9 +169,8 @@ public sealed class RetirementTests
 
         var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
 
-        Assert.Contains(
-            result.Warnings,
-            warning => warning.Contains("deprecated: use hello2 instead", StringComparison.Ordinal)
+        Assert.Contains(result.Warnings, warning =>
+            warning.Contains("deprecated: use hello2 instead", StringComparison.Ordinal)
         );
     }
 
@@ -198,13 +191,8 @@ public sealed class RetirementTests
 
         var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
 
-        Assert.Contains(
-            result.Warnings,
-            warning =>
-                warning.Contains(
-                    "deprecated: the whole package is retired",
-                    StringComparison.Ordinal
-                )
+        Assert.Contains(result.Warnings, warning =>
+            warning.Contains("deprecated: the whole package is retired", StringComparison.Ordinal)
         );
     }
 
@@ -239,9 +227,8 @@ public sealed class RetirementTests
             allowCritical: true
         );
         Assert.Equal("2.0.0", Assert.Single(allowed.Lock.Sei).Version);
-        Assert.Contains(
-            allowed.Warnings,
-            warning => warning.Contains("hello 2.0.0 is critical", StringComparison.Ordinal)
+        Assert.Contains(allowed.Warnings, warning =>
+            warning.Contains("hello 2.0.0 is critical", StringComparison.Ordinal)
         );
     }
 
@@ -265,9 +252,8 @@ public sealed class RetirementTests
         var result = client.Sync(fixture.Root, fixture.StoreDirectory, mode: SyncMode.Frozen);
 
         Assert.Equal("2.0.0", Assert.Single(result.Lock.Sei).Version);
-        Assert.Contains(
-            result.Warnings,
-            warning => warning.Contains("hello 2.0.0 is critical", StringComparison.Ordinal)
+        Assert.Contains(result.Warnings, warning =>
+            warning.Contains("hello 2.0.0 is critical", StringComparison.Ordinal)
         );
     }
 

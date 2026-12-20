@@ -89,7 +89,8 @@ public sealed class Resolver
             new SearchBudget(),
             onSolution,
             collectAll
-        ) { }
+        )
+    { }
 
     private Resolver(
         IReadOnlyList<ISeiSource> sources,

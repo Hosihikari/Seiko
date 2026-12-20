@@ -547,9 +547,8 @@ public sealed class DeployLinkTests
 
         var findings = client.CacheVerify(fixture.StoreDirectory);
 
-        Assert.Contains(
-            findings,
-            finding => finding.Code == "cache-corrupt" && finding.Path == link
+        Assert.Contains(findings, finding =>
+            finding.Code == "cache-corrupt" && finding.Path == link
         );
     }
 

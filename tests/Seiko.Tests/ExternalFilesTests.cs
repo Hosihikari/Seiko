@@ -556,9 +556,8 @@ public sealed class ExternalFilesTests
         File.WriteAllText(path, node.ToJsonString());
 
         var again = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
-        Assert.Contains(
-            again.Warnings,
-            warning => warning.Contains("does not match", StringComparison.Ordinal)
+        Assert.Contains(again.Warnings, warning =>
+            warning.Contains("does not match", StringComparison.Ordinal)
         );
         Assert.Equal(1, again.ExternalItems);
 
@@ -573,9 +572,8 @@ public sealed class ExternalFilesTests
         File.WriteAllText(path, node.ToJsonString());
 
         var wrongHost = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
-        Assert.Contains(
-            wrongHost.Warnings,
-            warning => warning.Contains("does not match", StringComparison.Ordinal)
+        Assert.Contains(wrongHost.Warnings, warning =>
+            warning.Contains("does not match", StringComparison.Ordinal)
         );
     }
 
@@ -652,16 +650,13 @@ public sealed class ExternalFilesTests
         );
 
         var logs = new List<string>();
-        new SeikoClient().Sync(
-            fixture.Root,
-            fixture.StoreDirectory,
-            log: message => logs.Add(message)
+        new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory, log: message =>
+            logs.Add(message)
         );
 
         Assert.Contains(logs, message => message.Contains("server.bin", StringComparison.Ordinal));
-        Assert.DoesNotContain(
-            logs,
-            message => message.Contains("SENTINEL", StringComparison.Ordinal)
+        Assert.DoesNotContain(logs, message =>
+            message.Contains("SENTINEL", StringComparison.Ordinal)
         );
 
         // A mismatching download also reports through the error text.
