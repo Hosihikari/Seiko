@@ -373,6 +373,8 @@ public sealed class MirrorTests
         const string MirrorHost = "mirror.example";
         var primaryVariable = HttpSource.TokenEnvironmentName(PrimaryHost);
         var mirrorVariable = HttpSource.TokenEnvironmentName(MirrorHost);
+        var priorPrimary = Environment.GetEnvironmentVariable(primaryVariable);
+        var priorMirror = Environment.GetEnvironmentVariable(mirrorVariable);
         Environment.SetEnvironmentVariable(primaryVariable, "primary-token");
         Environment.SetEnvironmentVariable(mirrorVariable, "mirror-token");
         try
@@ -420,8 +422,8 @@ public sealed class MirrorTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable(primaryVariable, null);
-            Environment.SetEnvironmentVariable(mirrorVariable, null);
+            Environment.SetEnvironmentVariable(primaryVariable, priorPrimary);
+            Environment.SetEnvironmentVariable(mirrorVariable, priorMirror);
         }
     }
 
