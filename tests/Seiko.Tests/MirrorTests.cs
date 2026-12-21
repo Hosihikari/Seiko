@@ -1684,6 +1684,58 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void SourceAddAndRemove_ReloadUppercaseSourcesConfig()
+    {
+        using var fixture = new Fixture();
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            """
+            schemaVersion = 2
+            Sources = [
+              {
+                id = "x"
+                index = "http://127.0.0.1/a"
+                Mirrors = ["http://127.0.0.1/b"]
+              }
+            ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        var initial = Assert.Single(client.ListSources(fixture.Root));
+        Assert.Equal(["http://127.0.0.1/b"], initial.Mirrors);
+
+        var added = Record.Exception(() =>
+            client.SourceAdd(
+                fixture.Root,
+                "y",
+                "http://127.0.0.1/y",
+                mirrors: ["http://127.0.0.1/z"]
+            )
+        );
+        Assert.Null(added);
+        var afterAdd = Record.Exception(() => client.ListSources(fixture.Root));
+        Assert.Null(afterAdd);
+        var sources = client.ListSources(fixture.Root);
+        Assert.Equal(["x", "y"], sources.Select(source => source.Id).ToArray());
+        Assert.Equal(["http://127.0.0.1/b"], sources[0].Mirrors);
+        Assert.Equal(["http://127.0.0.1/z"], sources[1].Mirrors);
+        var text = File.ReadAllText(configPath);
+        Assert.Contains("sources = [", text);
+        Assert.DoesNotContain("Sources =", text);
+
+        var removed = Record.Exception(() => client.SourceRemove(fixture.Root, "x"));
+        Assert.Null(removed);
+        var afterRemove = Record.Exception(() => client.ListSources(fixture.Root));
+        Assert.Null(afterRemove);
+        var remaining = Assert.Single(client.ListSources(fixture.Root));
+        Assert.Equal("y", remaining.Id);
+        Assert.Equal(["http://127.0.0.1/z"], remaining.Mirrors);
+    }
+
+    [Fact]
     public void SourceAdd_RejectsReservedOriginIdWithoutWriting()
     {
         using var fixture = new Fixture();

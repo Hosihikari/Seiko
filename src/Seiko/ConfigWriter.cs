@@ -177,8 +177,8 @@ public static class ConfigWriter
     ) =>
         root.AsEnumerable()
             .Where(pair =>
-                !string.Equals(pair.Key, skip, StringComparison.Ordinal)
-                && !alsoSkip.Contains(pair.Key, StringComparer.Ordinal)
+                !string.Equals(pair.Key, skip, StringComparison.OrdinalIgnoreCase)
+                && !alsoSkip.Contains(pair.Key, StringComparer.OrdinalIgnoreCase)
             )
             .ToDictionary(pair => pair.Key, pair => pair.Value.Value.Raw, StringComparer.Ordinal);
 
@@ -221,23 +221,29 @@ public static class ConfigWriter
 
     private static void ReplaceSection(List<string> lines, string section, List<string> block)
     {
-        var range = FindSection(lines, section);
-        if (range is { } found)
+        var ranges = FindSections(lines, section);
+        if (ranges.Count > 0)
         {
-            lines.RemoveRange(found.Start, found.End - found.Start + 1);
-            lines.InsertRange(found.Start, block);
+            var insertAt = ranges[0].Start;
+            for (var i = ranges.Count - 1; i >= 0; i--)
+            {
+                var range = ranges[i];
+                lines.RemoveRange(range.Start, range.End - range.Start + 1);
+            }
+
+            lines.InsertRange(insertAt, block);
             return;
         }
 
-        var insertAt = FindSection(lines, "sei")?.Start
+        var nextInsertAt = FindSection(lines, "sei")?.Start
             ?? FindSection(lines, "sources")?.Start
             ?? lines.Count;
-        if (insertAt == lines.Count && lines.Count > 0 && lines[^1].Length > 0)
+        if (nextInsertAt == lines.Count && lines.Count > 0 && lines[^1].Length > 0)
         {
             lines.Add("");
         }
 
-        lines.InsertRange(insertAt, block);
+        lines.InsertRange(nextInsertAt, block);
     }
 
     private static List<string> BuildOriginBlock(IReadOnlyList<OriginSpec> origins)
@@ -355,7 +361,7 @@ public static class ConfigWriter
         for (var i = 0; i < lines.Count; i++)
         {
             var trimmed = lines[i].TrimStart();
-            if (!trimmed.StartsWith(key, StringComparison.Ordinal))
+            if (!trimmed.StartsWith(key, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -372,10 +378,17 @@ public static class ConfigWriter
 
     private static (int Start, int End)? FindSection(List<string> lines, string section)
     {
+        var ranges = FindSections(lines, section);
+        return ranges.Count == 0 ? null : ranges[0];
+    }
+
+    private static List<(int Start, int End)> FindSections(List<string> lines, string section)
+    {
+        var ranges = new List<(int Start, int End)>();
         for (var line = 0; line < lines.Count; line++)
         {
             var trimmed = lines[line].TrimStart();
-            if (!trimmed.StartsWith(section, StringComparison.Ordinal))
+            if (!trimmed.StartsWith(section, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -395,6 +408,7 @@ public static class ConfigWriter
             var depth = 0;
             var inString = false;
             var escaped = false;
+            var closed = false;
             for (var current = line; current < lines.Count; current++)
             {
                 var start = current == line ? bracketIndex : 0;
@@ -444,15 +458,26 @@ public static class ConfigWriter
                         depth--;
                         if (depth == 0)
                         {
-                            return (line, current);
+                            ranges.Add((line, current));
+                            line = current;
+                            closed = true;
+                            break;
                         }
                     }
                 }
+
+                if (closed)
+                {
+                    break;
+                }
             }
 
-            throw new SeikoException($"{section} array is not closed", "config");
+            if (!closed)
+            {
+                throw new SeikoException($"{section} array is not closed", "config");
+            }
         }
 
-        return null;
+        return ranges;
     }
 }
