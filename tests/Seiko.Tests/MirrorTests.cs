@@ -408,6 +408,78 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public async Task HttpSource_TimeoutOverridesApplyIndependentlyToParallelRequests()
+    {
+        using var fixture = HelloFixture();
+        File.WriteAllText(
+            Path.Combine(fixture.SourceDirectory, "slow.json"),
+            "{\"schemaVersion\":2,\"sei\":[]}"
+        );
+        using var server = new TestHttpServer(fixture.SourceDirectory)
+        {
+            StallBodyPath = "slow.json",
+            StallDelay = TimeSpan.FromMilliseconds(600),
+        };
+        var config = new SourceConfig { Id = "src", Index = server.BaseUrl + "slow.json" };
+        var shortReady = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var longReady = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async Task<(bool Succeeded, string? Error)> FetchAsync(
+            TimeSpan timeout,
+            TaskCompletionSource ready
+        )
+        {
+            var prior = HttpSource.IdleTimeoutOverride;
+            HttpSource.IdleTimeoutOverride = timeout;
+            try
+            {
+                ready.SetResult();
+                await go.Task;
+                try
+                {
+                    using var session = new DownloadSession(1, CancellationToken.None);
+                    using var source = new HttpSource(
+                        config,
+                        proxy: null,
+                        session,
+                        metadataRoot: null,
+                        offline: false
+                    );
+                    _ = source.Index;
+                    return (true, null);
+                }
+                catch (Exception ex)
+                {
+                    return (false, ex.Message);
+                }
+            }
+            finally
+            {
+                HttpSource.IdleTimeoutOverride = prior;
+            }
+        }
+
+        var shortTask = Task.Run(() =>
+            FetchAsync(TimeSpan.FromMilliseconds(150), shortReady)
+        );
+        var longTask = Task.Run(() => FetchAsync(TimeSpan.FromSeconds(3), longReady));
+        await Task.WhenAll(shortReady.Task, longReady.Task);
+        go.SetResult();
+
+        var shortResult = await shortTask;
+        var longResult = await longTask;
+
+        Assert.True(longResult.Succeeded, longResult.Error);
+        Assert.False(shortResult.Succeeded);
+        Assert.Contains("timed out", shortResult.Error);
+    }
+
+    [Fact]
     public void SourceStatus_ProbesAllTimedOutLocationsIndependently()
     {
         using var fixture = HelloFixture();

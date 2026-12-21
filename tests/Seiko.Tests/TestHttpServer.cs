@@ -235,6 +235,12 @@ internal sealed class TestHttpServer : IDisposable
                 await stream.WriteAsync(bytes.AsMemory(0, 1));
                 await stream.FlushAsync();
                 await Task.Delay(StallDelay, _cts.Token);
+                if (bytes.Length > 1)
+                {
+                    await stream.WriteAsync(bytes.AsMemory(1));
+                    await stream.FlushAsync();
+                }
+
                 return;
             }
 
