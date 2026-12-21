@@ -367,6 +367,44 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void HttpSource_SelectedFirstMirrorIsStickyAfterName404WithAnotherMirror()
+    {
+        using var fixture = HelloFixture();
+        var primaryRoot = Path.Combine(fixture.Root, "primary-empty");
+        var mirror1Root = Path.Combine(fixture.Root, "mirror1-index-only");
+        Directory.CreateDirectory(primaryRoot);
+        Directory.CreateDirectory(mirror1Root);
+        File.Copy(
+            Path.Combine(fixture.SourceDirectory, "index.json"),
+            Path.Combine(mirror1Root, "index.json")
+        );
+        using var primary = new TestHttpServer(primaryRoot);
+        using var mirror1 = new TestHttpServer(mirror1Root);
+        using var mirror2 = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    primary.BaseUrl + "index.json",
+                    [mirror1.BaseUrl + "index.json", mirror2.BaseUrl + "index.json"]
+                ),
+            ],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Info(fixture.Root, "hello", storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("not found", error.Message);
+        Assert.Contains(mirror1.Requests, request => request.Path == "/index.json");
+        Assert.Contains(mirror1.Requests, request => request.Path == "/sei/hello.json");
+        Assert.Empty(mirror2.Requests);
+    }
+
+    [Fact]
     public void HttpSource_UsesMirrorHostTokenAndResolvesRelativeArtifactsAgainstIt()
     {
         const string PrimaryHost = "primary.example";
