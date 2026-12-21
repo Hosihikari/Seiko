@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Hocon;
 using Xunit;
 using static Seiko.Tests.Fixture;
 using static Seiko.Tests.TestMcp;
@@ -2150,32 +2151,32 @@ public sealed class MirrorTests
         var sources = client.ListSources(fixture.Root);
         Assert.Equal(["x", "y"], sources.Select(source => source.Id).ToArray());
 
-        var parsed = HoconConfig.Parse(File.ReadAllText(configPath));
+        var parsed = ParseHocon(File.ReadAllText(configPath));
         Assert.Equal(
             1,
             parsed
                 .AsEnumerable()
                 .Count(pair => string.Equals(pair.Key, "sources", StringComparison.OrdinalIgnoreCase))
         );
-        var meta = HoconConfig.FindTopLevel(parsed, "meta");
+        var meta = TopLevelHocon(parsed, "meta");
         Assert.NotNull(meta);
         Assert.True(meta!.TryGetObject(out var metaObject));
-        var name = HoconConfig.FindField(metaObject!, "name");
+        var name = FieldHocon(metaObject!, "name");
         Assert.NotNull(name);
         Assert.True(name!.TryGetString(out var nameText));
         Assert.Equal("demo", nameText);
-        var nestedList = HoconConfig.FindField(metaObject!, nestedKey);
+        var nestedList = FieldHocon(metaObject!, nestedKey);
         Assert.NotNull(nestedList);
         Assert.True(nestedList!.TryGetArray(out var nestedItems));
         Assert.Equal(2, nestedItems.Count);
-        var deep = HoconConfig.FindField(metaObject!, "deep");
+        var deep = FieldHocon(metaObject!, "deep");
         Assert.NotNull(deep);
         Assert.True(deep!.TryGetObject(out var deepObject));
-        var inner = HoconConfig.FindField(deepObject!, nestedKey);
+        var inner = FieldHocon(deepObject!, nestedKey);
         Assert.NotNull(inner);
         Assert.True(inner!.TryGetString(out var innerText));
         Assert.Equal("inner", innerText);
-        var keep = HoconConfig.FindField(deepObject!, "keep");
+        var keep = FieldHocon(deepObject!, "keep");
         Assert.NotNull(keep);
         Assert.True(keep!.TryGetString(out var keepText));
         Assert.Equal("yes", keepText);
@@ -2278,29 +2279,63 @@ public sealed class MirrorTests
             Record.Exception(() => client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y"))
         );
 
-        var parsed = HoconConfig.Parse(File.ReadAllText(configPath));
-        var rawSources = ConfigLoader.ReadRawSources(parsed);
-        Assert.Equal(2, rawSources.Count);
-        var custom = Assert.Single(rawSources[0].Fields, field => field.Key == "custom");
-        Assert.True(custom.Value.TryGetString(out var customText));
+        var parsed = ParseHocon(File.ReadAllText(configPath));
+        var sourcesValue = TopLevelHocon(parsed, "sources");
+        Assert.NotNull(sourcesValue);
+        Assert.True(sourcesValue!.TryGetArray(out var sourceItems));
+        Assert.Equal(2, sourceItems.Count);
+        Assert.True(sourceItems[0].TryGetObject(out var firstSource));
+        var custom = FieldHocon(firstSource!, "custom");
+        Assert.NotNull(custom);
+        Assert.True(custom!.TryGetString(out var customText));
         Assert.Equal("KEEP", customText);
-        var extra = Assert.Single(rawSources[0].Fields, field => field.Key == "extra");
-        Assert.True(extra.Value.TryGetObject(out var extraObject));
-        var note = HoconConfig.FindField(extraObject!, "note");
+        var extra = FieldHocon(firstSource!, "extra");
+        Assert.NotNull(extra);
+        Assert.True(extra!.TryGetObject(out var extraObject));
+        var note = FieldHocon(extraObject!, "note");
         Assert.NotNull(note);
         Assert.True(note!.TryGetString(out var noteText));
         Assert.Equal("deep", noteText);
-        var tags = HoconConfig.FindField(extraObject!, "tags");
+        var tags = FieldHocon(extraObject!, "tags");
         Assert.NotNull(tags);
         Assert.True(tags!.TryGetArray(out var tagItems));
         Assert.Equal(2, tagItems.Count);
     }
 
     private static int CountTopLevelFields(string text, string name) =>
-        HoconConfig
-            .Parse(text)
+        ParseHocon(text)
             .AsEnumerable()
             .Count(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase));
+
+    private static HoconRoot ParseHocon(string text) => HoconParser.Parse(text, null);
+
+    private static HoconValue? TopLevelHocon(HoconRoot root, string name)
+    {
+        HoconValue? found = null;
+        foreach (var pair in root.AsEnumerable())
+        {
+            if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
+            {
+                found = pair.Value.Value;
+            }
+        }
+
+        return found;
+    }
+
+    private static HoconValue? FieldHocon(HoconObject source, string name)
+    {
+        HoconValue? found = null;
+        foreach (var pair in source)
+        {
+            if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
+            {
+                found = pair.Value.Value;
+            }
+        }
+
+        return found;
+    }
 
     [Fact]
     public void SourceAdd_RejectsReservedOriginIdWithoutWriting()
