@@ -218,9 +218,11 @@ public static class ConfigLoader
             return text;
         }
 
-        return value.Type == HoconType.Number && value.TryGetInt(out var number)
-            ? number.ToString(CultureInfo.InvariantCulture)
-            : null;
+        // Keep the literal spelling of non-string scalars. HOCON numbers such
+        // as `version = 1.2` or `1.0` are version constraints, so reparsing
+        // them through int or a numeric type would silently change or drop
+        // the declared range.
+        return value.Type is HoconType.Number or HoconType.Boolean ? value.Raw : null;
     }
 
     private static List<HoconObject?> ReadSectionEntries(HoconValue? value)
