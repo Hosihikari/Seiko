@@ -48,9 +48,13 @@ public static class ConfigWriter
     {
         var (original, parsed) = ReadConfig(root);
         var extras = ReadSourceExtras(parsed);
+        var rawEntries = ReadRawSourceEntries(original);
         SectionEdit[] edits =
         [
-            new("sources", string.Join("\n", BuildSourcesBlock(sources, extras))),
+            new(
+                "sources",
+                string.Join("\n", BuildSourcesBlock(sources, extras, rawEntries))
+            ),
         ];
         WriteConfig(root, original, parsed, edits);
     }
@@ -262,9 +266,29 @@ public static class ConfigWriter
         }
 
         var editNames = edits.Select(edit => edit.Name).ToList();
+        List<HoconFieldSpan> beforeSpans;
+        List<HoconFieldSpan> afterSpans;
+        try
+        {
+            beforeSpans = HoconText.TopLevelFields(original);
+            afterSpans = HoconText.TopLevelFields(edited);
+        }
+        catch (Exception ex)
+        {
+            throw new SeikoException(
+                $"cannot safely edit seiko.conf ({ex.Message})",
+                "config",
+                ex
+            );
+        }
+
         foreach (var edit in edits)
         {
-            var actual = TopLevelMatching(after, edit.Name).ToList();
+            var actual = afterSpans
+                .Where(field =>
+                    string.Equals(field.Key, edit.Name, StringComparison.OrdinalIgnoreCase)
+                )
+                .ToList();
             if (edit.Block is null)
             {
                 if (actual.Count != 0)
@@ -275,14 +299,11 @@ public static class ConfigWriter
                 continue;
             }
 
-            var expectedRoot = ParseBlock(edit.Block);
-            var expected = TopLevelMatching(expectedRoot, edit.Name).ToList();
             if (
-                expected.Count != 1
-                || actual.Count != 1
+                actual.Count != 1
                 || !string.Equals(
-                    HoconConfig.RenderValue(actual[0].Value),
-                    HoconConfig.RenderValue(expected[0].Value),
+                    NormalizeNewlines(actual[0].Raw(edited)),
+                    NormalizeNewlines(edit.Block),
                     StringComparison.Ordinal
                 )
             )
@@ -304,22 +325,6 @@ public static class ConfigWriter
 
         // Comparing raw declarations proves the edit did not rewrite an
         // unedited field's expression into its current evaluated value.
-        List<HoconFieldSpan> beforeSpans;
-        List<HoconFieldSpan> afterSpans;
-        try
-        {
-            beforeSpans = HoconText.TopLevelFields(original);
-            afterSpans = HoconText.TopLevelFields(edited);
-        }
-        catch (Exception ex)
-        {
-            throw new SeikoException(
-                $"cannot safely edit seiko.conf ({ex.Message})",
-                "config",
-                ex
-            );
-        }
-
         var beforeRaw = beforeSpans
             .Where(field => !editNames.Contains(field.Key, StringComparer.OrdinalIgnoreCase))
             .Select(field => (field.Key, field.Raw(original)))
@@ -333,6 +338,9 @@ public static class ConfigWriter
             throw UnsafeLayout(editNames[0]);
         }
     }
+
+    private static string NormalizeNewlines(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal);
 
     private static HoconRoot ParseBlock(string block)
     {
@@ -488,9 +496,77 @@ public static class ConfigWriter
         return extras;
     }
 
+    private static Dictionary<string, string> ReadRawSourceEntries(string original)
+    {
+        var entries = new Dictionary<string, string>(StringComparer.Ordinal);
+        var ambiguous = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            var fields = HoconText.TopLevelFields(original);
+            foreach (
+                var field in fields.Where(field =>
+                    string.Equals(field.Key, "sources", StringComparison.OrdinalIgnoreCase)
+                )
+            )
+            {
+                foreach (var raw in HoconText.ArrayObjectItems(original, field.ValueStart))
+                {
+                    string? id;
+                    bool hasRetiredPriority;
+                    try
+                    {
+                        var rawFields = HoconText.TopLevelFields(raw);
+                        var idField = rawFields.FirstOrDefault(item =>
+                            string.Equals(item.Key, "id", StringComparison.OrdinalIgnoreCase)
+                        );
+                        hasRetiredPriority = rawFields.Any(item =>
+                            string.Equals(
+                                item.Key,
+                                "priority",
+                                StringComparison.OrdinalIgnoreCase
+                            )
+                        );
+                        if (idField.Key is null)
+                        {
+                            continue;
+                        }
+
+                        var idText = raw[idField.ValueStart..idField.End];
+                        var evaluated = HoconConfig.Parse("id = " + idText);
+                        id = HoconConfig.ReadScalar(
+                            HoconConfig.FindTopLevel(evaluated, "id")
+                        );
+                    }
+                    catch (Exception)
+                    {
+                        continue;
+                    }
+
+                    if (string.IsNullOrEmpty(id) || hasRetiredPriority || ambiguous.Contains(id))
+                    {
+                        continue;
+                    }
+
+                    if (!entries.TryAdd(id, raw))
+                    {
+                        entries.Remove(id);
+                        ambiguous.Add(id);
+                    }
+                }
+            }
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+
+        return entries;
+    }
+
     private static List<string> BuildSourcesBlock(
         IReadOnlyList<SourceConfig> sources,
-        IReadOnlyDictionary<string, List<KeyValuePair<string, HoconValue>>> extras
+        IReadOnlyDictionary<string, List<KeyValuePair<string, HoconValue>>> extras,
+        IReadOnlyDictionary<string, string> rawEntries
     )
     {
         if (sources.Count == 0)
@@ -501,6 +577,12 @@ public static class ConfigWriter
         var lines = new List<string> { "sources = [" };
         foreach (var source in sources)
         {
+            if (rawEntries.TryGetValue(source.Id, out var raw))
+            {
+                lines.Add($"  {raw},");
+                continue;
+            }
+
             var parts = new List<string>
             {
                 $"id = \"{HoconConfig.Escape(source.Id)}\"",

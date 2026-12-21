@@ -2345,6 +2345,49 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void SourceAdd_PreservesExistingSourceEntryExpressions()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_SOURCE_PROBE_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "DUMMY-ONLY");
+        try
+        {
+            var configPath = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                configPath,
+                $$"""
+                schemaVersion = 2
+                sourceBase = "http://127.0.0.1/a"
+                sources = [{
+                  id = "x"
+                  index = ${sourceBase}
+                  custom = ${?{{variable}}}
+                }]
+                rid = "win-x64"
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            Assert.Null(
+                Record.Exception(() => client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y"))
+            );
+
+            var text = File.ReadAllText(configPath);
+            Assert.Contains("index = ${sourceBase}", text);
+            Assert.Contains("custom = ${?" + variable + "}", text);
+            Assert.DoesNotContain("DUMMY-ONLY", text);
+            var sources = client.ListSources(fixture.Root);
+            Assert.Equal(["x", "y"], sources.Select(source => source.Id).ToArray());
+            Assert.Equal("http://127.0.0.1/a", sources[0].Index);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
     public void SourceAdd_DropsRetiredPriorityField()
     {
         using var fixture = new Fixture();

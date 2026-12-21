@@ -2,7 +2,7 @@ using System.Text;
 
 namespace Seiko;
 
-internal readonly record struct HoconFieldSpan(string Key, int Start, int End)
+internal readonly record struct HoconFieldSpan(string Key, int Start, int End, int ValueStart)
 {
     public string Raw(string text) => text[Start..End];
 }
@@ -73,17 +73,57 @@ internal static class HoconText
                 throw new FormatException($"missing value for '{key}'");
             }
 
+            var valueStart = index;
             var end = ScanValue(text, index, rootBraced);
             if (end <= index)
             {
                 throw new FormatException($"empty value for '{key}' at offset {index}");
             }
 
-            fields.Add(new HoconFieldSpan(key, start, end));
+            fields.Add(new HoconFieldSpan(key, start, end, valueStart));
             index = end;
         }
 
         return fields;
+    }
+
+    // Raw object items of a top-level array value. Used by the source writer
+    // to keep untouched source entries verbatim, including substitutions and
+    // comments inside them.
+    public static List<string> ArrayObjectItems(string text, int valueStart)
+    {
+        var items = new List<string>();
+        if (valueStart >= text.Length || text[valueStart] != '[')
+        {
+            return items;
+        }
+
+        var index = valueStart + 1;
+        while (true)
+        {
+            index = SkipTrivia(text, index);
+            if (index >= text.Length || text[index] == ']')
+            {
+                return items;
+            }
+
+            if (text[index] == '{')
+            {
+                var end = ScanBalanced(text, index);
+                items.Add(text[index..end]);
+                index = end;
+                continue;
+            }
+
+            if (text[index] is '[')
+            {
+                index = ScanBalanced(text, index);
+                continue;
+            }
+
+            var scalarEnd = ScanValue(text, index, rootBraced: false);
+            index = scalarEnd > index ? scalarEnd : index + 1;
+        }
     }
 
     private static int SkipTrivia(string text, int index)
