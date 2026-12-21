@@ -1609,6 +1609,7 @@ public sealed class MirrorTests
 
         var sources = ConfigLoader.Load(fixture.Root).Sources;
 
+        Assert.Equal(["x", "y"], sources.Select(source => source.Id).ToArray());
         Assert.Equal(2, sources.Count);
         var x = Assert.Single(sources, source => source.Id == "x");
         Assert.Equal("http://127.0.0.1/a", x.Index);
@@ -1621,7 +1622,7 @@ public sealed class MirrorTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Config_MergesOverlappingMixedCaseSourceContainers(bool uppercaseFirst)
+    public void Config_RejectsDuplicateFieldsAcrossMixedCaseSourceContainers(bool uppercaseFirst)
     {
         using var fixture = new Fixture();
         const string Upper = """
@@ -1645,13 +1646,100 @@ public sealed class MirrorTests
             """
         );
 
-        var error = Record.Exception(() => ConfigLoader.Load(fixture.Root));
-        Assert.Null(error);
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("duplicate field", error.Message);
+        Assert.Contains("conflicts", error.Message);
+    }
+
+    [Theory]
+    [InlineData(
+        """
+        mirrors = ["http://127.0.0.1/b"]
+        Mirrors = []
+        """
+    )]
+    [InlineData(
+        """
+        mirrors = "wrong"
+        Mirrors = []
+        """
+    )]
+    [InlineData(
+        """
+        tokenHosts = ["a.b"]
+        TokenHosts = []
+        """
+    )]
+    [InlineData(
+        """
+        id = "x"
+        Id = "x"
+        """
+    )]
+    public void Config_RejectsCaseConflictingSourceFields(string fields)
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [
+              {
+                id = "x"
+                index = "http://127.0.0.1/a"
+                {{fields}}
+              }
+            ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("duplicate field", error.Message);
+    }
+
+    [Fact]
+    public void Config_RejectsNullMirrorEntry()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [ { id = "x", index = "http://127.0.0.1/a", mirrors = [null] } ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("mirror", error.Message);
+    }
+
+    [Fact]
+    public void Config_IgnoresNullTokenHostsEntries()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [ { id = "x", index = "http://127.0.0.1/a", tokenHosts = [null] } ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
         var source = Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
 
-        Assert.Equal("x", source.Id);
-        Assert.Equal("http://127.0.0.1/a", source.Index);
-        Assert.Equal(["http://127.0.0.1/m"], source.Mirrors);
+        Assert.Null(source.TokenHosts);
     }
 
     [Theory]
