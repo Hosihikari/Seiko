@@ -72,9 +72,6 @@ internal static class SourceUrls
         return value.AsSpan(authorityStart, authorityEnd - authorityStart).Contains('@');
     }
 
-    public static bool TryParseHttp(string? value, out Uri? uri) =>
-        TryParseHttp(value, out uri, out _);
-
     public static void Validate(SourceConfig source, string? context = null)
     {
         var mirrors = source.Mirrors ?? [];
