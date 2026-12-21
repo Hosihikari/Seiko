@@ -344,7 +344,10 @@ public static class ConfigLoader
             }
         }
 
-        return byKey.Values.ToList();
+        return byKey
+            .OrderBy(pair => pair.Key, Comparer<string>.Create(HoconConfig.CompareKeys))
+            .Select(pair => pair.Value)
+            .ToList();
     }
 
     private static SeikoException InvalidMirrors(string path, string id) =>

@@ -1742,6 +1742,52 @@ public sealed class MirrorTests
         Assert.Null(source.TokenHosts);
     }
 
+    [Fact]
+    public void Config_OrdersSourceObjectKeysLikeConfigurationView()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = {
+              z = { id = "z", index = "http://127.0.0.1/z" }
+              a = { id = "a", index = "http://127.0.0.1/a" }
+            }
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var sources = ConfigLoader.Load(fixture.Root).Sources;
+
+        Assert.Equal(["a", "z"], sources.Select(source => source.Id).ToArray());
+    }
+
+    [Fact]
+    public void Config_OrdersMixedObjectAndArraySourcesLikeConfigurationView()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = {
+              1 = { id = "y", index = "http://127.0.0.1/y" }
+            }
+            Sources = [
+              { id = "x", index = "http://127.0.0.1/x" }
+            ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var sources = ConfigLoader.Load(fixture.Root).Sources;
+
+        Assert.Equal(["x", "y"], sources.Select(source => source.Id).ToArray());
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
