@@ -1265,6 +1265,47 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void Config_PreservesLeadingSpaceInLocalIndexPath()
+    {
+        using var fixture = HelloFixture();
+        CopyDirectory(fixture.SourceDirectory, Path.Combine(fixture.Root, " dir"));
+        var plain = Path.Combine(fixture.Root, "dir");
+        Directory.CreateDirectory(plain);
+        File.WriteAllText(Path.Combine(plain, "index.json"), "{\"schemaVersion\":2,\"sei\":[]}");
+        WriteSourcesConfig(fixture, [SourceBlock("src", " dir/index.json")]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(" dir/index.json", status.Selected);
+        Assert.Equal(1, status.SeiCount);
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesLeadingSpaceInLocalIndexPath()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var spaced = Path.Combine(fixture.Root, " dir");
+        Directory.CreateDirectory(spaced);
+        File.Copy(
+            Path.Combine(fixture.SourceDirectory, "index.json"),
+            Path.Combine(spaced, "index.json")
+        );
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "spaced", " dir/index.json");
+
+        var added = Assert.Single(
+            client.ListSources(fixture.Root),
+            source => source.Id == "spaced"
+        );
+        Assert.Equal(" dir/index.json", added.Index);
+    }
+
+    [Fact]
     public void Config_TrimsPrimaryAndMirrorHttpAddresses()
     {
         using var fixture = new Fixture();

@@ -2218,7 +2218,10 @@ public sealed class SeikoClient
             throw new SeikoException("source add requires id and index", "usage");
         }
 
-        index = index.Trim();
+        if (SourceUrls.IsHttp(index))
+        {
+            index = index.Trim();
+        }
 
         using var rootLock = ProcessLock.Acquire(
             Path.Combine(root, ".seiko", "install.lock"),
