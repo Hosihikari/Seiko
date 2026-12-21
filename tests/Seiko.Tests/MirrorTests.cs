@@ -1767,6 +1767,38 @@ public sealed class MirrorTests
         Assert.Equal(["a", "z"], sources.Select(source => source.Id).ToArray());
     }
 
+    [Theory]
+    [InlineData("10,2,1a")]
+    [InlineData("2,10,1a")]
+    [InlineData("1a,10,2")]
+    [InlineData("2,1a,10")]
+    [InlineData("1a,2,10")]
+    [InlineData("10,1a,2")]
+    public void Config_OrdersMixedNumericAndTextSourceKeysConsistently(string keyOrder)
+    {
+        using var fixture = new Fixture();
+        var entries = keyOrder
+            .Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(key =>
+                $"  \"{key}\" = {{ id = \"{key}\", index = \"http://127.0.0.1/{key}\" }}"
+            );
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = {
+            {{string.Join("\n", entries)}}
+            }
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var sources = ConfigLoader.Load(fixture.Root).Sources;
+
+        Assert.Equal(["2", "10", "1a"], sources.Select(source => source.Id).ToArray());
+    }
+
     [Fact]
     public void Config_OrdersMixedObjectAndArraySourcesLikeConfigurationView()
     {

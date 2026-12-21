@@ -90,6 +90,10 @@ internal static class HoconConfig
         return false;
     }
 
+    // Mirrors the configuration view's key ordering: segment by `:`, numeric
+    // segments compare numerically and sort before text segments, and text
+    // segments compare case-insensitively. The ordinal tie-break makes the
+    // comparer a total order even for spellings that differ only by case.
     public static int CompareKeys(string? x, string? y)
     {
         if (ReferenceEquals(x, y))
@@ -107,33 +111,52 @@ internal static class HoconConfig
             return 1;
         }
 
-        var xParts = x.Split(':', StringSplitOptions.RemoveEmptyEntries);
-        var yParts = y.Split(':', StringSplitOptions.RemoveEmptyEntries);
-        for (var i = 0; i < Math.Min(xParts.Length, yParts.Length); i++)
+        var xParts = x.Split(':');
+        var yParts = y.Split(':');
+        for (var i = 0; i < Math.Max(xParts.Length, yParts.Length); i++)
         {
-            var xIsNumber = int.TryParse(
-                xParts[i],
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var xNumber
-            );
-            var yIsNumber = int.TryParse(
-                yParts[i],
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var yNumber
-            );
-            var result =
-                xIsNumber && yIsNumber
-                    ? xNumber.CompareTo(yNumber)
-                    : string.Compare(xParts[i], yParts[i], StringComparison.OrdinalIgnoreCase);
+            var xSegment = i < xParts.Length ? xParts[i] : null;
+            var ySegment = i < yParts.Length ? yParts[i] : null;
+            var result = CompareSegments(xSegment, ySegment);
             if (result != 0)
             {
                 return result;
             }
         }
 
-        return xParts.Length.CompareTo(yParts.Length);
+        return string.CompareOrdinal(x, y);
+    }
+
+    private static int CompareSegments(string? x, string? y)
+    {
+        var xIsNumber = int.TryParse(
+            x,
+            NumberStyles.Integer,
+            CultureInfo.InvariantCulture,
+            out var xNumber
+        );
+        var yIsNumber = int.TryParse(
+            y,
+            NumberStyles.Integer,
+            CultureInfo.InvariantCulture,
+            out var yNumber
+        );
+        if (xIsNumber && yIsNumber)
+        {
+            return xNumber.CompareTo(yNumber);
+        }
+
+        if (xIsNumber)
+        {
+            return -1;
+        }
+
+        if (yIsNumber)
+        {
+            return 1;
+        }
+
+        return string.Compare(x, y, StringComparison.OrdinalIgnoreCase);
     }
 
     public static string Escape(string value) =>
