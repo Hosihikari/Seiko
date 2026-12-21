@@ -193,9 +193,6 @@ internal static class HoconConfig
 
         return value.Raw;
     }
-
-    public static string RenderField(string key, HoconValue value) =>
-        $"{FormatKey(key)} = {RenderValue(value)}";
 }
 
 // Fields of one logical HOCON object after case-insensitive container merging.

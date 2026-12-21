@@ -97,7 +97,7 @@ public static class ConfigWriter
         IReadOnlyList<SectionEdit> edits
     )
     {
-        var output = RenderEdited(original, parsed, edits);
+        var output = RenderEdited(original, edits);
         EnsureSafeEdit(original, output, edits);
         WriteText(root, output);
     }
@@ -107,7 +107,6 @@ public static class ConfigWriter
     // reference and layout detail stays byte for byte as the user wrote it.
     private static string RenderEdited(
         string original,
-        HoconRoot parsed,
         IReadOnlyList<SectionEdit> edits
     )
     {
@@ -341,26 +340,6 @@ public static class ConfigWriter
 
     private static string NormalizeNewlines(string text) =>
         text.Replace("\r\n", "\n", StringComparison.Ordinal);
-
-    private static HoconRoot ParseBlock(string block)
-    {
-        try
-        {
-            return HoconConfig.Parse(block);
-        }
-        catch (Exception ex)
-        {
-            throw new SeikoException("the generated config block is invalid", "config", ex);
-        }
-    }
-
-    private static IEnumerable<(string Key, HoconValue Value)> TopLevelMatching(
-        HoconRoot root,
-        string name
-    ) =>
-        root.AsEnumerable()
-            .Where(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
-            .Select(pair => (pair.Key, pair.Value.Value));
 
     private static IEnumerable<(string Key, HoconValue Value)> TopLevelExcept(
         HoconRoot root,
@@ -619,6 +598,4 @@ public static class ConfigWriter
             parts.Add($"{key} = [{string.Join(", ", items)}]");
         }
     }
-
-    internal static string Escape(string value) => HoconConfig.Escape(value);
 }
