@@ -1180,6 +1180,34 @@ public sealed class MirrorTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => catalog);
     }
 
+    [Fact]
+    public void SourceAdd_CleansUpTempConfigWhenReplaceFails()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var before = File.ReadAllText(configPath);
+        using (new FileStream(configPath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+        {
+            Assert.ThrowsAny<Exception>(() =>
+                new SeikoClient().SourceAdd(
+                    fixture.Root,
+                    "remote",
+                    "https://example.invalid/index.json",
+                    mirrors: ["https://mirror.example.invalid/index.json?key=SECRET"]
+                )
+            );
+        }
+
+        Assert.Equal(before, File.ReadAllText(configPath));
+        Assert.Empty(Directory.GetFiles(fixture.Root, "seiko.conf.tmp-*"));
+    }
+
     private sealed class RoutingHandler : HttpMessageHandler
     {
         private readonly Func<Uri, HttpResponseMessage> _respond;

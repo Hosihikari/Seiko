@@ -198,8 +198,25 @@ public static class ConfigWriter
         }
 
         var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        File.WriteAllText(temp, output, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        File.Move(temp, path, overwrite: true);
+        try
+        {
+            File.WriteAllText(
+                temp,
+                output,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)
+            );
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                File.Delete(temp);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+
+            throw;
+        }
     }
 
     private static void ReplaceSection(List<string> lines, string section, List<string> block)
