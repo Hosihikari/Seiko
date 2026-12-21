@@ -568,6 +568,70 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void HttpSource_IsolatesTokensAcrossMultipleMirrors()
+    {
+        const string PrimaryHost = "primary.example";
+        const string Mirror1Host = "mirror1.example";
+        const string Mirror2Host = "mirror2.example";
+        var primaryVariable = HttpSource.TokenEnvironmentName(PrimaryHost);
+        var mirror1Variable = HttpSource.TokenEnvironmentName(Mirror1Host);
+        var mirror2Variable = HttpSource.TokenEnvironmentName(Mirror2Host);
+        var priorPrimary = Environment.GetEnvironmentVariable(primaryVariable);
+        var priorMirror1 = Environment.GetEnvironmentVariable(mirror1Variable);
+        var priorMirror2 = Environment.GetEnvironmentVariable(mirror2Variable);
+        Environment.SetEnvironmentVariable(primaryVariable, "primary-token");
+        Environment.SetEnvironmentVariable(mirror1Variable, "mirror1-token");
+        Environment.SetEnvironmentVariable(mirror2Variable, "mirror2-token");
+        try
+        {
+            var indexJson = JsonSerializer.SerializeToUtf8Bytes(
+                new IndexRoot { Sei = ["hello"] },
+                SeikoJsonContext.Default.IndexRoot
+            );
+            var handler = new RoutingHandler(uri =>
+                uri.Host == Mirror2Host
+                    ? new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(indexJson),
+                    }
+                    : new HttpResponseMessage(HttpStatusCode.NotFound)
+            );
+            using var session = new DownloadSession(1, CancellationToken.None);
+            using var source = new HttpSource(
+                new SourceConfig
+                {
+                    Id = "src",
+                    Index = $"https://{PrimaryHost}/index.json",
+                    Mirrors = [
+                        $"https://{Mirror1Host}/index.json",
+                        $"https://{Mirror2Host}/index.json",
+                    ],
+                },
+                proxy: null,
+                session,
+                metadataRoot: null,
+                offline: false,
+                handler
+            );
+
+            Assert.Equal(3, handler.Requests.Count);
+            Assert.Equal("Bearer primary-token", handler.Requests[0].Authorization);
+            Assert.Equal("Bearer mirror1-token", handler.Requests[1].Authorization);
+            Assert.Equal("Bearer mirror2-token", handler.Requests[2].Authorization);
+            Assert.Equal(
+                "https://mirror2.example/artifacts/hello.zip",
+                source.ResolveArtifact(new ArtifactLocation { Url = "artifacts/hello.zip" })
+            );
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(primaryVariable, priorPrimary);
+            Environment.SetEnvironmentVariable(mirror1Variable, priorMirror1);
+            Environment.SetEnvironmentVariable(mirror2Variable, priorMirror2);
+        }
+    }
+
+    [Fact]
     public void Offline_SelectsFirstValidCachedRootAndReplaysFromMirror()
     {
         using var fixture = HelloFixture();
