@@ -13,8 +13,14 @@ public sealed class HttpSource : ISeiSource, IDisposable
     private static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromSeconds(30);
     private static TimeSpan IdleTimeout => IdleTimeoutOverride ?? DefaultIdleTimeout;
 
-    // Readable by tests; production keeps the default.
-    internal static TimeSpan? IdleTimeoutOverride { get; set; }
+    // Readable by tests; production keeps the default. Ambient per execution
+    // context so parallel tests cannot change each other's timeout.
+    private static readonly AsyncLocal<TimeSpan?> IdleTimeoutOverrideValue = new();
+    internal static TimeSpan? IdleTimeoutOverride
+    {
+        get => IdleTimeoutOverrideValue.Value;
+        set => IdleTimeoutOverrideValue.Value = value;
+    }
 
     private readonly HttpClient _client = null!;
     private readonly Uri _baseUri = null!;

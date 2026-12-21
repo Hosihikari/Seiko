@@ -381,6 +381,33 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public async Task HttpSource_TimeoutOverrideIsIsolatedPerExecutionContext()
+    {
+        var prior = HttpSource.IdleTimeoutOverride;
+        HttpSource.IdleTimeoutOverride = TimeSpan.FromMilliseconds(50);
+        try
+        {
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var changed = Task.Run(async () =>
+            {
+                HttpSource.IdleTimeoutOverride = TimeSpan.FromMilliseconds(123);
+                ready.SetResult();
+                await Task.Delay(50);
+                Assert.Equal(TimeSpan.FromMilliseconds(123), HttpSource.IdleTimeoutOverride);
+            });
+
+            await ready.Task;
+            Assert.Equal(TimeSpan.FromMilliseconds(50), HttpSource.IdleTimeoutOverride);
+            await changed;
+            Assert.Equal(TimeSpan.FromMilliseconds(50), HttpSource.IdleTimeoutOverride);
+        }
+        finally
+        {
+            HttpSource.IdleTimeoutOverride = prior;
+        }
+    }
+
+    [Fact]
     public void SourceStatus_ProbesAllTimedOutLocationsIndependently()
     {
         using var fixture = HelloFixture();
