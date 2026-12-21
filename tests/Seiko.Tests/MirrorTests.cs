@@ -717,6 +717,13 @@ public sealed class MirrorTests
             .Single(item => item!["id"]!.GetValue<string>() == "src")!;
         Assert.Equal(mirrorUrl, added["mirrors"]![0]!.GetValue<string>());
 
+        var list = CallTool(mcp, "source_list", new JsonObject { ["root"] = fixture.Root });
+        Assert.False(list["isError"]!.GetValue<bool>());
+        var listed = JsonNode
+            .Parse(ToolText(list))!.AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "src")!;
+        Assert.Equal(mirrorUrl, Assert.Single(listed["mirrors"]!.AsArray())!.GetValue<string>());
+
         var status = CallTool(
             mcp,
             "source_status",
