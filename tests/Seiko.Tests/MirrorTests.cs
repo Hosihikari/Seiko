@@ -1569,6 +1569,143 @@ public sealed class MirrorTests
         Assert.Empty(Directory.GetFiles(fixture.Root, "seiko.conf.tmp-*"));
     }
 
+    [Fact]
+    public void Lock_RecordsSourceIdWithoutLocation()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        var primaryUrl = server.BaseUrl + "missing/index.json";
+        var mirrorUrl = server.BaseUrl + "index.json";
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primaryUrl, [mirrorUrl])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(1, result.SeiInstalled);
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockText = File.ReadAllText(lockPath);
+        var lockFile = LockFile.Read(lockPath)!;
+        Assert.Equal(["src"], lockFile.Sources);
+        Assert.Equal("src", Assert.Single(lockFile.Sei).Source);
+        Assert.DoesNotContain(primaryUrl, lockText);
+        Assert.DoesNotContain(mirrorUrl, lockText);
+    }
+
+    [Fact]
+    public void FrozenAndLockedReplaySelectMirrorWithoutRewritingLock()
+    {
+        using var fixture = HelloFixture();
+        var mirrorRoot = Path.Combine(fixture.Root, "mirror-copy");
+        CopyDirectory(fixture.SourceDirectory, mirrorRoot);
+        using var primary = new TestHttpServer(fixture.SourceDirectory);
+        using var mirror = new TestHttpServer(mirrorRoot);
+        var primaryUrl = primary.BaseUrl + "index.json";
+        var mirrorUrl = mirror.BaseUrl + "index.json";
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primaryUrl, [mirrorUrl])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        var first = client.Sync(fixture.Root, fixture.StoreDirectory);
+        Assert.Equal(1, first.SeiInstalled);
+        Assert.Empty(mirror.Requests);
+
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockBytes = File.ReadAllBytes(lockPath);
+        var oldTime = DateTime.UtcNow.AddMinutes(-5);
+        File.SetLastWriteTimeUtc(lockPath, oldTime);
+        File.Delete(Path.Combine(fixture.SourceDirectory, "index.json"));
+
+        foreach (var mode in new[] { SyncMode.Frozen, SyncMode.Locked })
+        {
+            var mirrorRequests = mirror.Requests.Count;
+            var replay = client.Sync(fixture.Root, fixture.StoreDirectory, mode: mode);
+
+            Assert.Equal(1, replay.SeiInstalled);
+            Assert.True(mirror.Requests.Count > mirrorRequests);
+            Assert.Equal(lockBytes, File.ReadAllBytes(lockPath));
+            Assert.True(
+                (File.GetLastWriteTimeUtc(lockPath) - oldTime).Duration()
+                    < TimeSpan.FromSeconds(1)
+            );
+        }
+    }
+
+    [Fact]
+    public void FrozenAndLockedReplayRejectArtifactDigestMismatchFromMirror()
+    {
+        using var fixture = HelloFixture();
+        var mirrorRoot = Path.Combine(fixture.Root, "mirror-copy");
+        CopyDirectory(fixture.SourceDirectory, mirrorRoot);
+        using var primary = new TestHttpServer(fixture.SourceDirectory);
+        using var mirror = new TestHttpServer(mirrorRoot);
+        var primaryUrl = primary.BaseUrl + "index.json";
+        var mirrorUrl = mirror.BaseUrl + "index.json";
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primaryUrl, [mirrorUrl])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        var artifact = Assert.Single(Directory.GetFiles(Path.Combine(mirrorRoot, "artifacts")));
+        var bytes = File.ReadAllBytes(artifact);
+        bytes[0] ^= 0xFF;
+        File.WriteAllBytes(artifact, bytes);
+        File.Delete(Path.Combine(fixture.SourceDirectory, "index.json"));
+
+        foreach (var mode in new[] { SyncMode.Frozen, SyncMode.Locked })
+        {
+            var store = Path.Combine(
+                fixture.Root,
+                mode == SyncMode.Frozen ? "store-frozen" : "store-locked"
+            );
+            var error = Assert.Throws<SeikoException>(() =>
+                client.Sync(fixture.Root, store, mode: mode)
+            );
+            Assert.Equal("checksum", error.Code);
+        }
+    }
+
+    [Fact]
+    public void Sync_DoesNotComparePrimaryAndMirrorContents()
+    {
+        using var fixture = HelloFixture();
+        var mirrorRoot = Path.Combine(fixture.Root, "mirror-copy");
+        CopyDirectory(fixture.SourceDirectory, mirrorRoot);
+        File.WriteAllBytes(
+            Path.Combine(mirrorRoot, "index.json"),
+            JsonSerializer.SerializeToUtf8Bytes(
+                new IndexRoot { Sei = [] },
+                SeikoJsonContext.Default.IndexRoot
+            )
+        );
+        using var primary = new TestHttpServer(fixture.SourceDirectory);
+        using var mirror = new TestHttpServer(mirrorRoot);
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    primary.BaseUrl + "index.json",
+                    [mirror.BaseUrl + "index.json"]
+                ),
+            ],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(1, result.SeiInstalled);
+        Assert.Equal("hello", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+        Assert.Empty(mirror.Requests);
+    }
+
     private sealed class RoutingHandler : HttpMessageHandler
     {
         private readonly Func<Uri, HttpResponseMessage> _respond;
