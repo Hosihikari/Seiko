@@ -1395,8 +1395,31 @@ public sealed class MirrorTests
     }
 
     [Theory]
+    [InlineData("u:pass@127.0.0.1/a?key=SECRET", "127.0.0.1/a")]
+    [InlineData("127.0.0.1/a?sig=ABC", "127.0.0.1/a")]
+    [InlineData("//u:pass@127.0.0.1/path://test?q=SECRET", "//127.0.0.1/path://test")]
+    public void Config_RedactsSchemelessAndProtocolRelativeMirrorAddresses(
+        string mirror,
+        string redacted
+    )
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a", [mirror])]);
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains(redacted, error.Message);
+        Assert.DoesNotContain("pass", error.Message);
+        Assert.DoesNotContain("SECRET", error.Message);
+        Assert.DoesNotContain("ABC", error.Message);
+    }
+
+    [Theory]
     [InlineData("ftp://u:pass@127.0.0.1/a?key=SECRET")]
     [InlineData("//u:pass@127.0.0.1/a?key=SECRET")]
+    [InlineData("u:pass@127.0.0.1/a?key=SECRET")]
+    [InlineData("127.0.0.1/a?sig=SECRET")]
     public void SourceStatus_RedactsCredentialsInLocalAndInvalidAddressErrors(string indexPath)
     {
         using var fixture = new Fixture();
@@ -1419,6 +1442,7 @@ public sealed class MirrorTests
         Assert.Contains("index not found", problems);
         Assert.DoesNotContain("u:pass", problems);
         Assert.DoesNotContain("key=SECRET", problems);
+        Assert.DoesNotContain("sig=SECRET", problems);
     }
 
     [Fact]

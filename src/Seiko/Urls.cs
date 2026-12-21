@@ -114,19 +114,17 @@ internal static class Urls
     {
         var cut = candidate.IndexOfAny(['?', '#']);
         var visible = cut < 0 ? candidate : candidate[..cut];
+        // A leading `//` introduces the authority before any later `://`
+        // inside the path, so check it first.
         int authorityStart;
-        var scheme = visible.IndexOf("://", StringComparison.Ordinal);
-        if (scheme >= 0)
-        {
-            authorityStart = scheme + 3;
-        }
-        else if (visible.StartsWith("//", StringComparison.Ordinal))
+        if (visible.StartsWith("//", StringComparison.Ordinal))
         {
             authorityStart = 2;
         }
         else
         {
-            return visible;
+            var scheme = SchemeDelimiterIndex(visible);
+            authorityStart = scheme >= 0 ? scheme + 3 : 0;
         }
 
         var authorityEnd = visible.IndexOf('/', authorityStart);
@@ -168,13 +166,55 @@ internal static class Urls
         if (
             trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith("//", StringComparison.Ordinal)
-            || trimmed.Contains("://", StringComparison.Ordinal)
+            || SchemeDelimiterIndex(trimmed) >= 0
+            || HasSchemelessCredentialOrQuery(trimmed)
         )
         {
             return StripTextually(trimmed);
         }
 
         return value;
+    }
+
+    // A scheme delimiter only counts at the start of the text, not inside a
+    // path that happens to contain `://`.
+    private static int SchemeDelimiterIndex(string value)
+    {
+        var index = value.IndexOf("://", StringComparison.Ordinal);
+        if (index <= 0 || !char.IsAsciiLetter(value[0]))
+        {
+            return -1;
+        }
+
+        for (var i = 1; i < index; i++)
+        {
+            var c = value[i];
+            if (!char.IsAsciiLetterOrDigit(c) && c is not ('+' or '-' or '.'))
+            {
+                return -1;
+            }
+        }
+
+        return index;
+    }
+
+    // Schemeless addresses can still carry userinfo or a query/fragment; an
+    // ordinary local path usually has neither. Backslash ends an authority
+    // too, so a Windows path component with `@` stays a path.
+    private static bool HasSchemelessCredentialOrQuery(string value)
+    {
+        if (value.Contains('?') || value.Contains('#'))
+        {
+            return true;
+        }
+
+        var authorityEnd = value.IndexOfAny(['/', '\\']);
+        if (authorityEnd < 0)
+        {
+            authorityEnd = value.Length;
+        }
+
+        return value.AsSpan(0, authorityEnd).Contains('@');
     }
 
     // Logs and errors may be persisted or handed to MCP callers. Drop userinfo,
