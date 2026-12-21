@@ -58,13 +58,11 @@ public sealed class MirrorTests
         }
     }
 
-    private static int FreePort()
+    private static (Socket Holder, int Port) ReserveClosedPort()
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
+        var holder = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        holder.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        return (holder, ((IPEndPoint)holder.LocalEndPoint!).Port);
     }
 
     [Fact]
@@ -261,12 +259,14 @@ public sealed class MirrorTests
     {
         using var fixture = HelloFixture();
         using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        var (portHolder, closedPort) = ReserveClosedPort();
+        using var heldPort = portHolder;
         WriteSourcesConfig(
             fixture,
             [
                 SourceBlock(
                     "src",
-                    $"http://127.0.0.1:{FreePort()}/index.json",
+                    $"http://127.0.0.1:{closedPort}/index.json",
                     [mirror.BaseUrl + "index.json"]
                 ),
             ],
