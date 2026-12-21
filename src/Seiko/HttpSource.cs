@@ -15,11 +15,11 @@ public sealed class HttpSource : ISeiSource, IDisposable
 
     // Readable by tests; production keeps the default. Ambient per execution
     // context so parallel tests cannot change each other's timeout.
-    private static readonly AsyncLocal<TimeSpan?> IdleTimeoutOverrideValue = new();
+    private static readonly AsyncLocal<TimeSpan?> s_idleTimeoutOverrideValue = new();
     internal static TimeSpan? IdleTimeoutOverride
     {
-        get => IdleTimeoutOverrideValue.Value;
-        set => IdleTimeoutOverrideValue.Value = value;
+        get => s_idleTimeoutOverrideValue.Value;
+        set => s_idleTimeoutOverrideValue.Value = value;
     }
 
     private readonly HttpClient _client = null!;
