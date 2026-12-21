@@ -532,6 +532,12 @@ public sealed class MirrorTests
 
         File.Delete(mirrorPath);
         Assert.Equal(primary, SourceUrls.SelectOfflineLocation(config, fixture.StoreDirectory));
+        var (location, cached) = SourceUrls.FindFirstCachedLocation(
+            fixture.StoreDirectory,
+            [primary, mirror]
+        );
+        Assert.Equal(primary, location);
+        Assert.Null(cached);
     }
 
     [Fact]
