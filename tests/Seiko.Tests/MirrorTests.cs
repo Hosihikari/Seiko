@@ -279,6 +279,108 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void Sync_TriesLocationsInDeclarationOrder()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    server.BaseUrl + "missing-primary/index.json",
+                    [
+                        server.BaseUrl + "missing-mirror1/index.json",
+                        server.BaseUrl + "index.json",
+                    ]
+                ),
+            ],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(1, result.SeiInstalled);
+        Assert.Equal(
+            ["/missing-primary/index.json", "/missing-mirror1/index.json", "/index.json"],
+            server.Requests.Take(3).Select(request => request.Path).ToArray()
+        );
+    }
+
+    [Fact]
+    public void Sync_FallsBackToMirrorAfterRootReadTimeout()
+    {
+        using var fixture = HelloFixture();
+        File.WriteAllText(
+            Path.Combine(fixture.SourceDirectory, "slow.json"),
+            "{\"schemaVersion\":2,\"sei\":[]}"
+        );
+        using var primary = new TestHttpServer(fixture.SourceDirectory)
+        {
+            StallBodyPath = "slow.json",
+            StallDelay = TimeSpan.FromSeconds(10),
+        };
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primary.BaseUrl + "slow.json", [mirror.BaseUrl + "index.json"])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+        var prior = HttpSource.IdleTimeoutOverride;
+        HttpSource.IdleTimeoutOverride = TimeSpan.FromMilliseconds(500);
+        try
+        {
+            var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+            Assert.Equal(1, result.SeiInstalled);
+            Assert.Contains(primary.Requests, request => request.Path == "/slow.json");
+            Assert.Contains(mirror.Requests, request => request.Path == "/index.json");
+        }
+        finally
+        {
+            HttpSource.IdleTimeoutOverride = prior;
+        }
+    }
+
+    [Fact]
+    public void SourceStatus_ReportsTimedOutLocationAndStillProbesMirror()
+    {
+        using var fixture = HelloFixture();
+        using var primary = new TestHttpServer(fixture.SourceDirectory)
+        {
+            StallBodyPath = "index.json",
+            StallDelay = TimeSpan.FromSeconds(10),
+        };
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        var primaryUrl = primary.BaseUrl + "index.json";
+        var mirrorUrl = mirror.BaseUrl + "index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primaryUrl, [mirrorUrl])]);
+        var prior = HttpSource.IdleTimeoutOverride;
+        HttpSource.IdleTimeoutOverride = TimeSpan.FromMilliseconds(500);
+        try
+        {
+            var status = Assert.Single(
+                new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+            );
+
+            Assert.True(status.Reachable);
+            Assert.Equal(mirrorUrl, status.Selected);
+            Assert.False(status.Locations[0].Reachable);
+            Assert.Contains(
+                status.Locations[0].Problems,
+                problem => problem.Contains("timed out")
+            );
+            Assert.True(status.Locations[1].Reachable);
+            Assert.True(status.Locations[1].Selected);
+            Assert.Contains(mirror.Requests, request => request.Path == "/index.json");
+        }
+        finally
+        {
+            HttpSource.IdleTimeoutOverride = prior;
+        }
+    }
+
+    [Fact]
     public void HttpSource_AllLocationsFailAggregatesSanitizedUrlsAndReasons()
     {
         using var fixture = HelloFixture();

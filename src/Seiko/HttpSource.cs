@@ -10,7 +10,11 @@ public sealed class HttpSource : ISeiSource, IDisposable
     private const int MaxSegments = 4;
     private const long MaxMetadataBytes = 32L << 20;
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(15);
-    private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromSeconds(30);
+    private static TimeSpan IdleTimeout => IdleTimeoutOverride ?? DefaultIdleTimeout;
+
+    // Readable by tests; production keeps the default.
+    internal static TimeSpan? IdleTimeoutOverride { get; set; }
 
     private readonly HttpClient _client = null!;
     private readonly Uri _baseUri = null!;
