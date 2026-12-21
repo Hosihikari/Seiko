@@ -687,6 +687,55 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void Cli_RepeatedMirrorsRoundTripAndSourceRemoveDeletesMirrors()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var mirror1 = "https://m1.example.invalid/index.json";
+        var mirror2 = "https://m2.example.invalid/index.json";
+
+        var add = Cli.Run(
+            [
+                "source",
+                "add",
+                "remote",
+                "https://example.invalid/index.json",
+                "--mirror",
+                mirror1,
+                "--mirror",
+                mirror2,
+                "--root",
+                fixture.Root,
+                "--json",
+            ],
+            env
+        );
+        Assert.Equal(0, add.ExitCode);
+        var added = JsonNode
+            .Parse(add.Stdout)!["data"]!.AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "remote")!;
+        Assert.Equal(
+            [mirror1, mirror2],
+            added["mirrors"]!.AsArray().Select(node => node!.GetValue<string>()).ToArray()
+        );
+
+        var remove = Cli.Run(
+            ["source", "remove", "remote", "--root", fixture.Root, "--json"],
+            env
+        );
+        Assert.Equal(0, remove.ExitCode);
+        Assert.DoesNotContain(
+            JsonNode.Parse(remove.Stdout)!["data"]!.AsArray(),
+            item => item!["id"]!.GetValue<string>() == "remote"
+        );
+        var config = File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf"));
+        Assert.DoesNotContain(mirror1, config);
+        Assert.DoesNotContain(mirror2, config);
+        Assert.Contains("local", config);
+    }
+
+    [Fact]
     public void Mcp_SourceAddListAndStatusExposeMirrorsAndLocations()
     {
         using var fixture = HelloFixture();
