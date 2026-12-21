@@ -1242,7 +1242,7 @@ public sealed class MirrorTests
         using var fixture = HelloFixture();
         using var server = new TestHttpServer(fixture.SourceDirectory)
         {
-            TruncateBodyResponses = 1,
+            TruncateBodyResponses = 4,
             TruncateBodyPath = "catalog.json",
         };
         var indexUrl = server.BaseUrl + "index.json";
@@ -1265,6 +1265,63 @@ public sealed class MirrorTests
         );
         Assert.True(offline.Reachable);
         Assert.False(offline.CatalogPresent);
+    }
+
+    [Fact]
+    public void SourceStatus_RetriesTruncatedRootIndexOnSameLocation()
+    {
+        using var fixture = HelloFixture();
+        var primaryRoot = Path.Combine(fixture.Root, "primary");
+        var mirrorRoot = Path.Combine(fixture.Root, "mirror");
+        CopyDirectory(fixture.SourceDirectory, primaryRoot);
+        CopyDirectory(fixture.SourceDirectory, mirrorRoot);
+        using var primary = new TestHttpServer(primaryRoot)
+        {
+            TruncateBodyResponses = 1,
+            TruncateBodyPath = "index.json",
+        };
+        using var mirror = new TestHttpServer(mirrorRoot);
+        var primaryUrl = primary.BaseUrl + "index.json";
+        var mirrorUrl = mirror.BaseUrl + "index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primaryUrl, [mirrorUrl])]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(primaryUrl, status.Selected);
+        Assert.True(status.Locations[0].Selected);
+        Assert.True(status.Locations[1].Reachable);
+        Assert.False(status.Locations[1].Selected);
+        Assert.True(
+            primary.Requests.Count(request => request.Path == "/index.json") >= 2
+        );
+    }
+
+    [Fact]
+    public void SourceStatus_RetriesTruncatedCatalogOnSelectedLocation()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory)
+        {
+            TruncateBodyResponses = 1,
+            TruncateBodyPath = "catalog.json",
+        };
+        var indexUrl = server.BaseUrl + "index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", indexUrl)]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(indexUrl, status.Selected);
+        Assert.True(status.CatalogPresent);
+        Assert.Empty(status.Problems);
+        Assert.True(
+            server.Requests.Count(request => request.Path == "/catalog.json") >= 2
+        );
     }
 
     [Theory]

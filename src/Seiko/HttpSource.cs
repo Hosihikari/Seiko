@@ -195,7 +195,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
         await _session.HttpSlots.WaitAsync(_session.CancellationToken).ConfigureAwait(false);
         try
         {
-            using var response = await SendWithRetryAsync(
+            var (status, bytes) = await SendReadBodyWithRetryAsync(
                     () => NewRequest(HttpMethod.Get, uri),
                     "source",
                     $"GET {SafeUri(uri)}",
@@ -203,7 +203,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 )
                 .ConfigureAwait(false);
 
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            if (status == HttpStatusCode.NotFound)
             {
                 _cache[name] = null;
                 if (cachePath is not null)
@@ -221,16 +221,14 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 return null;
             }
 
-            if (!response.IsSuccessStatusCode)
+            if ((int)status is < 200 or > 299)
             {
                 throw new SeikoException(
-                    $"source '{Id}': HTTP {(int)response.StatusCode} for {SafeUri(uri)}",
+                    $"source '{Id}': HTTP {(int)status} for {SafeUri(uri)}",
                     "source"
                 );
             }
 
-            var bytes = await ReadAllBytesAsync(response, _session.CancellationToken)
-                .ConfigureAwait(false);
             SeiIndex? sei;
             try
             {
@@ -797,6 +795,49 @@ public sealed class HttpSource : ISeiSource, IDisposable
         CancellationToken cancellationToken
     )
     {
+        var (response, _) = await SendWithRetryCoreAsync(
+                requestFactory,
+                errorCode,
+                description,
+                readBody: null,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        return response;
+    }
+
+    private async Task<(HttpStatusCode Status, byte[] Body)> SendReadBodyWithRetryAsync(
+        Func<HttpRequestMessage> requestFactory,
+        string errorCode,
+        string description,
+        CancellationToken cancellationToken
+    )
+    {
+        var (response, body) = await SendWithRetryCoreAsync(
+                requestFactory,
+                errorCode,
+                description,
+                (response, token) =>
+                    response.IsSuccessStatusCode
+                        ? ReadAllBytesAsync(response, token)
+                        : Task.FromResult(Array.Empty<byte>()),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        using (response)
+        {
+            return (response.StatusCode, body ?? []);
+        }
+    }
+
+    private async Task<(HttpResponseMessage Response, byte[]? Body)> SendWithRetryCoreAsync(
+        Func<HttpRequestMessage> requestFactory,
+        string errorCode,
+        string description,
+        Func<HttpResponseMessage, CancellationToken, Task<byte[]>>? readBody,
+        CancellationToken cancellationToken
+    )
+    {
         for (var attempt = 1; ; attempt++)
         {
             HttpResponseMessage response;
@@ -847,9 +888,51 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 continue;
             }
 
-            return response;
+            if (readBody is null)
+            {
+                return (response, null);
+            }
+
+            try
+            {
+                var body = await readBody(response, cancellationToken).ConfigureAwait(false);
+                return (response, body);
+            }
+            catch (Exception ex)
+                when (IsRetryableBodyFailure(ex, cancellationToken) && attempt < MaxAttempts)
+            {
+                _session.Log?.Invoke($"{description}: {ex.Message}, retrying (attempt {attempt})");
+                response.Dispose();
+                await Task.Delay(Backoff(attempt), cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                response.Dispose();
+                throw new SeikoException("request timed out", errorCode);
+            }
+            catch (HttpRequestException ex)
+            {
+                response.Dispose();
+                throw new SeikoException(ex.Message, errorCode, ex);
+            }
+            catch
+            {
+                response.Dispose();
+                throw;
+            }
         }
     }
+
+    private static bool IsRetryableBodyFailure(
+        Exception exception,
+        CancellationToken cancellationToken
+    ) =>
+        exception is IOException or InvalidDataException or HttpRequestException
+        || (
+            !cancellationToken.IsCancellationRequested
+            && exception is OperationCanceledException or SeikoException { Code: "download" }
+        );
 
     private static bool IsRetryable(HttpStatusCode status) =>
         status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
@@ -1046,7 +1129,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
             SeiCatalog? catalog;
             try
             {
-                using var response = SendWithRetryAsync(
+                var (status, bytes) = SendReadBodyWithRetryAsync(
                         () => NewRequest(HttpMethod.Get, uri),
                         "source",
                         $"GET {SafeUri(uri)}",
@@ -1054,15 +1137,13 @@ public sealed class HttpSource : ISeiSource, IDisposable
                     )
                     .GetAwaiter()
                     .GetResult();
-                if (!response.IsSuccessStatusCode)
+                if ((int)status is < 200 or > 299)
                 {
                     return null;
                 }
 
                 catalog = JsonSerializer.Deserialize(
-                    ReadAllBytesAsync(response, _session.CancellationToken)
-                        .GetAwaiter()
-                        .GetResult(),
+                    bytes,
                     SeikoJsonContext.Default.SeiCatalog
                 );
             }
@@ -1104,7 +1185,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
         _session.HttpSlots.Wait(_session.CancellationToken);
         try
         {
-            using var response = SendWithRetryAsync(
+            var (status, body) = SendReadBodyWithRetryAsync(
                     () => NewRequest(HttpMethod.Get, uri, location),
                     "source",
                     $"GET {SafeUri(uri)}",
@@ -1112,17 +1193,15 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 )
                 .GetAwaiter()
                 .GetResult();
-            if (!response.IsSuccessStatusCode)
+            if ((int)status is < 200 or > 299)
             {
                 throw new SeikoException(
-                    $"source '{Id}': HTTP {(int)response.StatusCode} for {SafeUri(uri)}",
+                    $"source '{Id}': HTTP {(int)status} for {SafeUri(uri)}",
                     "source"
                 );
             }
 
-            return ReadAllBytesAsync(response, _session.CancellationToken)
-                .GetAwaiter()
-                .GetResult();
+            return body;
         }
         finally
         {
