@@ -5,7 +5,7 @@ namespace Seiko;
 
 public static class ConfigWriter
 {
-    private static readonly HashSet<string> SourceFieldNames = new(
+    private static readonly HashSet<string> s_sourceFieldNames = new(
         StringComparer.OrdinalIgnoreCase
     )
     {
@@ -13,6 +13,9 @@ public static class ConfigWriter
         "index",
         "mirrors",
         "tokenHosts",
+        // `priority` is retired (ADR-0023); a rewrite drops it instead of
+        // preserving it as an unknown extension field.
+        "priority",
     };
 
     public static void WriteSpecs(string root, string section, IReadOnlyList<SeiSpec> specs) =>
@@ -478,7 +481,7 @@ public static class ConfigWriter
             }
 
             extras[id] = rawSource
-                .Fields.Where(field => !SourceFieldNames.Contains(field.Key))
+                .Fields.Where(field => !s_sourceFieldNames.Contains(field.Key))
                 .ToList();
         }
 

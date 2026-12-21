@@ -2345,6 +2345,35 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void SourceAdd_DropsRetiredPriorityField()
+    {
+        using var fixture = new Fixture();
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            """
+            schemaVersion = 2
+            sources = [{
+              id = "x"
+              index = "http://127.0.0.1/a"
+              priority = 42
+            }]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        Assert.Null(
+            Record.Exception(() => client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y"))
+        );
+
+        var text = File.ReadAllText(configPath);
+        Assert.DoesNotContain("priority", text);
+        Assert.Equal(["x", "y"], client.ListSources(fixture.Root).Select(s => s.Id).ToArray());
+    }
+
+    [Fact]
     public void SourceAdd_PreservesUneditedDeclarationsAndSubstitutionsVerbatim()
     {
         using var fixture = new Fixture();
