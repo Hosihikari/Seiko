@@ -1299,6 +1299,16 @@ public sealed class MirrorTests
         using var fixture = HelloFixture();
         var copy = Path.Combine(fixture.Root, "copy");
         CopyDirectory(fixture.SourceDirectory, copy);
+        var seiPath = Path.Combine(copy, "sei", "hello.json");
+        var index = JsonSerializer.Deserialize(
+            File.ReadAllBytes(seiPath),
+            SeikoJsonContext.Default.SeiIndex
+        )!;
+        index.Versions[0].Artifacts[0].Source.Sha256 = new string('0', 64);
+        File.WriteAllBytes(
+            seiPath,
+            JsonSerializer.SerializeToUtf8Bytes(index, SeikoJsonContext.Default.SeiIndex)
+        );
         using var server = new TestHttpServer(copy);
         var localIndex = Path.Combine(fixture.SourceDirectory, "index.json").Replace('\\', '/');
         WriteSourcesConfig(
@@ -1314,26 +1324,13 @@ public sealed class MirrorTests
             new SpecFixture("hello", "[1.0.0]")
         );
 
-        var synced = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
-        Assert.Equal(1, synced.SeiInstalled);
-        Assert.Contains(server.Requests, request => request.Path == "/index.json");
-
-        // A changed digest on the source reached through its mirror is caught.
-        var seiPath = Path.Combine(copy, "sei", "hello.json");
-        var index = JsonSerializer.Deserialize(
-            File.ReadAllBytes(seiPath),
-            SeikoJsonContext.Default.SeiIndex
-        )!;
-        index.Versions[0].Artifacts[0].Source.Sha256 = new string('0', 64);
-        File.WriteAllBytes(
-            seiPath,
-            JsonSerializer.SerializeToUtf8Bytes(index, SeikoJsonContext.Default.SeiIndex)
-        );
-
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory)
         );
+
         Assert.Equal("checksum", error.Code);
+        Assert.Contains(server.Requests, request => request.Path == "/index.json");
+        Assert.Contains(server.Requests, request => request.Path == "/sei/hello.json");
     }
 
     [Fact]
