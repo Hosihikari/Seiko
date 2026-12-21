@@ -623,6 +623,88 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void SourceStatus_SelectsMirrorWhenPrimarySchemaIsUnsupported()
+    {
+        using var fixture = HelloFixture();
+        var primaryRoot = Path.Combine(fixture.Root, "primary-bad-schema");
+        Directory.CreateDirectory(primaryRoot);
+        File.WriteAllText(
+            Path.Combine(primaryRoot, "index.json"),
+            "{\"schemaVersion\":1,\"sei\":[]}"
+        );
+        using var primary = new TestHttpServer(primaryRoot);
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        var primaryUrl = primary.BaseUrl + "index.json";
+        var mirrorUrl = mirror.BaseUrl + "index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primaryUrl, [mirrorUrl])]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(mirrorUrl, status.Selected);
+        Assert.Equal(1, status.SeiCount);
+        Assert.True(status.CatalogPresent);
+        Assert.False(status.Locations[0].Reachable);
+        Assert.True(status.Locations[1].Selected);
+        Assert.Contains(
+            status.Problems,
+            problem =>
+                problem.Contains(primaryUrl) && problem.Contains("schemaVersion")
+        );
+
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var cli = Cli.Run(["source", "status", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, cli.ExitCode);
+        var row = JsonNode
+            .Parse(cli.Stdout)!["data"]!.AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "src")!;
+        Assert.Equal(mirrorUrl, row["selected"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Cli_SourceStatusAllLocationsFailExitsOneWithNullSelected()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        var primaryUrl = server.BaseUrl + "missing-one/index.json";
+        var mirrorUrl = server.BaseUrl + "missing-two/index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primaryUrl, [mirrorUrl])]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var json = Cli.Run(["source", "status", "--root", fixture.Root, "--json"], env);
+
+        Assert.Equal(1, json.ExitCode);
+        var row = JsonNode
+            .Parse(json.Stdout)!["data"]!.AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "src")!.AsObject();
+        Assert.False(row["reachable"]!.GetValue<bool>());
+        Assert.True(row.ContainsKey("selected"));
+        Assert.Null(row["selected"]);
+        Assert.True(row.ContainsKey("seiCount"));
+        Assert.Null(row["seiCount"]);
+        Assert.False(row["catalogPresent"]!.GetValue<bool>());
+        var locations = row["locations"]!.AsArray();
+        Assert.Equal(2, locations.Count);
+        Assert.All(locations, location => Assert.False(location!["reachable"]!.GetValue<bool>()));
+        Assert.All(locations, location => Assert.False(location!["selected"]!.GetValue<bool>()));
+        Assert.Contains(
+            row["problems"]!.AsArray(),
+            problem => problem!.GetValue<string>().Contains(primaryUrl)
+        );
+        Assert.Contains(
+            row["problems"]!.AsArray(),
+            problem => problem!.GetValue<string>().Contains(mirrorUrl)
+        );
+
+        var human = Cli.Run(["source", "status", "--root", fixture.Root], env);
+        Assert.Equal(1, human.ExitCode);
+        Assert.Contains(primaryUrl, human.Stdout);
+        Assert.Contains(mirrorUrl, human.Stdout);
+    }
+
+    [Fact]
     public void Cli_SourceAddMirrorsListAndStatusExitZeroWhenMirrorWorks()
     {
         using var fixture = HelloFixture();
