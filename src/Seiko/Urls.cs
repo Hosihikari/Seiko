@@ -164,9 +164,10 @@ internal static class Urls
         return visible;
     }
 
-    // Configured source addresses can be file URLs, protocol-relative URLs, or
-    // invalid addresses with a non-http scheme. Strip userinfo, query and
-    // fragment from URLs and leave ordinary local paths untouched.
+    // Configured local source addresses can be file URLs, protocol-relative
+    // URLs, or ordinary paths. Strip userinfo, query and fragment from URL
+    // forms while leaving local paths, including leading spaces and path names
+    // containing `@` or `#`, untouched.
     public static string RedactAddress(string value)
     {
         var trimmed = value.Trim();
@@ -175,18 +176,51 @@ internal static class Urls
             return redacted;
         }
 
+        if (IsDrivePath(trimmed))
+        {
+            return value;
+        }
+
         if (
             trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith("//", StringComparison.Ordinal)
-            || SchemeDelimiterIndex(trimmed) >= 0
-            || HasSchemelessCredentialOrQuery(trimmed)
+            || TryGetSchemeAndSlashes(trimmed, out _, out _)
+            || trimmed.Contains('?')
         )
+        {
+            return StripTextually(trimmed);
+        }
+
+        var authorityEnd = trimmed.IndexOfAny(['/', '\\']);
+        if (authorityEnd < 0)
+        {
+            authorityEnd = trimmed.Length;
+        }
+
+        var authority = trimmed[..authorityEnd];
+        var at = authority.LastIndexOf('@');
+        if (at > 0 && IsHostLike(authority[..at], authority[(at + 1)..]))
         {
             return StripTextually(trimmed);
         }
 
         return value;
     }
+
+    // Local paths such as `pkg@v1/index.json` and `@team/index.json` look
+    // superficially like userinfo; only treat the prefix as credentials when
+    // it has URL-like shape.
+    private static bool IsHostLike(string userInfo, string host) =>
+        userInfo.Contains(':')
+        || host.Contains('.')
+        || host.Contains(':')
+        || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsDrivePath(string value) =>
+        value.Length >= 3
+        && char.IsAsciiLetter(value[0])
+        && value[1] == ':'
+        && value[2] is '\\' or '/';
 
     // Validation errors describe arbitrary configured addresses, even when
     // the input is not a syntactically valid URL at all.
@@ -243,47 +277,6 @@ internal static class Urls
         }
 
         return slashCount > 0;
-    }
-
-    // A scheme delimiter only counts at the start of the text, not inside a
-    // path that happens to contain `://`.
-    private static int SchemeDelimiterIndex(string value)
-    {
-        var index = value.IndexOf("://", StringComparison.Ordinal);
-        if (index <= 0 || !char.IsAsciiLetter(value[0]))
-        {
-            return -1;
-        }
-
-        for (var i = 1; i < index; i++)
-        {
-            var c = value[i];
-            if (!char.IsAsciiLetterOrDigit(c) && c is not ('+' or '-' or '.'))
-            {
-                return -1;
-            }
-        }
-
-        return index;
-    }
-
-    // Schemeless addresses can still carry userinfo or a query/fragment; an
-    // ordinary local path usually has neither. Backslash ends an authority
-    // too, so a Windows path component with `@` stays a path.
-    private static bool HasSchemelessCredentialOrQuery(string value)
-    {
-        if (value.Contains('?') || value.Contains('#'))
-        {
-            return true;
-        }
-
-        var authorityEnd = value.IndexOfAny(['/', '\\']);
-        if (authorityEnd < 0)
-        {
-            authorityEnd = value.Length;
-        }
-
-        return value.AsSpan(0, authorityEnd).Contains('@');
     }
 
     // Logs and errors may be persisted or handed to MCP callers. Drop userinfo,

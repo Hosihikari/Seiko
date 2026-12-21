@@ -1184,6 +1184,30 @@ public sealed class MirrorTests
         Assert.True(row["locations"]![1]!["selected"]!.GetValue<bool>());
     }
 
+    [Theory]
+    [InlineData("#prod/index.json")]
+    [InlineData("pkg@v1/index.json")]
+    [InlineData("@team/index.json")]
+    [InlineData("pkg#1/index.json")]
+    [InlineData("dir/pkg#1/index.json")]
+    public void SourceStatus_PreservesLocalPathAtAndHashCharacters(string configured)
+    {
+        using var fixture = new Fixture();
+        var indexPath = Path.Combine(fixture.Root, configured);
+        Directory.CreateDirectory(Path.GetDirectoryName(indexPath)!);
+        File.WriteAllText(indexPath, "{\"schemaVersion\":2,\"sei\":[\"hello\"]}");
+        WriteSourcesConfig(fixture, [SourceBlock("src", configured)]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(configured, status.Selected);
+        Assert.Equal(configured, Assert.Single(status.Locations).Url);
+        Assert.Equal(1, status.SeiCount);
+    }
+
     [Fact]
     public void SourceStatus_RedactsLocalFileUrlQuery()
     {
