@@ -57,6 +57,39 @@ public sealed class ConfigLoaderTests
     }
 
     [Fact]
+    public void Load_PairsOriginObjectPathsAndSelectorsByConfigurationKeyOrder()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ name = "foo" }]
+            origin = [{
+              name = "foo"
+              paths = {
+                1 = b
+                0 = a
+              }
+              selectors = {
+                0 = { rid = win }
+                1 = { rid = linux }
+              }
+            }]
+            """
+        );
+
+        var origin = Assert.Single(ConfigLoader.Load(fixture.Root).Origin);
+
+        Assert.Equal(["a", "b"], origin.Paths);
+        Assert.Equal(
+            ["win", "linux"],
+            origin.Selectors.Select(item => item.Rid ?? "").ToArray()
+        );
+    }
+
+    [Fact]
     public void Load_RejectsCaseConflictingOriginEntryFields()
     {
         using var fixture = new Fixture();
