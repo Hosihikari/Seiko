@@ -2622,6 +2622,151 @@ public sealed class MirrorTests
     }
 
     [Theory]
+    [InlineData("/user:PASS@127.0.0.1/b?key=SEC", "/127.0.0.1/b")]
+    [InlineData("https//user:PASS@127.0.0.1/b?key=SEC", "https//127.0.0.1/b")]
+    [InlineData("https:/\\/user:PASS@127.0.0.1/b?key=SEC", "https:/\\/127.0.0.1/b")]
+    public void SourceStatus_RedactsCredentialsInMalformedPrimaryAddress(
+        string configured,
+        string redacted
+    )
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", configured)]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+
+        var location = Assert.Single(status.Locations);
+        Assert.Equal(redacted, location.Url);
+        Assert.True(status.Selected is null || status.Selected == redacted);
+        var problems = string.Join(
+            "\n",
+            status.Problems.Concat(location.Problems)
+        );
+        Assert.DoesNotContain("PASS", problems);
+        Assert.DoesNotContain("key=SEC", problems);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var json = Cli.Run(
+            ["source", "status", "--root", fixture.Root, "--offline", "--json"],
+            env
+        );
+        Assert.DoesNotContain("PASS", json.Stdout);
+        Assert.DoesNotContain("key=SEC", json.Stdout);
+        Assert.Equal(
+            redacted,
+            JsonNode.Parse(json.Stdout)!["data"]![0]!["locations"]![0]!["url"]!.GetValue<string>()
+        );
+    }
+
+    [Fact]
+    public void Config_RedactsWhitespaceInsideMalformedCredential()
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    "http://127.0.0.1/a",
+                    ["https:/user:PASS WORD@127.0.0.1/a?sig=SEC"]
+                ),
+            ]
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("https:/127.0.0.1/a", error.Message);
+        Assert.DoesNotContain("PASS", error.Message);
+        Assert.DoesNotContain("WORD", error.Message);
+        Assert.DoesNotContain("sig=SEC", error.Message);
+    }
+
+    [Fact]
+    public void Mcp_RedactsMalformedAddressArgumentsAndSourceListResults()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var mcp = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            auditLog: audit
+        );
+
+        var add = CallTool(
+            mcp,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "bad",
+                ["index"] = "https://example.invalid/index.json",
+                ["mirrors"] = new JsonArray("/user:PASS@127.0.0.1/b?key=SEC"),
+            }
+        );
+        Assert.True(add["isError"]!.GetValue<bool>());
+
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            """
+            schemaVersion = 2
+            sources = [{
+              id = "local"
+              index = "/user:PASS@127.0.0.1/b?key=SEC"
+            }]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var list = CallTool(mcp, "source_list", new JsonObject { ["root"] = fixture.Root });
+        Assert.False(list["isError"]!.GetValue<bool>());
+        var listed = JsonNode.Parse(ToolText(list))!.AsArray().Single()!;
+        Assert.Equal("/127.0.0.1/b", listed["index"]!.GetValue<string>());
+
+        var auditText = File.ReadAllText(audit);
+        Assert.DoesNotContain("PASS", auditText);
+        Assert.DoesNotContain("key=SEC", auditText);
+        Assert.Contains("/127.0.0.1/b", auditText);
+    }
+
+    [WindowsFact]
+    public void SourceStatus_PreservesWindowsDriveRelativePath()
+    {
+        using var fixture = new Fixture();
+        var unique = "seiko-drive-relative-" + Guid.NewGuid().ToString("N");
+        var relative = $"C:{unique}/index.json";
+        var resolved = Path.GetFullPath(relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(resolved)!);
+        try
+        {
+            File.WriteAllText(resolved, "{\"schemaVersion\":2,\"sei\":[]}");
+            WriteSourcesConfig(fixture, [SourceBlock("src", relative)]);
+
+            var status = Assert.Single(
+                new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+            );
+
+            Assert.True(status.Reachable);
+            Assert.Equal(relative, status.Selected);
+            Assert.Equal(relative, Assert.Single(status.Locations).Url);
+        }
+        finally
+        {
+            var directory = Path.GetDirectoryName(resolved)!;
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    [Theory]
     [InlineData("ftp://u:pass@127.0.0.1/a?key=SECRET")]
     [InlineData("//u:pass@127.0.0.1/a?key=SECRET")]
     [InlineData("u:pass@127.0.0.1/a?key=SECRET")]

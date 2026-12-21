@@ -1,6 +1,6 @@
 namespace Seiko;
 
-internal static class Urls
+public static class Urls
 {
     public static bool TryGetHttp(string? value, out Uri? uri)
     {
@@ -108,11 +108,12 @@ internal static class Urls
         return candidate[..end];
     }
 
-    // Last resort for a URL the parser rejected: drop query, fragment and
+    // Last resort for an address the parser rejected: drop query, fragment and
     // userinfo textually so credentials are gone even when malformed scheme
-    // separators defeat the URI parser. Every non-empty segment ending at `@`
-    // after a separator is treated as userinfo; this rule is independent of
-    // scheme or slash spellings.
+    // separators defeat the URI parser. Every non-empty segment before `@`
+    // after a path boundary is treated as userinfo; the rule is independent
+    // of scheme or slash spellings and does not stop at whitespace inside a
+    // credential.
     private static string StripTextually(string candidate)
     {
         var cut = candidate.IndexOfAny(['?', '#']);
@@ -127,7 +128,7 @@ internal static class Urls
             }
 
             var start = at;
-            while (start > 0 && !IsAuthorityBoundary(visible[start - 1]))
+            while (start > 0 && visible[start - 1] is not ('/' or '\\'))
             {
                 start--;
             }
@@ -143,15 +144,9 @@ internal static class Urls
         }
     }
 
-    private static bool IsAuthorityBoundary(char value) =>
-        value is '/' or '\\' || char.IsWhiteSpace(value);
-
-    // Configured local source addresses can be file URLs, protocol-relative
-    // URLs, or ordinary paths. Strip userinfo, query and fragment from URL
-    // forms while leaving local paths, including leading spaces and path names
-    // containing `@` or `#`, untouched. A plain path only carries schemeless
-    // userinfo when a colon precedes its `@`; dots and host-like names after
-    // `@` are ordinary directory names.
+    // One classification and one redaction path for every address output:
+    // validation errors, status locations/problems, local source display,
+    // logs, MCP results and audited arguments.
     public static string RedactAddress(string value)
     {
         var trimmed = value.Trim();
@@ -160,69 +155,159 @@ internal static class Urls
             return redacted;
         }
 
-        if (IsDrivePath(trimmed) || trimmed.StartsWith("\\\\", StringComparison.Ordinal))
+        if (trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
         {
-            return value;
-        }
+            if (
+                Uri.TryCreate(trimmed, UriKind.Absolute, out var fileUri)
+                && fileUri.IsFile
+            )
+            {
+                return Redact(fileUri);
+            }
 
-        if (
-            trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
-            && Uri.TryCreate(trimmed, UriKind.Absolute, out var fileUri)
-            && fileUri.IsFile
-        )
-        {
-            return Redact(fileUri);
-        }
-
-        if (
-            trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("//", StringComparison.Ordinal)
-            || TryGetSchemeAndSlashes(trimmed, out _, out _)
-        )
-        {
             return StripTextually(trimmed);
         }
 
-        if (trimmed.Contains('?'))
+        if (IsLocalPath(trimmed))
         {
-            var path = trimmed[..trimmed.IndexOf('?')];
-            return HasSchemelessUserInfo(path) ? StripTextually(trimmed) : path;
+            if (IsDrivePath(trimmed) || trimmed.StartsWith("\\\\", StringComparison.Ordinal))
+            {
+                return value;
+            }
+
+            if (trimmed.Contains('?'))
+            {
+                var path = trimmed[..trimmed.IndexOf('?')];
+                return HasSchemelessUserInfo(path) ? StripTextually(trimmed) : path;
+            }
+
+            return HasSchemelessUserInfo(trimmed) ? StripTextually(trimmed) : value;
         }
 
-        if (HasSchemelessUserInfo(trimmed))
+        return StripTextually(trimmed);
+    }
+
+    // Values that are not necessarily a single URL (MCP arguments and JSON
+    // results) take the same path: first redact ordinary http(s) URLs in
+    // place, otherwise treat the whole value as one address so a malformed
+    // schemeless or slash-mangled URL cannot retain credentials.
+    public static string RedactValue(string text)
+    {
+        var redacted = RedactText(text);
+        return string.Equals(redacted, text, StringComparison.Ordinal)
+            ? RedactAddress(text)
+            : redacted;
+    }
+
+    private static bool IsLocalPath(string value)
+    {
+        if (IsDrivePath(value) || value.StartsWith("\\\\", StringComparison.Ordinal))
         {
-            return StripTextually(trimmed);
+            return true;
         }
 
-        return value;
+        if (value.StartsWith("//", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return !LooksLikeSchemeAddress(value);
+    }
+
+    private static bool LooksLikeSchemeAddress(string value)
+    {
+        var colon = value.IndexOf(':');
+        if (colon > 0 && IsScheme(value.AsSpan(0, colon)))
+        {
+            return true;
+        }
+
+        // Malformed scheme separators such as `https//host`: the scheme token
+        // is still followed by two slashes even though the colon is missing.
+        var slash = value.IndexOf("//", StringComparison.Ordinal);
+        return slash > 0 && IsScheme(value.AsSpan(0, slash));
+    }
+
+    private static bool IsScheme(ReadOnlySpan<char> value)
+    {
+        if (value.Length == 0 || !char.IsAsciiLetter(value[0]))
+        {
+            return false;
+        }
+
+        foreach (var current in value[1..])
+        {
+            if (!char.IsAsciiLetterOrDigit(current) && current is not ('+' or '-' or '.'))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool HasSchemelessUserInfo(string value)
     {
-        var authorityEnd = value.IndexOfAny(['/', '\\']);
-        if (authorityEnd < 0)
+        var segmentStart = 0;
+        for (var i = 0; i <= value.Length; i++)
         {
-            authorityEnd = value.Length;
+            if (i < value.Length && value[i] is not ('/' or '\\'))
+            {
+                continue;
+            }
+
+            var segment = value.AsSpan(segmentStart, i - segmentStart);
+            var at = segment.LastIndexOf('@');
+            if (at > 0 && segment[..at].Contains(':'))
+            {
+                return true;
+            }
+
+            segmentStart = i + 1;
         }
 
-        var authority = value[..authorityEnd];
-        var at = authority.LastIndexOf('@');
-        return at > 0 && authority[..at].Contains(':');
+        return false;
     }
 
-    private static bool IsDrivePath(string value) =>
-        value.Length >= 3
-        && char.IsAsciiLetter(value[0])
-        && value[1] == ':'
-        && value[2] is '\\' or '/';
+    private static bool IsDrivePath(string value)
+    {
+        if (value.Length < 2 || !char.IsAsciiLetter(value[0]) || value[1] != ':')
+        {
+            return false;
+        }
+
+        if (value.Length == 2 || value[2] is '\\' or '/')
+        {
+            return true;
+        }
+
+        // Windows drive-relative paths such as `C:pkg@v1/index.json` are legal
+        // local paths; only an actual drive letter can introduce one.
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        try
+        {
+            var letter = char.ToUpperInvariant(value[0]);
+            return System.IO.DriveInfo
+                .GetDrives()
+                .Any(drive =>
+                    drive.Name.Length > 0
+                    && char.ToUpperInvariant(drive.Name[0]) == letter
+                );
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     // Validation errors describe arbitrary configured addresses, even when
-    // the input is not a syntactically valid URL at all.
-    public static string RedactUrlAddress(string value)
-    {
-        var trimmed = value.Trim();
-        return TryRedactHttp(trimmed, out var redacted) ? redacted : StripTextually(trimmed);
-    }
+    // the input is not a syntactically valid URL at all. They use the same
+    // address redaction as every other visible output.
+    public static string RedactUrlAddress(string value) => RedactAddress(value);
 
     private static bool TryRedactHttp(string value, out string redacted)
     {
@@ -241,36 +326,6 @@ internal static class Urls
 
         redacted = "";
         return false;
-    }
-
-    // A scheme delimiter only counts at the start of the text, not inside a
-    // path that happens to contain `://`. Malformed separators with one or
-    // more slashes still delimit an authority for redaction purposes.
-    private static bool TryGetSchemeAndSlashes(string value, out int colon, out int slashCount)
-    {
-        colon = value.IndexOf(':');
-        slashCount = 0;
-        if (colon <= 0 || colon >= value.Length - 1 || !char.IsAsciiLetter(value[0]))
-        {
-            return false;
-        }
-
-        for (var i = 1; i < colon; i++)
-        {
-            var c = value[i];
-            if (!char.IsAsciiLetterOrDigit(c) && c is not ('+' or '-' or '.'))
-            {
-                return false;
-            }
-        }
-
-        var slashStart = colon + 1;
-        while (slashStart + slashCount < value.Length && value[slashStart + slashCount] == '/')
-        {
-            slashCount++;
-        }
-
-        return slashCount > 0;
     }
 
     // Logs and errors may be persisted or handed to MCP callers. Drop userinfo,

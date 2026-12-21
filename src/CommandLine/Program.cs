@@ -1409,7 +1409,12 @@ static void PrintSources(string command, IReadOnlyList<SourceConfig> sources, bo
         values is null ? "" : string.Join(",", values);
 
     var items = sources
-        .Select(source => new SourceItem(source.Id, source.Index, source.Mirrors, source.TokenHosts))
+        .Select(source => new SourceItem(
+            source.Id,
+            Urls.RedactAddress(source.Index),
+            source.Mirrors?.Select(Urls.RedactAddress).ToList(),
+            source.TokenHosts
+        ))
         .ToList();
     if (json)
     {

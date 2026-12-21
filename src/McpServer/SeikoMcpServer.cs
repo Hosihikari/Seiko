@@ -312,7 +312,7 @@ public sealed class SeikoMcpServer
 
         if (parsed is null)
         {
-            Audit(outcome, tool, arguments, null, Truncate(Urls.RedactText(text)));
+            Audit(outcome, tool, arguments, null, Truncate(Urls.RedactValue(text)));
             return;
         }
 
@@ -471,12 +471,10 @@ public sealed class SeikoMcpServer
 
                 return array;
             case JsonValue value when value.TryGetValue<string>(out var text):
-                // A structured argument that is exactly a URL is redacted as a
-                // whole URI, so characters the text scanner must treat as
-                // separators cannot cut it short.
-                return JsonValue.Create(
-                    Urls.TryGetHttp(text, out var uri) ? Urls.Redact(uri!) : Urls.RedactText(text)
-                )!;
+                // A structured argument that is exactly an address is redacted
+                // through the same address path as validation and status, so
+                // malformed scheme-less and slash-mangled URLs are covered.
+                return JsonValue.Create(Urls.RedactValue(text))!;
             default:
                 return node ?? JsonValue.Create((string?)null)!;
         }
@@ -719,7 +717,7 @@ public sealed class SeikoMcpServer
             mirrors = [];
             foreach (var mirror in source.Mirrors)
             {
-                mirrors.Add((JsonNode)mirror);
+                mirrors.Add((JsonNode)Urls.RedactAddress(mirror));
             }
         }
 
@@ -736,7 +734,7 @@ public sealed class SeikoMcpServer
         return new JsonObject
         {
             ["id"] = source.Id,
-            ["index"] = source.Index,
+            ["index"] = Urls.RedactAddress(source.Index),
             ["mirrors"] = mirrors,
             ["tokenHosts"] = hosts,
         };
