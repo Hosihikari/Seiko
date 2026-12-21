@@ -1330,6 +1330,8 @@ public sealed class MirrorTests
         Assert.Equal(indexUrl, status.Selected);
         Assert.False(status.CatalogPresent);
         Assert.Empty(status.Problems);
+        Assert.Equal(0, server.TruncateBodyResponses);
+        Assert.Equal(4, server.Requests.Count(request => request.Path == "/catalog.json"));
 
         var offline = Assert.Single(
             new SeikoClient().SourceStatus(
@@ -1369,9 +1371,7 @@ public sealed class MirrorTests
         Assert.True(status.Locations[0].Selected);
         Assert.True(status.Locations[1].Reachable);
         Assert.False(status.Locations[1].Selected);
-        Assert.True(
-            primary.Requests.Count(request => request.Path == "/index.json") >= 2
-        );
+        Assert.Equal(2, primary.Requests.Count(request => request.Path == "/index.json"));
     }
 
     [Fact]
@@ -1394,9 +1394,8 @@ public sealed class MirrorTests
         Assert.Equal(indexUrl, status.Selected);
         Assert.True(status.CatalogPresent);
         Assert.Empty(status.Problems);
-        Assert.True(
-            server.Requests.Count(request => request.Path == "/catalog.json") >= 2
-        );
+        Assert.Equal(2, server.Requests.Count(request => request.Path == "/catalog.json"));
+        Assert.Equal(0, server.TruncateBodyResponses);
     }
 
     [Theory]
