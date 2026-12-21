@@ -843,6 +843,32 @@ public sealed class MirrorTests
         Assert.Contains("also-missing/index.json", sourceError.Message);
     }
 
+    [Theory]
+    [InlineData("mirrors = \"https://user:pass@127.0.0.1/b\"")]
+    [InlineData("mirrors = { k = \"http://127.0.0.1/b\" }")]
+    [InlineData("mirrors = [1]")]
+    public void Config_RejectsNonStringArrayMirrors(string mirrorsField)
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [
+              { id = "src", index = "http://127.0.0.1/a", {{mirrorsField}} }
+            ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("mirrors", error.Message);
+        Assert.Contains("array of strings", error.Message);
+    }
+
     [Fact]
     public void SourceAdd_RedactsProtocolRelativeMirrorInValidationError()
     {

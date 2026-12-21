@@ -96,12 +96,18 @@ public static class ConfigLoader
                 .Select(section => section.Value?.Trim() ?? "")
                 .ToList();
             // Configuration children cannot distinguish `mirrors = []` from an
-            // omitted key. Local sources reject any mirrors key, including an
-            // empty array, so ask the raw HOCON tree whether it was declared.
+            // omitted key, and flatten scalars and objects into arrays. Local
+            // sources reject any mirrors key, including an empty array, so ask
+            // the raw HOCON tree whether it was declared and what shape it has.
+            HoconField mirrorsField = null!;
             var declaredMirrors =
                 rawSources is not null
                 && sourceIndex < rawSources.Count
-                && rawSources[sourceIndex].TryGetField("mirrors", out _);
+                && rawSources[sourceIndex].TryGetField("mirrors", out mirrorsField);
+            if (declaredMirrors)
+            {
+                ValidateMirrorsField(mirrorsField.Value, path, id);
+            }
             sourceIndex++;
             var source = new SourceConfig
             {
@@ -128,6 +134,28 @@ public static class ConfigLoader
         ReadOrigins(configuration.GetSection("origin"), config, path);
         EnsureUniqueDirect(config, path);
         return config;
+    }
+
+    private static void ValidateMirrorsField(HoconValue value, string path, string id)
+    {
+        if (value.Type != HoconType.Array || !value.TryGetArray(out var items))
+        {
+            throw new SeikoException(
+                $"{path}: source '{id}': mirrors must be an array of strings",
+                "config"
+            );
+        }
+
+        foreach (var item in items)
+        {
+            if (item.Type != HoconType.String || !item.TryGetString(out _))
+            {
+                throw new SeikoException(
+                    $"{path}: source '{id}': mirrors must be an array of strings",
+                    "config"
+                );
+            }
+        }
     }
 
     private static IList<HoconObject>? ReadRawSources(string path)
