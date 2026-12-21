@@ -1640,6 +1640,46 @@ public sealed class MirrorTests
     }
 
     [Theory]
+    [InlineData("mirror/index.json", "mirror/index.json")]
+    [InlineData("http:///index.json", "http:///index.json")]
+    [InlineData("https://mirror.example/index.json#frag", "https://mirror.example/index.json")]
+    [InlineData("mirror.example/index.json?sig=SECRET", "mirror.example/index.json")]
+    [InlineData(
+        "//user:pass@mirror.example/path://test?q=SECRET",
+        "//mirror.example/path://test"
+    )]
+    public void Config_RejectsEachInvalidMirrorBoundaryWithRedactedAddress(
+        string mirror,
+        string redacted
+    )
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a", [mirror])]);
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("invalid mirror", error.Message);
+        Assert.Contains(redacted, error.Message);
+        Assert.DoesNotContain("user:pass", error.Message);
+        Assert.DoesNotContain("SECRET", error.Message);
+        Assert.DoesNotContain("#frag", error.Message);
+    }
+
+    [Fact]
+    public void Config_AcceptsMirrorAtAndQueryCharactersOutsideUserinfo()
+    {
+        using var fixture = new Fixture();
+        const string Mirror =
+            "https://mirror.example/archive/@tag/index.json?owner=me@example.com";
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a", [Mirror])]);
+
+        var source = Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
+
+        Assert.Equal([Mirror], source.Mirrors);
+    }
+
+    [Theory]
     [InlineData("u:pass@127.0.0.1/a?key=SECRET", "127.0.0.1/a")]
     [InlineData("127.0.0.1/a?sig=ABC", "127.0.0.1/a")]
     [InlineData("//u:pass@127.0.0.1/path://test?q=SECRET", "//127.0.0.1/path://test")]
