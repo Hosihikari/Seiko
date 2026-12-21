@@ -2112,6 +2112,194 @@ public sealed class MirrorTests
         Assert.Equal(["http://127.0.0.1/z"], remaining.Mirrors);
     }
 
+    [Theory]
+    [InlineData("sources")]
+    [InlineData("Sources")]
+    public void SourceAdd_PreservesNestedFieldsNamedSources(string nestedKey)
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            $$"""
+            schemaVersion = 2
+            sources = [
+              { id = "x", index = "http://127.0.0.1/a" }
+            ]
+            meta = {
+              name = "demo"
+              {{nestedKey}} = [a, b]
+              deep = {
+                {{nestedKey}} = "inner"
+                keep = "yes"
+              }
+            }
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        Assert.Null(
+            Record.Exception(() => client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y"))
+        );
+        Assert.Null(Record.Exception(() => client.ListSources(fixture.Root)));
+        var sources = client.ListSources(fixture.Root);
+        Assert.Equal(["x", "y"], sources.Select(source => source.Id).ToArray());
+
+        var parsed = HoconConfig.Parse(File.ReadAllText(configPath));
+        Assert.Equal(
+            1,
+            parsed
+                .AsEnumerable()
+                .Count(pair => string.Equals(pair.Key, "sources", StringComparison.OrdinalIgnoreCase))
+        );
+        var meta = HoconConfig.FindTopLevel(parsed, "meta");
+        Assert.NotNull(meta);
+        Assert.True(meta!.TryGetObject(out var metaObject));
+        var name = HoconConfig.FindField(metaObject!, "name");
+        Assert.NotNull(name);
+        Assert.True(name!.TryGetString(out var nameText));
+        Assert.Equal("demo", nameText);
+        var nestedList = HoconConfig.FindField(metaObject!, nestedKey);
+        Assert.NotNull(nestedList);
+        Assert.True(nestedList!.TryGetArray(out var nestedItems));
+        Assert.Equal(2, nestedItems.Count);
+        var deep = HoconConfig.FindField(metaObject!, "deep");
+        Assert.NotNull(deep);
+        Assert.True(deep!.TryGetObject(out var deepObject));
+        var inner = HoconConfig.FindField(deepObject!, nestedKey);
+        Assert.NotNull(inner);
+        Assert.True(inner!.TryGetString(out var innerText));
+        Assert.Equal("inner", innerText);
+        var keep = HoconConfig.FindField(deepObject!, "keep");
+        Assert.NotNull(keep);
+        Assert.True(keep!.TryGetString(out var keepText));
+        Assert.Equal("yes", keepText);
+    }
+
+    [Theory]
+    [InlineData(
+        "Sources: [{ id = \"x\", index = \"http://127.0.0.1/a\", Mirrors = [\"http://127.0.0.1/b\"] }]",
+        true
+    )]
+    [InlineData(
+        "\"Sources\" = [{ id = \"x\", index = \"http://127.0.0.1/a\", Mirrors = [\"http://127.0.0.1/b\"] }]",
+        true
+    )]
+    [InlineData("Sources = { one = { id = \"x\", index = \"http://127.0.0.1/a\" } }", false)]
+    [InlineData(
+        "Sources = { one = { id = \"x\", index = \"http://127.0.0.1/a\", mirrors = [\"http://127.0.0.1/b\"] } }",
+        true
+    )]
+    [InlineData(
+        "Sources = {\n  one = {\n    id = \"x\"\n    index = \"http://127.0.0.1/a\"\n    mirrors = [\"http://127.0.0.1/b\"]\n  }\n}",
+        true
+    )]
+    public void SourceAddAndRemove_RoundTripSourceContainerForms(
+        string sourceField,
+        bool hasMirrors
+    )
+    {
+        using var fixture = new Fixture();
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            $$"""
+            schemaVersion = 2
+            {{sourceField}}
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        var initial = Assert.Single(client.ListSources(fixture.Root));
+        Assert.Equal("x", initial.Id);
+        Assert.Equal("http://127.0.0.1/a", initial.Index);
+        Assert.Equal(
+            hasMirrors ? ["http://127.0.0.1/b"] : null,
+            initial.Mirrors
+        );
+
+        Assert.Null(
+            Record.Exception(() =>
+                client.SourceAdd(
+                    fixture.Root,
+                    "y",
+                    "http://127.0.0.1/y",
+                    mirrors: ["http://127.0.0.1/z"]
+                )
+            )
+        );
+        Assert.Null(Record.Exception(() => client.ListSources(fixture.Root)));
+        var added = client.ListSources(fixture.Root);
+        Assert.Equal(["x", "y"], added.Select(source => source.Id).ToArray());
+        Assert.Equal(hasMirrors ? ["http://127.0.0.1/b"] : null, added[0].Mirrors);
+        Assert.Equal(["http://127.0.0.1/z"], added[1].Mirrors);
+        var addedText = File.ReadAllText(configPath);
+        Assert.Equal(1, CountTopLevelFields(addedText, "sources"));
+
+        Assert.Null(Record.Exception(() => client.SourceRemove(fixture.Root, "x")));
+        Assert.Null(Record.Exception(() => client.ListSources(fixture.Root)));
+        var remaining = Assert.Single(client.ListSources(fixture.Root));
+        Assert.Equal("y", remaining.Id);
+        Assert.Equal(["http://127.0.0.1/z"], remaining.Mirrors);
+        Assert.Equal(1, CountTopLevelFields(File.ReadAllText(configPath), "sources"));
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesUnknownSourceFields()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            """
+            schemaVersion = 2
+            sources = [
+              {
+                id = "x"
+                index = "http://127.0.0.1/a"
+                custom = "KEEP"
+                extra = { note = "deep", tags = ["a", "b"] }
+              }
+            ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        Assert.Null(
+            Record.Exception(() => client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y"))
+        );
+
+        var parsed = HoconConfig.Parse(File.ReadAllText(configPath));
+        var rawSources = ConfigLoader.ReadRawSources(parsed);
+        Assert.Equal(2, rawSources.Count);
+        var custom = Assert.Single(rawSources[0].Fields, field => field.Key == "custom");
+        Assert.True(custom.Value.TryGetString(out var customText));
+        Assert.Equal("KEEP", customText);
+        var extra = Assert.Single(rawSources[0].Fields, field => field.Key == "extra");
+        Assert.True(extra.Value.TryGetObject(out var extraObject));
+        var note = HoconConfig.FindField(extraObject!, "note");
+        Assert.NotNull(note);
+        Assert.True(note!.TryGetString(out var noteText));
+        Assert.Equal("deep", noteText);
+        var tags = HoconConfig.FindField(extraObject!, "tags");
+        Assert.NotNull(tags);
+        Assert.True(tags!.TryGetArray(out var tagItems));
+        Assert.Equal(2, tagItems.Count);
+    }
+
+    private static int CountTopLevelFields(string text, string name) =>
+        HoconConfig
+            .Parse(text)
+            .AsEnumerable()
+            .Count(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase));
+
     [Fact]
     public void SourceAdd_RejectsReservedOriginIdWithoutWriting()
     {

@@ -94,4 +94,42 @@ internal static class HoconConfig
 
         return xParts.Length.CompareTo(yParts.Length);
     }
+
+    public static string Escape(string value) =>
+        value
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal)
+            .Replace("\r", "\\r", StringComparison.Ordinal)
+            .Replace("\n", "\\n", StringComparison.Ordinal)
+            .Replace("\t", "\\t", StringComparison.Ordinal);
+
+    public static string FormatKey(string key) =>
+        key.Length > 0 && key.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-')
+            ? key
+            : Quote(key);
+
+    public static string Quote(string value) => $"\"{Escape(value)}\"";
+
+    public static string RenderValue(HoconValue value)
+    {
+        if (value.Type == HoconType.Array && value.TryGetArray(out var items))
+        {
+            return $"[{string.Join(", ", items.Select(RenderValue))}]";
+        }
+
+        if (value.Type == HoconType.Object && value.TryGetObject(out var fields))
+        {
+            return $"{{ {string.Join(", ", fields.Select(pair => $"{FormatKey(pair.Key)} = {RenderValue(pair.Value.Value)}"))} }}";
+        }
+
+        if (value.Type == HoconType.String && value.TryGetString(out var text))
+        {
+            return text is null ? "null" : Quote(text);
+        }
+
+        return value.Raw;
+    }
+
+    public static string RenderField(string key, HoconValue value) =>
+        $"{FormatKey(key)} = {RenderValue(value)}";
 }

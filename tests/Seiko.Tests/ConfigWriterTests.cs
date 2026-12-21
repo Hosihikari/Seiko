@@ -39,7 +39,7 @@ sei = [
     }
 
     [Fact]
-    public void WriteSources_RefusesInlineFieldsWithoutChangingTheFile()
+    public void WriteSources_AcceptsInlineFieldsWithoutLosingOtherFields()
     {
         using var fixture = new Fixture();
         var path = Path.Combine(fixture.Root, "seiko.conf");
@@ -51,21 +51,21 @@ sources = [{ id = "local", index = "source/index.json" }], rid = "win-x64"
 sei = []
 """
         );
-        var before = File.ReadAllText(path);
 
-        var error = Assert.Throws<SeikoException>(() =>
-            ConfigWriter.WriteSources(
-                fixture.Root,
-                [new SourceConfig { Id = "mirror", Index = "https://example.invalid/index.json" }]
-            )
+        ConfigWriter.WriteSources(
+            fixture.Root,
+            [new SourceConfig { Id = "mirror", Index = "https://example.invalid/index.json" }]
         );
 
-        Assert.Equal("config", error.Code);
-        Assert.Equal(before, File.ReadAllText(path));
+        var config = ConfigLoader.Load(fixture.Root);
+        Assert.Equal("win-x64", config.Rid);
+        var source = Assert.Single(config.Sources);
+        Assert.Equal("mirror", source.Id);
+        Assert.Equal("https://example.invalid/index.json", source.Index);
     }
 
     [Fact]
-    public void WriteRid_RefusesInlineFieldsWithoutChangingTheFile()
+    public void WriteRid_AcceptsInlineFieldsWithoutLosingSources()
     {
         using var fixture = new Fixture();
         var path = Path.Combine(fixture.Root, "seiko.conf");
@@ -77,18 +77,16 @@ sources = [{ id = "local", index = "source/index.json" }]
 rid = "win-x64", sei = []
 """
         );
-        var before = File.ReadAllText(path);
 
-        var error = Assert.Throws<SeikoException>(() =>
-            ConfigWriter.WriteRid(fixture.Root, "linux-x64")
-        );
+        ConfigWriter.WriteRid(fixture.Root, "linux-x64");
 
-        Assert.Equal("config", error.Code);
-        Assert.Equal(before, File.ReadAllText(path));
+        var config = ConfigLoader.Load(fixture.Root);
+        Assert.Equal("linux-x64", config.Rid);
+        Assert.Equal("local", Assert.Single(config.Sources).Id);
     }
 
     [Fact]
-    public void WriteRid_RefusesAnInlineRidWithoutChangingTheFile()
+    public void WriteRid_AcceptsAnInlineRid()
     {
         using var fixture = new Fixture();
         var path = Path.Combine(fixture.Root, "seiko.conf");
@@ -100,14 +98,12 @@ sources = [{ id = "local", index = "source/index.json" }], rid = "win-x64"
 sei = []
 """
         );
-        var before = File.ReadAllText(path);
 
-        var error = Assert.Throws<SeikoException>(() =>
-            ConfigWriter.WriteRid(fixture.Root, "linux-x64")
-        );
+        ConfigWriter.WriteRid(fixture.Root, "linux-x64");
 
-        Assert.Equal("config", error.Code);
-        Assert.Equal(before, File.ReadAllText(path));
+        var config = ConfigLoader.Load(fixture.Root);
+        Assert.Equal("linux-x64", config.Rid);
+        Assert.Equal("local", Assert.Single(config.Sources).Id);
     }
 
     [Fact]

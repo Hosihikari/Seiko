@@ -99,7 +99,7 @@ public static class ConfigLoader
         return config;
     }
 
-    private sealed class RawSource
+    internal sealed class RawSource
     {
         private readonly List<KeyValuePair<string, HoconValue>> _fields = [];
 
@@ -294,7 +294,7 @@ public static class ConfigLoader
     // them case-insensitively. Merge every `sources` spelling by array index
     // or object key, and read all source fields from the merged raw entry so
     // identity, mirrors and token hosts can never drift apart.
-    private static List<RawSource> ReadRawSources(HoconRoot root)
+    internal static List<RawSource> ReadRawSources(HoconRoot root)
     {
         var byKey = new Dictionary<string, RawSource>(StringComparer.OrdinalIgnoreCase);
 

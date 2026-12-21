@@ -5,6 +5,16 @@ namespace Seiko;
 
 public static class ConfigWriter
 {
+    private static readonly HashSet<string> SourceFieldNames = new(
+        StringComparer.OrdinalIgnoreCase
+    )
+    {
+        "id",
+        "index",
+        "mirrors",
+        "tokenHosts",
+    };
+
     public static void WriteSpecs(string root, string section, IReadOnlyList<SeiSpec> specs) =>
         WriteDeclarations(root, section, specs, []);
 
@@ -22,63 +32,39 @@ public static class ConfigWriter
             throw new SeikoException($"unsupported config section: {section}", "config");
         }
 
-        var lines = ReadLines(root);
-        var original = string.Join("\n", lines);
-        var specsBlock = BuildSpecsBlock(section, specs);
-        var originBlock = BuildOriginBlock(origins);
-        ReplaceSection(lines, section, specsBlock);
-        ReplaceSection(lines, "origin", originBlock);
-        // `origin` is new to old files, so the untouched-field comparison has
-        // to leave both edited sections out.
-        EnsureSafeEdit(original, lines, section, string.Join("\n", specsBlock), "origin");
-        EnsureSafeEdit(original, lines, "origin", string.Join("\n", originBlock), section);
-        WriteLines(root, lines);
+        var (original, parsed) = ReadConfig(root);
+        SectionEdit[] edits =
+        [
+            new(section, string.Join("\n", BuildSpecsBlock(section, specs))),
+            new("origin", string.Join("\n", BuildOriginBlock(origins))),
+        ];
+        WriteConfig(root, original, parsed, edits);
     }
 
     public static void WriteSources(string root, IReadOnlyList<SourceConfig> sources)
     {
-        var lines = ReadLines(root);
-        var original = string.Join("\n", lines);
-        var block = BuildSourcesBlock(sources);
-        ReplaceSection(lines, "sources", block);
-        EnsureSafeEdit(original, lines, "sources", string.Join("\n", block));
-        WriteLines(root, lines);
+        var (original, parsed) = ReadConfig(root);
+        var extras = ReadSourceExtras(parsed);
+        SectionEdit[] edits =
+        [
+            new("sources", string.Join("\n", BuildSourcesBlock(sources, extras))),
+        ];
+        WriteConfig(root, original, parsed, edits);
     }
 
     public static void WriteRid(string root, string? rid)
     {
-        var lines = ReadLines(root);
-        var original = string.Join("\n", lines);
-        var index = FindScalar(lines, "rid");
-        string? expected = null;
-        if (string.IsNullOrWhiteSpace(rid))
-        {
-            if (index >= 0)
-            {
-                lines.RemoveAt(index);
-            }
-        }
-        else
-        {
-            expected = $"rid = \"{Escape(rid)}\"";
-            if (index >= 0)
-            {
-                lines[index] = expected;
-            }
-            else
-            {
-                var insertAt = FindSection(lines, "sources")?.Start
-                    ?? FindSection(lines, "sei")?.Start
-                    ?? lines.Count;
-                lines.Insert(insertAt, expected);
-            }
-        }
-
-        EnsureSafeEdit(original, lines, "rid", expected);
-        WriteLines(root, lines);
+        var (original, parsed) = ReadConfig(root);
+        var block = string.IsNullOrWhiteSpace(rid)
+            ? null
+            : $"rid = {HoconConfig.Quote(rid)}";
+        SectionEdit[] edits = [new("rid", block)];
+        WriteConfig(root, original, parsed, edits);
     }
 
-    private static List<string> ReadLines(string root)
+    private sealed record SectionEdit(string Name, string? Block);
+
+    private static (string Original, HoconRoot Parsed) ReadConfig(string root)
     {
         var path = Path.Combine(root, "seiko.conf");
         if (!File.Exists(path))
@@ -86,112 +72,203 @@ public static class ConfigWriter
             throw new SeikoException($"missing {path}; run `sk init`", "config");
         }
 
-        return File.ReadAllText(path)
-            .Replace("\r\n", "\n", StringComparison.Ordinal)
-            .Split('\n')
-            .ToList();
+        var text = File.ReadAllText(path)
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+        try
+        {
+            return (text, HoconConfig.Parse(text));
+        }
+        catch (Exception ex)
+        {
+            throw new SeikoException($"cannot parse {path}: {ex.Message}", "config", ex);
+        }
     }
 
-    // The writer edits physical lines, which is only safe when each top-level
-    // field stays on its own lines. Re-parse the result and compare it with the
-    // input so a legal but unfamiliar layout (for example a field sharing the
-    // sources line) is rejected instead of silently losing the other field.
+    private static void WriteConfig(
+        string root,
+        string original,
+        HoconRoot parsed,
+        IReadOnlyList<SectionEdit> edits
+    )
+    {
+        var output = RenderEdited(original, parsed, edits);
+        EnsureSafeEdit(original, output, edits);
+        WriteText(root, output);
+    }
+
+    // Re-render from the parsed HOCON model so top-level fields are recognized
+    // regardless of `:`/`=` separators, quoted keys, inline layout, or array
+    // versus object containers. All fields matching an edited section
+    // (case-insensitively) collapse into one generated block.
+    private static string RenderEdited(
+        string original,
+        HoconRoot parsed,
+        IReadOnlyList<SectionEdit> edits
+    )
+    {
+        var editsByName = new Dictionary<string, SectionEdit>(StringComparer.OrdinalIgnoreCase);
+        foreach (var edit in edits)
+        {
+            editsByName[edit.Name] = edit;
+        }
+
+        var emitted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var output = new List<string>();
+        var prefix = LeadingComments(original);
+        if (prefix.Count > 0)
+        {
+            output.AddRange(prefix);
+            output.Add("");
+        }
+
+        foreach (var pair in parsed.AsEnumerable())
+        {
+            if (editsByName.TryGetValue(pair.Key, out var edit))
+            {
+                if (emitted.Add(edit.Name) && edit.Block is not null)
+                {
+                    output.AddRange(edit.Block.Split('\n'));
+                }
+
+                continue;
+            }
+
+            output.Add(HoconConfig.RenderField(pair.Key, pair.Value.Value));
+        }
+
+        foreach (var edit in edits)
+        {
+            if (!emitted.Contains(edit.Name) && edit.Block is not null)
+            {
+                output.AddRange(edit.Block.Split('\n'));
+            }
+        }
+
+        return string.Join("\n", output);
+    }
+
+    private static List<string> LeadingComments(string text)
+    {
+        var lines = text.Split('\n');
+        var prefix = new List<string>();
+        foreach (var line in lines)
+        {
+            var trimmed = line.TrimStart();
+            if (trimmed.Length == 0 || trimmed.StartsWith('#') || trimmed.StartsWith("//"))
+            {
+                prefix.Add(line);
+                continue;
+            }
+
+            break;
+        }
+
+        while (prefix.Count > 0 && string.IsNullOrWhiteSpace(prefix[^1]))
+        {
+            prefix.RemoveAt(prefix.Count - 1);
+        }
+
+        return prefix;
+    }
+
     private static void EnsureSafeEdit(
         string original,
-        List<string> edited,
-        string key,
-        string? expectedBlock,
-        params string[] alsoSkipped
+        string edited,
+        IReadOnlyList<SectionEdit> edits
     )
     {
         HoconRoot before;
         HoconRoot after;
-        HoconValue? expected = null;
         try
         {
-            before = Parse(original);
-            after = Parse(string.Join("\n", edited));
-            if (expectedBlock is not null)
-            {
-                if (!Parse(expectedBlock).TryGetValue(key, out var parsedExpected))
-                {
-                    throw new SeikoException("the generated config block is invalid", "config");
-                }
-
-                expected = parsedExpected;
-            }
-        }
-        catch (SeikoException)
-        {
-            throw;
+            before = HoconConfig.Parse(original);
+            after = HoconConfig.Parse(edited);
         }
         catch (Exception ex)
         {
             throw new SeikoException(
-                $"cannot safely edit seiko.conf; keep each top-level field on its own line ({ex.Message})",
+                $"cannot safely edit seiko.conf ({ex.Message})",
                 "config",
                 ex
             );
         }
 
-        if (expected is null)
+        var editNames = edits.Select(edit => edit.Name).ToList();
+        foreach (var edit in edits)
         {
-            if (after.TryGetValue(key, out _))
+            var actual = TopLevelMatching(after, edit.Name).ToList();
+            if (edit.Block is null)
             {
-                throw UnsafeLayout(key);
+                if (actual.Count != 0)
+                {
+                    throw UnsafeLayout(edit.Name);
+                }
+
+                continue;
             }
-        }
-        else if (
-            !after.TryGetValue(key, out var actual)
-            || !string.Equals(actual.Raw, expected.Raw, StringComparison.Ordinal)
-        )
-        {
-            throw UnsafeLayout(key);
-        }
 
-        var beforeFields = TopLevel(before, key, alsoSkipped);
-        var afterFields = TopLevel(after, key, alsoSkipped);
-        if (beforeFields.Count != afterFields.Count)
-        {
-            throw UnsafeLayout(key);
-        }
-
-        foreach (var (name, value) in beforeFields)
-        {
+            var expectedRoot = ParseBlock(edit.Block);
+            var expected = TopLevelMatching(expectedRoot, edit.Name).ToList();
             if (
-                !afterFields.TryGetValue(name, out var other)
-                || !string.Equals(value, other, StringComparison.Ordinal)
+                expected.Count != 1
+                || actual.Count != 1
+                || !string.Equals(
+                    HoconConfig.RenderValue(actual[0].Value),
+                    HoconConfig.RenderValue(expected[0].Value),
+                    StringComparison.Ordinal
+                )
             )
             {
-                throw UnsafeLayout(key);
+                throw UnsafeLayout(edit.Name);
             }
+        }
+
+        var beforeFields = TopLevelExcept(before, editNames)
+            .Select(pair => (pair.Key, HoconConfig.RenderValue(pair.Value)))
+            .ToList();
+        var afterFields = TopLevelExcept(after, editNames)
+            .Select(pair => (pair.Key, HoconConfig.RenderValue(pair.Value)))
+            .ToList();
+        if (!beforeFields.SequenceEqual(afterFields))
+        {
+            throw UnsafeLayout(editNames[0]);
         }
     }
 
-    private static HoconRoot Parse(string text) => HoconParser.Parse(text, null);
+    private static HoconRoot ParseBlock(string block)
+    {
+        try
+        {
+            return HoconConfig.Parse(block);
+        }
+        catch (Exception ex)
+        {
+            throw new SeikoException("the generated config block is invalid", "config", ex);
+        }
+    }
 
-    private static Dictionary<string, string> TopLevel(
+    private static IEnumerable<(string Key, HoconValue Value)> TopLevelMatching(
         HoconRoot root,
-        string skip,
-        string[] alsoSkip
+        string name
     ) =>
         root.AsEnumerable()
-            .Where(pair =>
-                !string.Equals(pair.Key, skip, StringComparison.OrdinalIgnoreCase)
-                && !alsoSkip.Contains(pair.Key, StringComparer.OrdinalIgnoreCase)
-            )
-            .ToDictionary(pair => pair.Key, pair => pair.Value.Value.Raw, StringComparer.Ordinal);
+            .Where(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
+            .Select(pair => (pair.Key, pair.Value.Value));
+
+    private static IEnumerable<(string Key, HoconValue Value)> TopLevelExcept(
+        HoconRoot root,
+        IReadOnlyList<string> names
+    ) =>
+        root.AsEnumerable()
+            .Where(pair => !names.Contains(pair.Key, StringComparer.OrdinalIgnoreCase))
+            .Select(pair => (pair.Key, pair.Value.Value));
 
     private static SeikoException UnsafeLayout(string key) =>
-        new(
-            $"cannot safely edit {key} in seiko.conf; keep each top-level field on its own line",
-            "config"
-        );
+        new($"cannot safely edit {key} in seiko.conf", "config");
 
-    private static void WriteLines(string root, List<string> lines)
+    private static void WriteText(string root, string output)
     {
         var path = Path.Combine(root, "seiko.conf");
-        var output = string.Join("\n", lines);
         if (!output.EndsWith('\n'))
         {
             output += "\n";
@@ -219,33 +296,6 @@ public static class ConfigWriter
         }
     }
 
-    private static void ReplaceSection(List<string> lines, string section, List<string> block)
-    {
-        var ranges = FindSections(lines, section);
-        if (ranges.Count > 0)
-        {
-            var insertAt = ranges[0].Start;
-            for (var i = ranges.Count - 1; i >= 0; i--)
-            {
-                var range = ranges[i];
-                lines.RemoveRange(range.Start, range.End - range.Start + 1);
-            }
-
-            lines.InsertRange(insertAt, block);
-            return;
-        }
-
-        var nextInsertAt = FindSection(lines, "sei")?.Start
-            ?? FindSection(lines, "sources")?.Start
-            ?? lines.Count;
-        if (nextInsertAt == lines.Count && lines.Count > 0 && lines[^1].Length > 0)
-        {
-            lines.Add("");
-        }
-
-        lines.InsertRange(nextInsertAt, block);
-    }
-
     private static List<string> BuildOriginBlock(IReadOnlyList<OriginSpec> origins)
     {
         if (origins.Count == 0)
@@ -256,9 +306,9 @@ public static class ConfigWriter
         var lines = new List<string> { "origin = [" };
         foreach (var origin in origins)
         {
-            var paths = origin.Paths.Select(path => $"\"{Escape(path)}\"");
+            var paths = origin.Paths.Select(HoconConfig.Quote);
             lines.Add(
-                $"  {{ name = \"{Escape(origin.Name)}\", paths = [{string.Join(", ", paths)}], "
+                $"  {{ name = {HoconConfig.Quote(origin.Name)}, paths = [{string.Join(", ", paths)}], "
                     + $"selectors = [{string.Join(", ", origin.Selectors.Select(SelectorText))}] }},"
             );
         }
@@ -273,15 +323,15 @@ public static class ConfigWriter
         {
             // An empty object binds to no children, so the count would not be
             // recoverable; an explicit `*` is the same condition, spelled out.
-            $"rid = \"{Escape(string.IsNullOrWhiteSpace(selector.Rid) ? "*" : selector.Rid)}\"",
+            $"rid = {HoconConfig.Quote(string.IsNullOrWhiteSpace(selector.Rid) ? "*" : selector.Rid)}",
         };
 
         if (selector.Prerequisites.Count > 0)
         {
             var items = selector.Prerequisites.Select(prerequisite =>
                 prerequisite.Version is null
-                    ? $"{{ name = \"{Escape(prerequisite.Name)}\" }}"
-                    : $"{{ name = \"{Escape(prerequisite.Name)}\", version = \"{Escape(prerequisite.Version)}\" }}"
+                    ? $"{{ name = {HoconConfig.Quote(prerequisite.Name)} }}"
+                    : $"{{ name = {HoconConfig.Quote(prerequisite.Name)}, version = {HoconConfig.Quote(prerequisite.Version)} }}"
             );
             parts.Add($"prerequisites = [{string.Join(", ", items)}]");
         }
@@ -299,14 +349,16 @@ public static class ConfigWriter
         var lines = new List<string> { $"{section} = [" };
         foreach (var spec in specs)
         {
-            var name = Escape(spec.Name);
+            var name = HoconConfig.Escape(spec.Name);
             if (string.IsNullOrWhiteSpace(spec.Version))
             {
                 lines.Add($"  {{ name = \"{name}\" }},");
             }
             else
             {
-                lines.Add($"  {{ name = \"{name}\", version = \"{Escape(spec.Version)}\" }},");
+                lines.Add(
+                    $"  {{ name = \"{name}\", version = \"{HoconConfig.Escape(spec.Version)}\" }},"
+                );
             }
         }
 
@@ -314,7 +366,33 @@ public static class ConfigWriter
         return lines;
     }
 
-    private static List<string> BuildSourcesBlock(IReadOnlyList<SourceConfig> sources)
+    private static Dictionary<string, List<KeyValuePair<string, HoconValue>>> ReadSourceExtras(
+        HoconRoot parsed
+    )
+    {
+        var extras = new Dictionary<string, List<KeyValuePair<string, HoconValue>>>(
+            StringComparer.Ordinal
+        );
+        foreach (var rawSource in ConfigLoader.ReadRawSources(parsed))
+        {
+            var id = rawSource.String("id");
+            if (string.IsNullOrEmpty(id) || extras.ContainsKey(id))
+            {
+                continue;
+            }
+
+            extras[id] = rawSource
+                .Fields.Where(field => !SourceFieldNames.Contains(field.Key))
+                .ToList();
+        }
+
+        return extras;
+    }
+
+    private static List<string> BuildSourcesBlock(
+        IReadOnlyList<SourceConfig> sources,
+        IReadOnlyDictionary<string, List<KeyValuePair<string, HoconValue>>> extras
+    )
     {
         if (sources.Count == 0)
         {
@@ -326,11 +404,21 @@ public static class ConfigWriter
         {
             var parts = new List<string>
             {
-                $"id = \"{Escape(source.Id)}\"",
-                $"index = \"{Escape(source.Index)}\"",
+                $"id = \"{HoconConfig.Escape(source.Id)}\"",
+                $"index = \"{HoconConfig.Escape(source.Index)}\"",
             };
             AddStringList(parts, "mirrors", source.Mirrors);
             AddStringList(parts, "tokenHosts", source.TokenHosts);
+            if (extras.TryGetValue(source.Id, out var extraFields))
+            {
+                foreach (var field in extraFields)
+                {
+                    parts.Add(
+                        $"{HoconConfig.FormatKey(field.Key)} = {HoconConfig.RenderValue(field.Value)}"
+                    );
+                }
+            }
+
             lines.Add($"  {{ {string.Join(", ", parts)} }},");
         }
 
@@ -346,138 +434,10 @@ public static class ConfigWriter
     {
         if (values is { Count: > 0 })
         {
-            var items = values.Select(value => $"\"{Escape(value)}\"");
+            var items = values.Select(HoconConfig.Quote);
             parts.Add($"{key} = [{string.Join(", ", items)}]");
         }
     }
 
-    internal static string Escape(string value) =>
-        value
-            .Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("\"", "\\\"", StringComparison.Ordinal);
-
-    private static int FindScalar(List<string> lines, string key)
-    {
-        for (var i = 0; i < lines.Count; i++)
-        {
-            var trimmed = lines[i].TrimStart();
-            if (!trimmed.StartsWith(key, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var rest = trimmed[key.Length..].TrimStart();
-            if (rest.StartsWith('='))
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
-    private static (int Start, int End)? FindSection(List<string> lines, string section)
-    {
-        var ranges = FindSections(lines, section);
-        return ranges.Count == 0 ? null : ranges[0];
-    }
-
-    private static List<(int Start, int End)> FindSections(List<string> lines, string section)
-    {
-        var ranges = new List<(int Start, int End)>();
-        for (var line = 0; line < lines.Count; line++)
-        {
-            var trimmed = lines[line].TrimStart();
-            if (!trimmed.StartsWith(section, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var rest = trimmed[section.Length..].TrimStart();
-            if (!rest.StartsWith('='))
-            {
-                continue;
-            }
-
-            var bracketIndex = lines[line].IndexOf('[', lines[line].IndexOf('=') + 1);
-            if (bracketIndex < 0)
-            {
-                throw new SeikoException($"{section} must be an array", "config");
-            }
-
-            var depth = 0;
-            var inString = false;
-            var escaped = false;
-            var closed = false;
-            for (var current = line; current < lines.Count; current++)
-            {
-                var start = current == line ? bracketIndex : 0;
-                for (var i = start; i < lines[current].Length; i++)
-                {
-                    var ch = lines[current][i];
-                    if (inString)
-                    {
-                        if (escaped)
-                        {
-                            escaped = false;
-                        }
-                        else if (ch == '\\')
-                        {
-                            escaped = true;
-                        }
-                        else if (ch == '"')
-                        {
-                            inString = false;
-                        }
-
-                        continue;
-                    }
-
-                    if (ch == '"')
-                    {
-                        inString = true;
-                    }
-                    else if (ch == '#')
-                    {
-                        break;
-                    }
-                    else if (
-                        ch == '/'
-                        && i + 1 < lines[current].Length
-                        && lines[current][i + 1] == '/'
-                    )
-                    {
-                        break;
-                    }
-                    else if (ch == '[')
-                    {
-                        depth++;
-                    }
-                    else if (ch == ']')
-                    {
-                        depth--;
-                        if (depth == 0)
-                        {
-                            ranges.Add((line, current));
-                            line = current;
-                            closed = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (closed)
-                {
-                    break;
-                }
-            }
-
-            if (!closed)
-            {
-                throw new SeikoException($"{section} array is not closed", "config");
-            }
-        }
-
-        return ranges;
-    }
+    internal static string Escape(string value) => HoconConfig.Escape(value);
 }
