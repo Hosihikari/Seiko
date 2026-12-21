@@ -2016,11 +2016,20 @@ public sealed class MirrorTests
 
         foreach (var mode in new[] { SyncMode.Frozen, SyncMode.Locked })
         {
+            var store = Path.Combine(
+                fixture.Root,
+                mode == SyncMode.Frozen ? "store-frozen" : "store-locked"
+            );
             var mirrorRequests = mirror.Requests.Count;
-            var replay = client.Sync(fixture.Root, fixture.StoreDirectory, mode: mode);
+            var replay = client.Sync(fixture.Root, store, mode: mode);
 
             Assert.Equal(1, replay.SeiInstalled);
             Assert.True(mirror.Requests.Count > mirrorRequests);
+            Assert.Contains(
+                mirror.Requests.Skip(mirrorRequests),
+                request => request.Path.StartsWith("/artifacts/", StringComparison.Ordinal)
+            );
+            Assert.Equal("hello", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
             Assert.Equal(lockBytes, File.ReadAllBytes(lockPath));
             Assert.True(
                 (File.GetLastWriteTimeUtc(lockPath) - oldTime).Duration()
