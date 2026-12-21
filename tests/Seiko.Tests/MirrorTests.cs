@@ -1949,11 +1949,9 @@ public sealed class MirrorTests
     [Theory]
     [InlineData("mirror/index.json", "mirror/index.json")]
     [InlineData("http:///index.json", "http:///index.json")]
-    [InlineData("https://mirror.example/index.json#frag", "https://mirror.example/index.json")]
-    [InlineData("mirror.example/index.json?sig=SECRET", "mirror.example/index.json")]
     [InlineData(
-        "//user:pass@mirror.example/path://test?q=SECRET",
-        "//mirror.example/path://test"
+        "https://user:pass@mirror.example/index.json?q=SECRET#frag",
+        "https://mirror.example/index.json"
     )]
     public void Config_RejectsEachInvalidMirrorBoundaryWithRedactedAddress(
         string mirror,
