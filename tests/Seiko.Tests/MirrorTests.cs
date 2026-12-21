@@ -44,6 +44,20 @@ public sealed class MirrorTests
         }
     }
 
+    private static async Task WaitForRequestAsync(TestHttpServer server, string path)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (!server.Requests.Any(request => request.Path == path))
+        {
+            if (DateTime.UtcNow > deadline)
+            {
+                throw new TimeoutException($"request {path} was not observed");
+            }
+
+            await Task.Delay(10);
+        }
+    }
+
     private static int FreePort()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -1103,6 +1117,67 @@ public sealed class MirrorTests
 
         Assert.Equal("source", error.Code);
         Assert.Contains("index metadata of source 'src'", error.Message);
+    }
+
+    [Fact]
+    public async Task Sync_CancellationStopsLocationSelectionBeforeTryingMirror()
+    {
+        using var fixture = HelloFixture();
+        File.WriteAllText(
+            Path.Combine(fixture.SourceDirectory, "slow.json"),
+            "{\"schemaVersion\":2,\"sei\":[]}"
+        );
+        using var primary = new TestHttpServer(fixture.SourceDirectory)
+        {
+            StallBodyPath = "slow.json",
+            StallDelay = TimeSpan.FromSeconds(2),
+        };
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primary.BaseUrl + "slow.json", [mirror.BaseUrl + "index.json"])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+        using var cancellation = new CancellationTokenSource();
+
+        var sync = Task.Run(() =>
+            new SeikoClient().Sync(
+                fixture.Root,
+                fixture.StoreDirectory,
+                cancellationToken: cancellation.Token
+            )
+        );
+        await WaitForRequestAsync(primary, "/slow.json");
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sync);
+        Assert.DoesNotContain(mirror.Requests, request => request.Path == "/index.json");
+    }
+
+    [Fact]
+    public async Task HttpSource_CancellationStopsCatalogFetch()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory)
+        {
+            StallBodyPath = "catalog.json",
+            StallDelay = TimeSpan.FromSeconds(2),
+        };
+        using var cancellation = new CancellationTokenSource();
+        using var session = new DownloadSession(1, cancellation.Token);
+        using var source = new HttpSource(
+            new SourceConfig { Id = "src", Index = server.BaseUrl + "index.json" },
+            proxy: null,
+            session,
+            metadataRoot: null,
+            offline: false
+        );
+
+        var catalog = Task.Run(() => source.Catalog);
+        await WaitForRequestAsync(server, "/catalog.json");
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => catalog);
     }
 
     private sealed class RoutingHandler : HttpMessageHandler

@@ -1036,7 +1036,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
                     () => NewRequest(HttpMethod.Get, uri),
                     "source",
                     $"GET {SafeUri(uri)}",
-                    CancellationToken.None
+                    _session.CancellationToken
                 )
                 .GetAwaiter()
                 .GetResult();
@@ -1046,7 +1046,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
             }
 
             var catalog = JsonSerializer.Deserialize(
-                ReadAllBytesAsync(response, CancellationToken.None).GetAwaiter().GetResult(),
+                ReadAllBytesAsync(response, _session.CancellationToken).GetAwaiter().GetResult(),
                 SeikoJsonContext.Default.SeiCatalog
             );
             if (!CatalogFile.IsValid(catalog))
@@ -1065,6 +1065,10 @@ public sealed class HttpSource : ISeiSource, IDisposable
 
             return catalog;
         }
+        catch (OperationCanceledException) when (_session.CancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception)
         {
             // The catalog is derived data: any failure falls back to per-name
@@ -1075,14 +1079,14 @@ public sealed class HttpSource : ISeiSource, IDisposable
 
     private byte[] FetchBytes(Uri uri, Uri location)
     {
-        _session.HttpSlots.Wait();
+        _session.HttpSlots.Wait(_session.CancellationToken);
         try
         {
             using var response = SendWithRetryAsync(
                     () => NewRequest(HttpMethod.Get, uri, location),
                     "source",
                     $"GET {SafeUri(uri)}",
-                    CancellationToken.None
+                    _session.CancellationToken
                 )
                 .GetAwaiter()
                 .GetResult();
@@ -1094,7 +1098,9 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 );
             }
 
-            return ReadAllBytesAsync(response, CancellationToken.None).GetAwaiter().GetResult();
+            return ReadAllBytesAsync(response, _session.CancellationToken)
+                .GetAwaiter()
+                .GetResult();
         }
         finally
         {
