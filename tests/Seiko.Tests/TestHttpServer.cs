@@ -31,6 +31,10 @@ internal sealed class TestHttpServer : IDisposable
 
     public string TruncateBodyPath { get; set; } = "";
 
+    // When set, matching GET bodies are plain bytes labeled as gzip, which
+    // makes automatic decompression fail while reading the response body.
+    public string CorruptGzipPath { get; set; } = "";
+
     // When set, matching GET bodies send headers plus one byte and then wait
     // for this long before finishing (or forever when the delay is large).
     public string StallBodyPath { get; set; } = "";
@@ -176,6 +180,25 @@ internal sealed class TestHttpServer : IDisposable
             else
             {
                 extra["ETag"] = etag;
+            }
+
+            if (
+                method != "HEAD"
+                && CorruptGzipPath.Length > 0
+                && relative.Replace('\\', '/').Contains(CorruptGzipPath, StringComparison.Ordinal)
+            )
+            {
+                var compressedHeaders = new Dictionary<string, string>(extra)
+                {
+                    ["Content-Encoding"] = "gzip",
+                };
+                await WriteResponseAsync(
+                    stream,
+                    "200 OK",
+                    Encoding.ASCII.GetBytes("not gzip"),
+                    compressedHeaders
+                );
+                return;
             }
 
             if (method == "HEAD")

@@ -22,7 +22,7 @@ internal static class SourceUrls
         || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsLocationFailure(Exception ex) =>
-        ex is SeikoException or JsonException or IOException;
+        ex is SeikoException or JsonException or IOException or InvalidDataException;
 
     public static bool TryParseHttp(string? value, out Uri? uri, out string? reason)
     {

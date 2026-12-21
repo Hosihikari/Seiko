@@ -892,6 +892,84 @@ public sealed class MirrorTests
         Assert.DoesNotContain("key=SECRET", problems);
     }
 
+    [Fact]
+    public void Sync_FallsBackToMirrorForCorruptCompressedRoot()
+    {
+        using var fixture = HelloFixture();
+        using var primary = new TestHttpServer(fixture.SourceDirectory)
+        {
+            CorruptGzipPath = "index.json",
+        };
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primary.BaseUrl + "index.json", [mirror.BaseUrl + "index.json"])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(1, result.SeiInstalled);
+        Assert.Equal("hello", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+        Assert.Contains(primary.Requests, request => request.Path == "/index.json");
+        Assert.Contains(mirror.Requests, request => request.Path == "/index.json");
+    }
+
+    [Fact]
+    public void SourceStatus_ReportsCorruptCompressedRootAndSelectsMirror()
+    {
+        using var fixture = HelloFixture();
+        using var primary = new TestHttpServer(fixture.SourceDirectory)
+        {
+            CorruptGzipPath = "index.json",
+        };
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        var primaryUrl = primary.BaseUrl + "index.json";
+        var mirrorUrl = mirror.BaseUrl + "index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primaryUrl, [mirrorUrl])]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(mirrorUrl, status.Selected);
+        Assert.Equal(2, status.Locations.Count);
+        Assert.False(status.Locations[0].Reachable);
+        Assert.NotEmpty(status.Locations[0].Problems);
+        Assert.True(status.Locations[1].Reachable);
+        Assert.True(status.Locations[1].Selected);
+        Assert.Contains(status.Problems, problem => problem.Contains(primaryUrl));
+    }
+
+    [Fact]
+    public void HttpSource_AllCorruptCompressedLocationsFailWithAggregatedError()
+    {
+        using var fixture = HelloFixture();
+        File.WriteAllText(Path.Combine(fixture.SourceDirectory, "bad-a.json"), "{}");
+        File.WriteAllText(Path.Combine(fixture.SourceDirectory, "bad-b.json"), "{}");
+        using var server = new TestHttpServer(fixture.SourceDirectory)
+        {
+            CorruptGzipPath = "bad-",
+        };
+        var primaryUrl = server.BaseUrl + "bad-a.json";
+        var mirrorUrl = server.BaseUrl + "bad-b.json";
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primaryUrl, [mirrorUrl])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory)
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains(primaryUrl, error.Message);
+        Assert.Contains(mirrorUrl, error.Message);
+        Assert.Contains("unable to open index at any location", error.Message);
+    }
+
     private sealed class RoutingHandler : HttpMessageHandler
     {
         private readonly Func<Uri, HttpResponseMessage> _respond;
