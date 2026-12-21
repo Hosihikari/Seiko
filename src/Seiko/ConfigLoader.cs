@@ -1,6 +1,9 @@
+using System.Text;
 using Hocon;
 using Hocon.Extensions.Configuration;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Primitives;
 
 namespace Seiko;
 
@@ -17,9 +20,22 @@ public static class ConfigLoader
         }
 
         IConfiguration configuration;
+        HoconRoot rawRoot;
         try
         {
-            configuration = new ConfigurationBuilder().AddHoconFile(path, optional: false).Build();
+            var text = File.ReadAllText(path);
+            rawRoot = HoconParser.Parse(text, null);
+            var builder = new ConfigurationBuilder();
+            builder.Sources.Add(
+                new HoconConfigurationSource
+                {
+                    Path = "seiko.conf",
+                    Optional = false,
+                    ReloadOnChange = false,
+                    FileProvider = new SnapshotFileProvider(Encoding.UTF8.GetBytes(text)),
+                }
+            );
+            configuration = builder.Build();
         }
         catch (Exception ex)
         {
@@ -40,21 +56,8 @@ public static class ConfigLoader
 
         var hasComponents =
             configuration.GetSection("components").Exists()
-            || configuration.GetSection("components").GetChildren().Any();
-        if (!hasComponents)
-        {
-            try
-            {
-                hasComponents = HoconParser
-                    .Parse(File.ReadAllText(path), null)
-                    .TryGetValue("components", out _);
-            }
-            catch (Exception ex)
-            {
-                throw new SeikoException($"{path}: {ex.Message}", "config", ex);
-            }
-        }
-
+            || configuration.GetSection("components").GetChildren().Any()
+            || rawRoot.TryGetValue("components", out _);
         if (hasComponents)
         {
             throw new SeikoException(
@@ -64,7 +67,14 @@ public static class ConfigLoader
         }
 
         var config = new SeikoConfig { Rid = configuration["rid"] };
-        var rawSources = ReadRawSources(path);
+        IList<HoconObject>? rawSources = null;
+        if (
+            rawRoot.TryGetValue("sources", out var rawSourcesValue)
+            && rawSourcesValue.TryGetObjectList(out var parsedSources)
+        )
+        {
+            rawSources = parsedSources;
+        }
 
         var sourceIds = new HashSet<string>(StringComparer.Ordinal);
         var sourceIndex = 0;
@@ -158,19 +168,25 @@ public static class ConfigLoader
         }
     }
 
-    private static IList<HoconObject>? ReadRawSources(string path)
+    private sealed class SnapshotFileProvider(byte[] content) : IFileProvider
     {
-        try
+        public IFileInfo GetFileInfo(string subpath) => new SnapshotFileInfo(content);
+
+        public IDirectoryContents GetDirectoryContents(string subpath) =>
+            NotFoundDirectoryContents.Singleton;
+
+        public IChangeToken Watch(string filter) => NullChangeToken.Singleton;
+
+        private sealed class SnapshotFileInfo(byte[] content) : IFileInfo
         {
-            var root = HoconParser.Parse(File.ReadAllText(path), null);
-            return root.TryGetValue("sources", out var value)
-                && value.TryGetObjectList(out var sources)
-                ? sources
-                : null;
-        }
-        catch (Exception)
-        {
-            return null;
+            public bool Exists => true;
+            public long Length => content.LongLength;
+            public string? PhysicalPath => null;
+            public string Name => "seiko.conf";
+            public DateTimeOffset LastModified => DateTimeOffset.UnixEpoch;
+            public bool IsDirectory => false;
+
+            public Stream CreateReadStream() => new MemoryStream(content, writable: false);
         }
     }
 
