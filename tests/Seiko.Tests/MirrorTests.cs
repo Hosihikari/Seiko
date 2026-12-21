@@ -1348,8 +1348,8 @@ public sealed class MirrorTests
                 SourceBlock("a", localIndex),
                 SourceBlock(
                     "b",
-                    server.BaseUrl + "missing/index.json",
-                    [server.BaseUrl + "also-missing/index.json"]
+                    server.BaseUrl + "alpha/index.json",
+                    [server.BaseUrl + "bravo/index.json"]
                 ),
             ],
             new SpecFixture("hello", "[1.0.0]")
@@ -1360,8 +1360,9 @@ public sealed class MirrorTests
         );
 
         Assert.Equal("source", error.Code);
-        Assert.Contains("missing/index.json", error.Message);
-        Assert.Contains("also-missing/index.json", error.Message);
+        Assert.Contains("alpha/index.json", error.Message);
+        Assert.Contains("bravo/index.json", error.Message);
+        Assert.Contains("404", error.Message);
     }
 
     [Fact]
