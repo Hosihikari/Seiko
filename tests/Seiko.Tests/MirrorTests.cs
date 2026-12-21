@@ -843,6 +843,55 @@ public sealed class MirrorTests
         Assert.Contains("also-missing/index.json", sourceError.Message);
     }
 
+    [Fact]
+    public void SourceAdd_RedactsProtocolRelativeMirrorInValidationError()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().SourceAdd(
+                fixture.Root,
+                "remote",
+                "http://127.0.0.1/b",
+                mirrors: ["//user:pass@127.0.0.1/m?key=SECRET"]
+            )
+        );
+
+        Assert.Equal("config", error.Code);
+        Assert.DoesNotContain("user:pass", error.Message);
+        Assert.DoesNotContain("key=SECRET", error.Message);
+        Assert.Contains("//127.0.0.1/m", error.Message);
+    }
+
+    [Theory]
+    [InlineData("ftp://u:pass@127.0.0.1/a?key=SECRET")]
+    [InlineData(" http://u:pass@127.0.0.1/a?key=SECRET")]
+    [InlineData("//u:pass@127.0.0.1/a?key=SECRET")]
+    public void SourceStatus_RedactsCredentialsInLocalAndInvalidAddressErrors(string indexPath)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", indexPath)]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+
+        Assert.False(status.Reachable);
+        Assert.Null(status.Selected);
+        var problems = string.Join(
+            "\n",
+            status.Problems.Concat(status.Locations.SelectMany(location => location.Problems))
+        );
+        Assert.Contains("index not found", problems);
+        Assert.DoesNotContain("u:pass", problems);
+        Assert.DoesNotContain("key=SECRET", problems);
+    }
+
     private sealed class RoutingHandler : HttpMessageHandler
     {
         private readonly Func<Uri, HttpResponseMessage> _respond;

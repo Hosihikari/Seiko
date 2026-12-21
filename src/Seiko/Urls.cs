@@ -114,30 +114,51 @@ internal static class Urls
     {
         var cut = candidate.IndexOfAny(['?', '#']);
         var visible = cut < 0 ? candidate : candidate[..cut];
+        int authorityStart;
         var scheme = visible.IndexOf("://", StringComparison.Ordinal);
         if (scheme >= 0)
         {
-            var authorityEnd = visible.IndexOf('/', scheme + 3);
-            var authority = authorityEnd < 0 ? visible : visible[..authorityEnd];
+            authorityStart = scheme + 3;
+        }
+        else if (visible.StartsWith("//", StringComparison.Ordinal))
+        {
+            authorityStart = 2;
+        }
+        else
+        {
+            return visible;
+        }
+
+        var authorityEnd = visible.IndexOf('/', authorityStart);
+        if (authorityEnd < 0)
+        {
+            authorityEnd = visible.Length;
+        }
+
+        if (authorityEnd > authorityStart)
+        {
+            var authority = visible[authorityStart..authorityEnd];
             var at = authority.LastIndexOf('@');
-            if (at > scheme + 2)
+            if (at >= 0)
             {
-                visible = visible[..(scheme + 3)] + visible[(at + 1)..];
+                visible =
+                    visible[..authorityStart] + authority[(at + 1)..] + visible[authorityEnd..];
             }
         }
 
         return visible;
     }
 
-    // Configured source addresses can be file URLs or invalid addresses with a
-    // non-http scheme. Strip userinfo, query and fragment from URLs and leave
-    // ordinary local paths untouched.
+    // Configured source addresses can be file URLs, protocol-relative URLs, or
+    // invalid addresses with a non-http scheme. Strip userinfo, query and
+    // fragment from URLs and leave ordinary local paths untouched.
     public static string RedactAddress(string value)
     {
+        var trimmed = value.Trim();
         if (
-            (value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            && Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            && Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
             && !string.IsNullOrEmpty(uri.Host)
         )
         {
@@ -145,11 +166,12 @@ internal static class Urls
         }
 
         if (
-            value.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
-            || value.Contains("://", StringComparison.Ordinal)
+            trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("//", StringComparison.Ordinal)
+            || trimmed.Contains("://", StringComparison.Ordinal)
         )
         {
-            return StripTextually(value);
+            return StripTextually(trimmed);
         }
 
         return value;

@@ -2260,7 +2260,10 @@ public sealed class SeikoClient
             var indexPath = LocalSource.ResolvePath(index, root);
             if (!File.Exists(indexPath))
             {
-                throw new SeikoException($"source '{id}': index not found: {indexPath}", "source")
+                throw new SeikoException(
+                    $"source '{id}': index not found: {LocalSource.DisplayPath(index, indexPath)}",
+                    "source"
+                )
                 {
                     Hint = "pass the index file or the directory that holds it",
                     HintKey = "hint.source-path",
