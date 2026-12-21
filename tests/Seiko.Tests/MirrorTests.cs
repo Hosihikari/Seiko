@@ -1426,6 +1426,78 @@ public sealed class MirrorTests
         Assert.Equal(1, status.SeiCount);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Config_MergesMixedCaseSourceContainersByIndex(bool uppercaseFirst)
+    {
+        using var fixture = new Fixture();
+        const string Upper = """
+            Sources = [
+              { id = "x" }
+            ]
+            """;
+        const string Lower = """
+            sources = [
+              { index = "http://127.0.0.1/a", mirrors = ["http://127.0.0.1/m"] },
+              { id = "y", index = "http://127.0.0.1/y" }
+            ]
+            """;
+        var containers = uppercaseFirst ? Upper + "\n" + Lower : Lower + "\n" + Upper;
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            {{containers}}
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var sources = ConfigLoader.Load(fixture.Root).Sources;
+
+        Assert.Equal(2, sources.Count);
+        var x = Assert.Single(sources, source => source.Id == "x");
+        Assert.Equal("http://127.0.0.1/a", x.Index);
+        Assert.Equal(["http://127.0.0.1/m"], x.Mirrors);
+        var y = Assert.Single(sources, source => source.Id == "y");
+        Assert.Equal("http://127.0.0.1/y", y.Index);
+        Assert.Null(y.Mirrors);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Config_ValidatesLocalMirrorsMergedAcrossCaseContainers(bool uppercaseFirst)
+    {
+        using var fixture = new Fixture();
+        const string Lower = """
+            sources = [
+              { id = "x", index = "local" }
+            ]
+            """;
+        const string Upper = """
+            Sources = [
+              { Mirrors = ["http://127.0.0.1/b"] }
+            ]
+            """;
+        var containers = uppercaseFirst ? Upper + "\n" + Lower : Lower + "\n" + Upper;
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            {{containers}}
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("mirrors", error.Message);
+    }
+
     [Fact]
     public void SourceAdd_PreservesLeadingSpaceInLocalIndexPath()
     {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Hocon;
 using Hocon.Extensions.Configuration;
@@ -67,16 +68,11 @@ public static class ConfigLoader
         }
 
         var config = new SeikoConfig { Rid = configuration["rid"] };
-        var rawSources = ReadRawSources(rawRoot, path);
-
         var sourceIds = new HashSet<string>(StringComparer.Ordinal);
-        var sourceOrdinal = 0;
-        foreach (var child in configuration.GetSection("sources").GetChildren())
+        foreach (var rawSource in ReadRawSources(rawRoot))
         {
-            var rawSource = rawSources.Find(child, sourceOrdinal);
-            sourceOrdinal++;
-            var id = child["id"];
-            var index = child["index"];
+            var id = rawSource.String("id");
+            var index = rawSource.String("index");
             if (index is not null && SourceUrls.IsHttp(index))
             {
                 index = index.Trim();
@@ -92,24 +88,13 @@ public static class ConfigLoader
                 throw new SeikoException($"{path}: duplicate source id '{id}'", "config");
             }
 
-            var tokenHosts = child
-                .GetSection("tokenHosts")
-                .GetChildren()
-                .Select(section => section.Value)
-                .Where(value => !string.IsNullOrWhiteSpace(value))
-                .Select(value => value!.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            // Configuration children cannot distinguish `mirrors = []` from an
-            // omitted key, and flatten scalars and objects into arrays. Read
-            // the field from the raw HOCON source entry, matching field names
-            // case-insensitively and supporting both source container shapes.
-            var mirrors = rawSource?.Mirrors;
+            var tokenHosts = rawSource.StringList("tokenHosts");
+            var (declaredMirrors, mirrors) = rawSource.ReadMirrors(path, id);
             var source = new SourceConfig
             {
                 Id = id,
                 Index = index,
-                Mirrors = mirrors,
+                Mirrors = declaredMirrors ? mirrors : null,
                 TokenHosts = tokenHosts.Count > 0 ? tokenHosts : null,
             };
             SourceUrls.Validate(source, path);
@@ -132,37 +117,105 @@ public static class ConfigLoader
         return config;
     }
 
-    private sealed record RawSource(string? Id, List<string>? Mirrors);
-
-    private sealed class RawSources
+    private sealed class RawSource
     {
-        public List<RawSource?> Array { get; } = [];
-        public Dictionary<string, RawSource> ByKey { get; } =
+        public Dictionary<string, HoconValue> Fields { get; } =
             new(StringComparer.OrdinalIgnoreCase);
 
-        public RawSource? Find(IConfigurationSection child, int ordinal)
+        public void Merge(HoconObject source)
+        {
+            foreach (var pair in source)
+            {
+                Fields[pair.Key] = pair.Value.Value;
+            }
+        }
+
+        public string? String(string name) =>
+            Fields.TryGetValue(name, out var value) ? ReadScalar(value) : null;
+
+        public List<string> StringList(string name)
         {
             if (
-                int.TryParse(child.Key, out var index)
-                && index >= 0
-                && index < Array.Count
+                !Fields.TryGetValue(name, out var value)
+                || value.Type != HoconType.Array
+                || !value.TryGetArray(out var items)
             )
             {
-                return Array[index];
+                return [];
             }
 
-            if (ByKey.TryGetValue(child.Key, out var byKey))
+            return items
+                .Select(item =>
+                    item.Type == HoconType.String && item.TryGetString(out var text)
+                        ? text.Trim()
+                        : null
+                )
+                .Where(text => !string.IsNullOrWhiteSpace(text))
+                .Select(text => text!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        public (bool Declared, List<string> Values) ReadMirrors(string path, string id)
+        {
+            if (!Fields.TryGetValue("mirrors", out var value))
             {
-                return byKey;
+                return (false, []);
             }
 
-            return ordinal >= 0 && ordinal < Array.Count ? Array[ordinal] : null;
+            if (value.Type != HoconType.Array || !value.TryGetArray(out var items))
+            {
+                throw InvalidMirrors(path, id);
+            }
+
+            var mirrors = new List<string>(items.Count);
+            foreach (var item in items)
+            {
+                if (item.Type != HoconType.String || !item.TryGetString(out var mirror))
+                {
+                    throw InvalidMirrors(path, id);
+                }
+
+                mirrors.Add(mirror?.Trim() ?? "");
+            }
+
+            return (true, mirrors);
         }
     }
 
-    private static RawSources ReadRawSources(HoconRoot root, string path)
+    private static string? ReadScalar(HoconValue value)
     {
-        var result = new RawSources();
+        if (value.Type == HoconType.String && value.TryGetString(out var text))
+        {
+            return text;
+        }
+
+        return value.Type == HoconType.Number && value.TryGetInt(out var number)
+            ? number.ToString(CultureInfo.InvariantCulture)
+            : null;
+    }
+
+    // HOCON keys keep their spelling, while the configuration view matches
+    // them case-insensitively. Merge every `sources` spelling by array index
+    // or object key, and read all source fields from the merged raw entry so
+    // identity, mirrors and token hosts can never drift apart.
+    private static List<RawSource> ReadRawSources(HoconRoot root)
+    {
+        var entries = new List<RawSource>();
+        var byKey = new Dictionary<string, RawSource>(StringComparer.OrdinalIgnoreCase);
+
+        RawSource Entry(string key)
+        {
+            if (!byKey.TryGetValue(key, out var entry))
+            {
+                entry = new RawSource();
+                byKey[key] = entry;
+                entries.Add(entry);
+            }
+
+            return entry;
+        }
+
         foreach (var pair in root.AsEnumerable())
         {
             if (!string.Equals(pair.Key, "sources", StringComparison.OrdinalIgnoreCase))
@@ -173,91 +226,32 @@ public static class ConfigLoader
             var value = pair.Value.Value;
             if (value.Type == HoconType.Array && value.TryGetArray(out var items))
             {
-                foreach (var item in items)
+                for (var i = 0; i < items.Count; i++)
                 {
-                    result.Array.Add(
-                        item.Type == HoconType.Object && item.TryGetObject(out var source)
-                            ? ReadRawSource(source, path)
-                            : null
-                    );
+                    var entry = Entry(i.ToString(CultureInfo.InvariantCulture));
+                    if (items[i].Type == HoconType.Object && items[i].TryGetObject(out var source))
+                    {
+                        entry.Merge(source);
+                    }
                 }
             }
-            else if (
-                value.Type == HoconType.Object
-                && value.TryGetObject(out var sourceMap)
-            )
+            else if (value.Type == HoconType.Object && value.TryGetObject(out var sourceMap))
             {
-                foreach (var entry in sourceMap)
+                foreach (var field in sourceMap)
                 {
+                    var entry = Entry(field.Key);
                     if (
-                        entry.Value.Value.Type == HoconType.Object
-                        && entry.Value.Value.TryGetObject(out var source)
+                        field.Value.Value.Type == HoconType.Object
+                        && field.Value.Value.TryGetObject(out var source)
                     )
                     {
-                        result.ByKey[entry.Key] = ReadRawSource(source, path);
+                        entry.Merge(source);
                     }
                 }
             }
         }
 
-        return result;
-    }
-
-    private static RawSource ReadRawSource(HoconObject source, string path)
-    {
-        string? id = null;
-        var mirrorFields = new List<HoconValue>();
-        foreach (var pair in source)
-        {
-            if (string.Equals(pair.Key, "id", StringComparison.OrdinalIgnoreCase))
-            {
-                if (
-                    pair.Value.Value.TryGetString(out var candidate)
-                    && !string.IsNullOrWhiteSpace(candidate)
-                )
-                {
-                    id = candidate;
-                }
-            }
-            else if (string.Equals(pair.Key, "mirrors", StringComparison.OrdinalIgnoreCase))
-            {
-                mirrorFields.Add(pair.Value.Value);
-            }
-        }
-
-        if (mirrorFields.Count == 0)
-        {
-            return new RawSource(id, null);
-        }
-
-        var mirrors = new List<string>();
-        foreach (var field in mirrorFields)
-        {
-            mirrors.AddRange(ReadMirrorValues(field, path, id ?? "?"));
-        }
-
-        return new RawSource(id, mirrors);
-    }
-
-    private static List<string> ReadMirrorValues(HoconValue value, string path, string id)
-    {
-        if (value.Type != HoconType.Array || !value.TryGetArray(out var items))
-        {
-            throw InvalidMirrors(path, id);
-        }
-
-        var mirrors = new List<string>(items.Count);
-        foreach (var item in items)
-        {
-            if (item.Type != HoconType.String || !item.TryGetString(out var mirror))
-            {
-                throw InvalidMirrors(path, id);
-            }
-
-            mirrors.Add(mirror?.Trim() ?? "");
-        }
-
-        return mirrors;
+        return entries;
     }
 
     private static SeikoException InvalidMirrors(string path, string id) =>
