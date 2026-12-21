@@ -1621,6 +1621,42 @@ public sealed class MirrorTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public void Config_MergesOverlappingMixedCaseSourceContainers(bool uppercaseFirst)
+    {
+        using var fixture = new Fixture();
+        const string Upper = """
+            Sources = [
+              { id = "x", index = "http://127.0.0.1/a", mirrors = ["http://127.0.0.1/m"] }
+            ]
+            """;
+        const string Lower = """
+            sources = [
+              { id = "x", index = "http://127.0.0.1/a" }
+            ]
+            """;
+        var containers = uppercaseFirst ? Upper + "\n" + Lower : Lower + "\n" + Upper;
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            {{containers}}
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var error = Record.Exception(() => ConfigLoader.Load(fixture.Root));
+        Assert.Null(error);
+        var source = Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
+
+        Assert.Equal("x", source.Id);
+        Assert.Equal("http://127.0.0.1/a", source.Index);
+        Assert.Equal(["http://127.0.0.1/m"], source.Mirrors);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public void Config_ValidatesLocalMirrorsMergedAcrossCaseContainers(bool uppercaseFirst)
     {
         using var fixture = new Fixture();

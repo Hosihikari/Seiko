@@ -1,10 +1,5 @@
 using System.Globalization;
-using System.Text;
 using Hocon;
-using Hocon.Extensions.Configuration;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Primitives;
 
 namespace Seiko;
 
@@ -20,30 +15,17 @@ public static class ConfigLoader
             throw new SeikoException($"missing {path}; run `sk init` or pass --root", "config");
         }
 
-        IConfiguration configuration;
         HoconRoot rawRoot;
         try
         {
-            var text = File.ReadAllText(path);
-            rawRoot = HoconParser.Parse(text, null);
-            var builder = new ConfigurationBuilder();
-            builder.Sources.Add(
-                new HoconConfigurationSource
-                {
-                    Path = "seiko.conf",
-                    Optional = false,
-                    ReloadOnChange = false,
-                    FileProvider = new SnapshotFileProvider(Encoding.UTF8.GetBytes(text)),
-                }
-            );
-            configuration = builder.Build();
+            rawRoot = HoconParser.Parse(File.ReadAllText(path), null);
         }
         catch (Exception ex)
         {
             throw new SeikoException($"{path}: {ex.Message}", "config", ex);
         }
 
-        var schemaText = configuration["schemaVersion"];
+        var schemaText = ReadScalar(FindTopLevel(rawRoot, "schemaVersion"));
         if (
             !int.TryParse(schemaText, out var schemaVersion)
             || schemaVersion != SeikoConfig.CurrentSchemaVersion
@@ -55,11 +37,7 @@ public static class ConfigLoader
             );
         }
 
-        var hasComponents =
-            configuration.GetSection("components").Exists()
-            || configuration.GetSection("components").GetChildren().Any()
-            || rawRoot.TryGetValue("components", out _);
-        if (hasComponents)
+        if (FindTopLevel(rawRoot, "components") is not null)
         {
             throw new SeikoException(
                 $"{path}: components is not supported; declare direct dependencies in sei",
@@ -67,7 +45,7 @@ public static class ConfigLoader
             );
         }
 
-        var config = new SeikoConfig { Rid = configuration["rid"] };
+        var config = new SeikoConfig { Rid = ReadScalar(FindTopLevel(rawRoot, "rid")) };
         var sourceIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var rawSource in ReadRawSources(rawRoot))
         {
@@ -111,8 +89,8 @@ public static class ConfigLoader
             throw new SeikoException($"{path}: at least one source is required", "config");
         }
 
-        ReadSpecs(configuration.GetSection("sei"), config.Sei, path, "sei");
-        ReadOrigins(configuration.GetSection("origin"), config, path);
+        ReadSpecs(rawRoot, "sei", config.Sei, path);
+        ReadOrigins(rawRoot, config, path);
         EnsureUniqueDirect(config, path);
         return config;
     }
@@ -183,8 +161,13 @@ public static class ConfigLoader
         }
     }
 
-    private static string? ReadScalar(HoconValue value)
+    private static string? ReadScalar(HoconValue? value)
     {
+        if (value is null)
+        {
+            return null;
+        }
+
         if (value.Type == HoconType.String && value.TryGetString(out var text))
         {
             return text;
@@ -193,6 +176,101 @@ public static class ConfigLoader
         return value.Type == HoconType.Number && value.TryGetInt(out var number)
             ? number.ToString(CultureInfo.InvariantCulture)
             : null;
+    }
+
+    private static HoconValue? FindTopLevel(HoconRoot root, string name)
+    {
+        HoconValue? found = null;
+        foreach (var pair in root.AsEnumerable())
+        {
+            if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
+            {
+                found = pair.Value.Value;
+            }
+        }
+
+        return found;
+    }
+
+    private static HoconValue? FindField(HoconObject source, string name)
+    {
+        HoconValue? found = null;
+        foreach (var pair in source)
+        {
+            if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
+            {
+                found = pair.Value.Value;
+            }
+        }
+
+        return found;
+    }
+
+    private static List<HoconObject?> ReadSectionEntries(HoconValue? value)
+    {
+        var entries = new List<HoconObject?>();
+        if (value is null)
+        {
+            return entries;
+        }
+
+        if (value.Type == HoconType.Array && value.TryGetArray(out var items))
+        {
+            foreach (var item in items)
+            {
+                entries.Add(
+                    item.Type == HoconType.Object && item.TryGetObject(out var entry)
+                        ? entry
+                        : null
+                );
+            }
+        }
+        else if (value.Type == HoconType.Object && value.TryGetObject(out var fields))
+        {
+            foreach (var pair in fields)
+            {
+                entries.Add(
+                    pair.Value.Value.Type == HoconType.Object
+                    && pair.Value.Value.TryGetObject(out var entry)
+                        ? entry
+                        : null
+                );
+            }
+        }
+
+        return entries;
+    }
+
+    private static List<string> ReadScalarChildren(HoconValue? value)
+    {
+        var values = new List<string>();
+        if (value is null)
+        {
+            return values;
+        }
+
+        if (value.Type == HoconType.Array && value.TryGetArray(out var items))
+        {
+            foreach (var item in items)
+            {
+                if (ReadScalar(item) is { } text && !string.IsNullOrWhiteSpace(text))
+                {
+                    values.Add(text);
+                }
+            }
+        }
+        else if (value.Type == HoconType.Object && value.TryGetObject(out var fields))
+        {
+            foreach (var pair in fields)
+            {
+                if (ReadScalar(pair.Value.Value) is { } text && !string.IsNullOrWhiteSpace(text))
+                {
+                    values.Add(text);
+                }
+            }
+        }
+
+        return values;
     }
 
     // HOCON keys keep their spelling, while the configuration view matches
@@ -257,28 +335,6 @@ public static class ConfigLoader
     private static SeikoException InvalidMirrors(string path, string id) =>
         new($"{path}: source '{id}': mirrors must be an array of strings", "config");
 
-    private sealed class SnapshotFileProvider(byte[] content) : IFileProvider
-    {
-        public IFileInfo GetFileInfo(string subpath) => new SnapshotFileInfo(content);
-
-        public IDirectoryContents GetDirectoryContents(string subpath) =>
-            NotFoundDirectoryContents.Singleton;
-
-        public IChangeToken Watch(string filter) => NullChangeToken.Singleton;
-
-        private sealed class SnapshotFileInfo(byte[] content) : IFileInfo
-        {
-            public bool Exists => true;
-            public long Length => content.LongLength;
-            public string? PhysicalPath => null;
-            public string Name => "seiko.conf";
-            public DateTimeOffset LastModified => DateTimeOffset.UnixEpoch;
-            public bool IsDirectory => false;
-
-            public Stream CreateReadStream() => new MemoryStream(content, writable: false);
-        }
-    }
-
     // `origin` is a reserved source id: a configured source of that name would
     // make the lock's `source = "origin"` ambiguous (ADR-0044).
     private static void EnsureUniqueDirect(SeikoConfig config, string path)
@@ -328,22 +384,19 @@ public static class ConfigLoader
         }
     }
 
-    private static void ReadOrigins(IConfigurationSection section, SeikoConfig config, string path)
+    private static void ReadOrigins(HoconRoot root, SeikoConfig config, string path)
     {
-        foreach (var child in section.GetChildren())
+        foreach (var entry in ReadSectionEntries(FindTopLevel(root, "origin")))
         {
-            var name = child["name"];
+            var name = ReadScalar(entry is null ? null : FindField(entry, "name"));
             if (string.IsNullOrWhiteSpace(name))
             {
                 throw new SeikoException($"{path}: each origin entry needs a name", "config");
             }
 
-            var paths = child
-                .GetSection("paths")
-                .GetChildren()
-                .Select(item => item.Value)
+            var paths = ReadScalarChildren(entry is null ? null : FindField(entry, "paths"))
+                .Select(value => value.Trim())
                 .Where(value => !string.IsNullOrWhiteSpace(value))
-                .Select(value => value!.Trim())
                 .ToList();
             if (paths.Count == 0)
             {
@@ -370,9 +423,9 @@ public static class ConfigLoader
                 }
             }
 
-            var selectors = child
-                .GetSection("selectors")
-                .GetChildren()
+            var selectors = ReadSectionEntries(
+                    entry is null ? null : FindField(entry, "selectors")
+                )
                 .Select(ReadSelector)
                 .ToList();
             if (selectors.Count != paths.Count)
@@ -394,30 +447,36 @@ public static class ConfigLoader
         }
     }
 
-    private static OriginSelector ReadSelector(IConfigurationSection section)
+    private static OriginSelector ReadSelector(HoconObject? entry)
     {
-        var prerequisites = section
-            .GetSection("prerequisites")
-            .GetChildren()
+        var prerequisites = ReadSectionEntries(
+                entry is null ? null : FindField(entry, "prerequisites")
+            )
             .Select(item => new SeiDependency
             {
-                Name = item["name"] ?? "",
-                Version = item["version"],
+                Name =
+                    ReadScalar(item is null ? null : FindField(item, "name"))
+                    ?? "",
+                Version = ReadScalar(item is null ? null : FindField(item, "version")),
             })
             .ToList();
-        return new OriginSelector { Rid = section["rid"], Prerequisites = prerequisites };
+        return new OriginSelector
+        {
+            Rid = ReadScalar(entry is null ? null : FindField(entry, "rid")),
+            Prerequisites = prerequisites,
+        };
     }
 
     private static void ReadSpecs(
-        IConfigurationSection section,
+        HoconRoot root,
+        string sectionName,
         List<SeiSpec> specs,
-        string path,
-        string sectionName
+        string path
     )
     {
-        foreach (var child in section.GetChildren())
+        foreach (var entry in ReadSectionEntries(FindTopLevel(root, sectionName)))
         {
-            var name = child["name"];
+            var name = ReadScalar(entry is null ? null : FindField(entry, "name"));
             if (string.IsNullOrWhiteSpace(name))
             {
                 throw new SeikoException(
@@ -426,7 +485,13 @@ public static class ConfigLoader
                 );
             }
 
-            specs.Add(new SeiSpec { Name = name, Version = child["version"] });
+            specs.Add(
+                new SeiSpec
+                {
+                    Name = name,
+                    Version = ReadScalar(entry is null ? null : FindField(entry, "version")),
+                }
+            );
         }
     }
 }
