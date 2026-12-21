@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Xunit;
@@ -186,6 +188,51 @@ public sealed class DownloadTests
             await File.ReadAllBytesAsync(Path.Combine(downloadDirectory, "artifact"))
         );
         Assert.Equal(0, server.TruncateBodyResponses);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("FAIL")]
+    public async Task HttpSource_RejectsPersistent503ForArtifactWithoutRetryingTwice(string errorBody)
+    {
+        using var fixture = new Fixture();
+        using var handler = new StatusHandler(4, errorBody);
+        using var session = new DownloadSession(1, CancellationToken.None);
+        using var source = new HttpSource(
+            new SourceConfig { Id = "test", Index = "http://example.test/index.json" },
+            proxy: null,
+            session,
+            metadataRoot: null,
+            offline: false,
+            handler: handler
+        );
+        var downloadDirectory = Path.Combine(fixture.Root, "download");
+        Directory.CreateDirectory(downloadDirectory);
+
+        var error = await Assert.ThrowsAsync<SeikoException>(() =>
+            source.DownloadAsync(
+                "hello",
+                new ArtifactLocation
+                {
+                    Url = "artifacts/blob.bin",
+                    Sha256 = new string('a', 64),
+                    Size = 4,
+                },
+                downloadDirectory,
+                session,
+                CancellationToken.None
+            )
+        );
+
+        Assert.Equal("download", error.Code);
+        Assert.Contains("503", error.Message);
+        Assert.Equal(
+            4,
+            handler.Requests.Count(request =>
+                request.Method == HttpMethod.Get && request.Path == "/artifacts/blob.bin"
+            )
+        );
+        Assert.False(File.Exists(Path.Combine(downloadDirectory, "artifact")));
     }
 
     [Fact]
@@ -532,6 +579,48 @@ public sealed class DownloadTests
             $"at most two store ensures may run at once, saw {Store.MaxActiveEnsures(fixture.StoreDirectory)}"
         );
         Assert.Equal(8, new SeikoClient().ReadLock(fixture.Root)!.Sei.Count);
+    }
+
+    private sealed class StatusHandler(int artifactSize, string errorBody) : HttpMessageHandler
+    {
+        public List<(HttpMethod Method, string Path)> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            Requests.Add((request.Method, path));
+            if (request.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent([]),
+                };
+                head.Content.Headers.ContentLength = artifactSize;
+                return Task.FromResult(head);
+            }
+
+            if (path == "/index.json")
+            {
+                return Task.FromResult(
+                    new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            """{"schemaVersion":2,"generatedBy":"test","sei":[]}"""
+                        ),
+                    }
+                );
+            }
+
+            return Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    Content = new StringContent(errorBody),
+                }
+            );
+        }
     }
 
     private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>

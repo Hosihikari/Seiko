@@ -509,6 +509,17 @@ public sealed class HttpSource : ISeiSource, IDisposable
                         return;
                     }
 
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        throw new SeikoException(
+                            $"HTTP {(int)response.StatusCode} for {SafeUri(new Uri(uri))}",
+                            "download"
+                        )
+                        {
+                            RequestRetriesExhausted = true,
+                        };
+                    }
+
                     if (usesRange && response.StatusCode != HttpStatusCode.PartialContent)
                     {
                         if (
@@ -563,7 +574,8 @@ public sealed class HttpSource : ISeiSource, IDisposable
 
                 throw new SeikoException(ex.Message, "download", ex);
             }
-            catch (SeikoException) when (attempt < MaxAttempts)
+            catch (SeikoException ex)
+                when (attempt < MaxAttempts && !ex.RequestRetriesExhausted)
             {
                 await Task.Delay(Backoff(attempt), cancellationToken).ConfigureAwait(false);
             }
@@ -870,11 +882,17 @@ public sealed class HttpSource : ISeiSource, IDisposable
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new SeikoException("request timed out", errorCode);
+                throw new SeikoException("request timed out", errorCode)
+                {
+                    RequestRetriesExhausted = true,
+                };
             }
             catch (HttpRequestException ex)
             {
-                throw new SeikoException(ex.Message, errorCode, ex);
+                throw new SeikoException(ex.Message, errorCode, ex)
+                {
+                    RequestRetriesExhausted = true,
+                };
             }
 
             if (IsRetryable(response.StatusCode) && attempt < MaxAttempts)

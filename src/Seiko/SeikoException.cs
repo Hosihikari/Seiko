@@ -11,6 +11,10 @@ public sealed class SeikoException : Exception
 
     public string? HintKey { get; init; }
 
+    // Set when the HTTP request retry loop already spent its attempts, so an
+    // enclosing download retry does not multiply them into a second 4x burst.
+    internal bool RequestRetriesExhausted { get; init; }
+
     public SeikoException(string message)
         : base(message) { }
 
