@@ -306,6 +306,12 @@ public static class ConfigWriter
                 $"id = \"{Escape(source.Id)}\"",
                 $"index = \"{Escape(source.Index)}\"",
             };
+            if (source.Mirrors is { Count: > 0 } mirrors)
+            {
+                var items = mirrors.Select(mirror => $"\"{Escape(mirror)}\"");
+                parts.Add($"mirrors = [{string.Join(", ", items)}]");
+            }
+
             if (source.TokenHosts is { Count: > 0 } tokenHosts)
             {
                 var hosts = tokenHosts.Select(host => $"\"{Escape(host)}\"");

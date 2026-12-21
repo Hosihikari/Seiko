@@ -104,6 +104,10 @@ internal static partial class Loc
             ["opt.source-id"] = ["Source id."],
             ["opt.source-status-id"] = ["Source ID (defaults to every source)."],
             ["opt.allow-host"] = ["Extra host allowed to receive the bearer token (repeatable)."],
+            ["opt.mirror"] =
+            [
+                "Same-origin mirror index URL (repeatable, only when adding a source).",
+            ],
             ["opt.source-index"] = ["Index URL or local path."],
             ["opt.config-key"] = ["Configuration key (rid)."],
             ["opt.config-value"] = ["Value; empty removes the key."],
@@ -248,6 +252,7 @@ internal static partial class Loc
             ["opt.source-id"] = ["源 ID。"],
             ["opt.source-status-id"] = ["源 ID（默认为所有源）。"],
             ["opt.allow-host"] = ["额外允许接收 bearer token 的主机（可重复）。"],
+            ["opt.mirror"] = ["同源镜像索引地址（可重复，仅添加源时指定）。"],
             ["opt.source-index"] = ["索引 URL 或本地路径。"],
             ["opt.config-key"] = ["配置键（rid）。"],
             ["opt.config-value"] = ["值；留空则删除该键。"],
@@ -417,6 +422,10 @@ internal static partial class Loc
                 "Identifiant de la source (par défaut : toutes les sources).",
             ],
             ["opt.allow-host"] = ["Hôte supplémentaire autorisé à recevoir le jeton (répétable)."],
+            ["opt.mirror"] =
+            [
+                "URL de l'index miroir de même origine (répétable, uniquement à l'ajout d'une source).",
+            ],
             ["opt.source-index"] = ["URL ou chemin local de l'index."],
             ["opt.config-key"] = ["Clé de configuration (rid)."],
             ["opt.config-value"] = ["Valeur ; vide supprime la clé."],
@@ -596,6 +605,10 @@ internal static partial class Loc
             ["opt.allow-host"] =
             [
                 "Дополнительный хост, которому разрешено получать токен (можно повторять).",
+            ],
+            ["opt.mirror"] =
+            [
+                "URL зеркального индекса того же источника (можно повторять, только при добавлении источника).",
             ],
             ["opt.source-index"] = ["URL или локальный путь индекса."],
             ["opt.config-key"] = ["Ключ конфигурации (rid)."],
@@ -814,6 +827,10 @@ internal static partial class Loc
             ["opt.source-id"] = ["Identificador de la fuente."],
             ["opt.source-status-id"] = ["ID de la fuente (por defecto, todas las fuentes)."],
             ["opt.allow-host"] = ["Host adicional autorizado a recibir el token (repetible)."],
+            ["opt.mirror"] =
+            [
+                "URL del índice espejo del mismo origen (repetible, solo al añadir una fuente).",
+            ],
             ["opt.source-index"] = ["URL o ruta local del índice."],
             ["opt.config-key"] = ["Clave de configuración (rid)."],
             ["opt.config-value"] = ["Valor; vacío elimina la clave."],
@@ -977,6 +994,10 @@ internal static partial class Loc
             ["opt.source-id"] = ["معرّف المصدر."],
             ["opt.source-status-id"] = ["معرّف المصدر (افتراضيًا كل المصادر)."],
             ["opt.allow-host"] = ["مضيف إضافي مسموح له باستلام الرمز (قابل للتكرار)."],
+            ["opt.mirror"] =
+            [
+                "عنوان فهرس المرآة لنفس المصدر (قابل للتكرار، فقط عند إضافة مصدر).",
+            ],
             ["opt.source-index"] = ["عنوان الفهرس أو مساره المحلي."],
             ["opt.config-key"] = ["مفتاح الإعداد (rid)."],
             ["opt.config-value"] = ["القيمة؛ فارغة تحذف المفتاح."],

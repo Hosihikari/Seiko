@@ -2187,29 +2187,7 @@ public sealed class SeikoClient
                 continue;
             }
 
-            var problems = new List<string>();
-            ISeiSource? built = null;
-            try
-            {
-                built = CreateSource(source, root, proxy, session, storePath, offline);
-            }
-            catch (SeikoException ex)
-            {
-                problems.Add(ex.Message);
-            }
-
-            var catalog = built?.Catalog;
-
-            result.Add(
-                new SourceStatus(
-                    source.Id,
-                    built is not null,
-                    built?.Index.Sei?.Count,
-                    catalog is not null,
-                    problems
-                )
-            );
-            (built as IDisposable)?.Dispose();
+            result.Add(SourceStatusProbe.Probe(source, root, proxy, offline, session, storePath));
         }
 
         if (id is not null && result.Count == 0)
@@ -2230,7 +2208,8 @@ public sealed class SeikoClient
         string root,
         string id,
         string index,
-        IReadOnlyList<string>? tokenHosts = null
+        IReadOnlyList<string>? tokenHosts = null,
+        IReadOnlyList<string>? mirrors = null
     )
     {
         root = Path.GetFullPath(root);
@@ -2257,14 +2236,20 @@ public sealed class SeikoClient
             .Where(host => host.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        var mirrorList = (mirrors ?? []).Select(mirror => mirror.Trim()).ToList();
+        var added = new SourceConfig
+        {
+            Id = id,
+            Index = index,
+            Mirrors = mirrorList.Count > 0 ? mirrorList : null,
+            TokenHosts = hosts.Count > 0 ? hosts : null,
+        };
+        SourceUrls.Validate(added);
 
         // A local index that does not exist would only fail at the next load,
         // after the config was rewritten. Check it now; an http(s) index is
         // not probed, so `source add` stays offline.
-        if (
-            !index.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-            && !index.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-        )
+        if (!SourceUrls.IsHttp(index))
         {
             var indexPath = LocalSource.ResolvePath(index, root);
             if (!File.Exists(indexPath))
@@ -2277,14 +2262,7 @@ public sealed class SeikoClient
             }
         }
 
-        config.Sources.Add(
-            new SourceConfig
-            {
-                Id = id,
-                Index = index,
-                TokenHosts = hosts.Count > 0 ? hosts : null,
-            }
-        );
+        config.Sources.Add(added);
         ConfigWriter.WriteSources(root, config.Sources);
         return config.Sources;
     }
@@ -4563,14 +4541,12 @@ public sealed class SeikoClient
         bool offline = false
     )
     {
-        if (
-            source.Index.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-            || source.Index.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-        )
+        if (SourceUrls.IsHttp(source.Index))
         {
             return new HttpSource(source, proxy, session, storePath, offline);
         }
 
+        SourceUrls.Validate(source);
         return new LocalSource(source, root);
     }
 

@@ -13,8 +13,8 @@ public sealed class HttpSource : ISeiSource, IDisposable
     private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(30);
 
     private readonly HttpClient _client = null!;
-    private readonly Uri _baseUri;
-    private readonly Uri _indexUri;
+    private Uri _baseUri = null!;
+    private Uri _indexUri = null!;
     private readonly HashSet<string> _tokenHosts;
     private readonly DownloadSession _session;
     private readonly Dictionary<string, SeiIndex?> _cache = new(StringComparer.Ordinal);
@@ -92,27 +92,18 @@ public sealed class HttpSource : ISeiSource, IDisposable
         _ownsSession = ownsSession;
         try
         {
-            if (
-                !Uri.TryCreate(config.Index, UriKind.Absolute, out var indexUri)
-                || (indexUri.Scheme != Uri.UriSchemeHttp && indexUri.Scheme != Uri.UriSchemeHttps)
-            )
-            {
-                throw new SeikoException(
-                    $"source '{Id}': invalid http index '{config.Index}'",
-                    "config"
-                );
-            }
-
+            var locations = SourceUrls.HttpLocations(config);
             _client = handler is null
                 ? CreateClient(proxy)
                 : new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-            _baseUri = new Uri(indexUri, ".");
-            _indexUri = indexUri;
             _tokenHosts = new HashSet<string>(
                 config.TokenHosts ?? [],
                 StringComparer.OrdinalIgnoreCase
             );
-            Index = FetchIndex(indexUri);
+            var selected = SelectLocation(locations);
+            _indexUri = selected.Location;
+            _baseUri = new Uri(_indexUri, ".");
+            Index = selected.Index;
         }
         catch
         {
@@ -902,7 +893,8 @@ public sealed class HttpSource : ISeiSource, IDisposable
         }
 
         var sameOrigin =
-            string.Equals(uri.Host, _indexUri.Host, StringComparison.OrdinalIgnoreCase)
+            string.Equals(uri.Scheme, _indexUri.Scheme, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(uri.Host, _indexUri.Host, StringComparison.OrdinalIgnoreCase)
             && uri.Port == _indexUri.Port;
         if (!sameOrigin && !_tokenHosts.Contains(uri.Host))
         {
@@ -936,48 +928,110 @@ public sealed class HttpSource : ISeiSource, IDisposable
         return builder.ToString();
     }
 
+    private sealed record SelectedLocation(Uri Location, IndexRoot Index);
+
+    private SelectedLocation SelectLocation(IReadOnlyList<Uri> locations)
+    {
+        if (_offline)
+        {
+            foreach (var uri in locations)
+            {
+                if (SourceUrls.TryReadCachedRoot(_metadataRoot, uri) is { } cached)
+                {
+                    return new SelectedLocation(uri, cached);
+                }
+            }
+
+            var primary = locations[0];
+            return new SelectedLocation(primary, ReadOfflineFallbackRoot(primary));
+        }
+
+        var failures = new List<string>();
+        foreach (var uri in locations)
+        {
+            _indexUri = uri;
+            _baseUri = new Uri(uri, ".");
+            try
+            {
+                return new SelectedLocation(uri, FetchIndex(uri));
+            }
+            catch (Exception ex) when (IsLocationFailure(ex))
+            {
+                failures.Add($"{SafeUri(uri)}: {Urls.RedactText(ReasonFor(ex))}");
+            }
+        }
+
+        throw new SeikoException(
+            $"source '{Id}': unable to open index at any location: {string.Join("; ", failures)}",
+            "source"
+        );
+    }
+
+    // Existing offline replay could proceed from a known lock without a
+    // cached root. Keep that fallback for the primary location; a cached root
+    // with an unsupported schema is still an explicit source error.
+    private IndexRoot ReadOfflineFallbackRoot(Uri uri)
+    {
+        if (_metadataRoot is null)
+        {
+            return new IndexRoot();
+        }
+
+        var path = MetadataCache.PathFor(_metadataRoot, uri.AbsoluteUri);
+        if (!File.Exists(path))
+        {
+            return new IndexRoot();
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = File.ReadAllBytes(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new IndexRoot();
+        }
+
+        if (SourceUrls.TryParseRoot(bytes, out var index, out var problem))
+        {
+            return index!;
+        }
+
+        if (problem?.StartsWith("unsupported index schemaVersion", StringComparison.Ordinal) == true)
+        {
+            throw new SeikoException($"source '{Id}': {problem}", "source");
+        }
+
+        return new IndexRoot();
+    }
+
+    private static bool IsLocationFailure(Exception ex) =>
+        ex is SeikoException or JsonException or IOException;
+
+    private static string ReasonFor(Exception ex) => ex.Message;
+
     private IndexRoot FetchIndex(Uri uri)
     {
         var cachePath = _metadataRoot is null
             ? null
             : MetadataCache.PathFor(_metadataRoot, uri.AbsoluteUri);
-        IndexRoot? index = null;
-        if (_offline)
+        var bytes = FetchBytes(uri);
+        if (!SourceUrls.TryParseRoot(bytes, out var index, out var problem))
         {
-            index = cachePath is null
-                ? null
-                : MetadataCache.TryRead(cachePath, SeikoJsonContext.Default.IndexRoot);
-
-            // A cached root is only needed to list names. When the graph is
-            // already known (a replay, or a name served by an origin) the
-            // per-name reads below answer on their own, so a missing root is
-            // not fatal; `OfflineMetadata.Verify` reports it when it is.
-            index ??= new IndexRoot();
+            throw new SeikoException($"source '{Id}': invalid index: {problem}", "source");
         }
-        else
+
+        if (cachePath is not null)
         {
-            var bytes = FetchBytes(uri);
-            index = JsonSerializer.Deserialize(bytes, SeikoJsonContext.Default.IndexRoot)
-                ?? throw new SeikoException($"source '{Id}': invalid index", "source");
-            if (cachePath is not null)
+            try
             {
-                try
-                {
-                    MetadataCache.Write(cachePath, index, SeikoJsonContext.Default.IndexRoot);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                MetadataCache.Write(cachePath, index!, SeikoJsonContext.Default.IndexRoot);
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
 
-        if (index.SchemaVersion != IndexRoot.CurrentSchemaVersion)
-        {
-            throw new SeikoException(
-                $"source '{Id}': unsupported index schemaVersion {index.SchemaVersion}",
-                "source"
-            );
-        }
-
-        return index;
+        return index!;
     }
 
     // The catalog is optional and derived; any failure yields null and the

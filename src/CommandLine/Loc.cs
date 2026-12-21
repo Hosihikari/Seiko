@@ -84,6 +84,8 @@ internal static partial class Loc
             ["status.unreachable"] = ["unreachable"],
             ["status.catalog"] = ["catalog"],
             ["status.no-catalog"] = ["no catalog (warning)"],
+            ["status.location.selected"] = ["  * {0}	{1}	{2} sei	{3}"],
+            ["status.location.other"] = ["    {0}	{1}	{2} sei	{3}"],
             ["status.failed"] =
             [
                 "a source is unreachable; check the proxy or token, or use --offline",
@@ -138,6 +140,8 @@ internal static partial class Loc
             ["status.unreachable"] = ["不可达"],
             ["status.catalog"] = ["有 catalog"],
             ["status.no-catalog"] = ["无 catalog（警告）"],
+            ["status.location.selected"] = ["  * {0}	{1}	{2} 个 sei	{3}"],
+            ["status.location.other"] = ["    {0}	{1}	{2} 个 sei	{3}"],
             ["status.failed"] = ["有源不可达；检查代理或 token，或改用 --offline"],
             ["status.ok"] = ["所有源均已响应；源顺序不变"],
         },
@@ -204,6 +208,8 @@ internal static partial class Loc
             ["status.unreachable"] = ["injoignable"],
             ["status.catalog"] = ["catalogue"],
             ["status.no-catalog"] = ["pas de catalogue (avertissement)"],
+            ["status.location.selected"] = ["  * {0}	{1}	{2} sei	{3}"],
+            ["status.location.other"] = ["    {0}	{1}	{2} sei	{3}"],
             ["status.failed"] =
             [
                 "une source est injoignable ; vérifiez le proxy ou le jeton, ou utilisez --offline",
@@ -270,6 +276,8 @@ internal static partial class Loc
             ["status.unreachable"] = ["недоступен"],
             ["status.catalog"] = ["каталог"],
             ["status.no-catalog"] = ["без каталога (предупреждение)"],
+            ["status.location.selected"] = ["  * {0}	{1}	{2} sei	{3}"],
+            ["status.location.other"] = ["    {0}	{1}	{2} sei	{3}"],
             ["status.failed"] = ["источник недоступен; проверьте прокси или токен, либо --offline"],
             ["status.ok"] = ["все источники ответили; порядок не изменён"],
         },
@@ -333,6 +341,8 @@ internal static partial class Loc
             ["status.unreachable"] = ["inaccesible"],
             ["status.catalog"] = ["catálogo"],
             ["status.no-catalog"] = ["sin catálogo (aviso)"],
+            ["status.location.selected"] = ["  * {0}	{1}	{2} sei	{3}"],
+            ["status.location.other"] = ["    {0}	{1}	{2} sei	{3}"],
             ["status.failed"] =
             [
                 "una fuente es inaccesible; revise el proxy o el token, o use --offline",
@@ -393,6 +403,8 @@ internal static partial class Loc
             ["status.unreachable"] = ["غير متاح"],
             ["status.catalog"] = ["فهرس"],
             ["status.no-catalog"] = ["بلا فهرس (تحذير)"],
+            ["status.location.selected"] = ["  * {0}	{1}	{2} sei	{3}"],
+            ["status.location.other"] = ["    {0}	{1}	{2} sei	{3}"],
             ["status.failed"] =
             [
                 "أحد المصادر غير متاح؛ تحقق من الوكيل أو الرمز أو استخدم --offline",

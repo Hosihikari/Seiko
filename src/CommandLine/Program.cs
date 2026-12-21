@@ -608,12 +608,19 @@ var sourceAddTokenHosts = new Option<string[]>("--token-host")
     Arity = ArgumentArity.OneOrMore,
     AllowMultipleArgumentsPerToken = true,
 };
+var sourceAddMirrors = new Option<string[]>("--mirror")
+{
+    Description = Loc.Get("opt.mirror"),
+    Arity = ArgumentArity.OneOrMore,
+    AllowMultipleArgumentsPerToken = true,
+};
 var sourceAddId = new Argument<string>("id") { Description = Loc.Get("opt.source-id") };
 var sourceAddIndex = new Argument<string>("index") { Description = Loc.Get("opt.source-index") };
 sourceAdd.Add(sourceAddId);
 sourceAdd.Add(sourceAddIndex);
 sourceAdd.Add(sourceAddRoot);
 sourceAdd.Add(sourceAddTokenHosts);
+sourceAdd.Add(sourceAddMirrors);
 sourceAdd.SetAction(parseResult =>
     Run("source_add", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
         SourceAddCommand(
@@ -621,6 +628,7 @@ sourceAdd.SetAction(parseResult =>
             parseResult.GetValue(sourceAddId)!,
             parseResult.GetValue(sourceAddIndex)!,
             parseResult.GetValue(sourceAddTokenHosts),
+            parseResult.GetValue(sourceAddMirrors),
             IsJson(parseResult)
         )
     )
@@ -1377,11 +1385,12 @@ static int SourceAddCommand(
     string id,
     string index,
     string[]? tokenHosts,
+    string[]? mirrors,
     bool json
 )
 {
     var root = ResolveRoot(rootOption);
-    var sources = new SeikoClient().SourceAdd(root, id, index, tokenHosts);
+    var sources = new SeikoClient().SourceAdd(root, id, index, tokenHosts, mirrors);
     PrintSources("source_add", sources, json);
     return 0;
 }
@@ -1397,7 +1406,7 @@ static int SourceRemoveCommand(string? rootOption, string id, bool json)
 static void PrintSources(string command, IReadOnlyList<SourceConfig> sources, bool json)
 {
     var items = sources
-        .Select(source => new SourceItem(source.Id, source.Index, source.TokenHosts))
+        .Select(source => new SourceItem(source.Id, source.Index, source.Mirrors, source.TokenHosts))
         .ToList();
     if (json)
     {
@@ -1405,11 +1414,12 @@ static void PrintSources(string command, IReadOnlyList<SourceConfig> sources, bo
         return;
     }
 
-    Console.WriteLine("ID\tINDEX\tTOKEN HOSTS");
+    Console.WriteLine("ID\tINDEX\tMIRRORS\tTOKEN HOSTS");
     foreach (var source in items)
     {
+        var mirrors = source.Mirrors is null ? "" : string.Join(",", source.Mirrors);
         var hosts = source.TokenHosts is null ? "" : string.Join(",", source.TokenHosts);
-        Console.WriteLine($"{source.Id}\t{source.Index}\t{hosts}");
+        Console.WriteLine($"{source.Id}\t{source.Index}\t{mirrors}\t{hosts}");
     }
 }
 
@@ -1926,9 +1936,21 @@ static int SourceStatusCommand(
                 catalog
             )
         );
-        foreach (var problem in status.Problems)
+        foreach (var location in status.Locations)
         {
-            Console.WriteLine($"  {problem}");
+            Console.WriteLine(
+                Loc.Get(
+                    location.Selected ? "status.location.selected" : "status.location.other",
+                    location.Url,
+                    Loc.Get(location.Reachable ? "status.reachable" : "status.unreachable"),
+                    location.SeiCount is null ? "?" : location.SeiCount.Value.ToString(),
+                    Loc.Get(location.CatalogPresent ? "status.catalog" : "status.no-catalog")
+                )
+            );
+            foreach (var problem in location.Problems)
+            {
+                Console.WriteLine($"    {problem}");
+            }
         }
     }
 

@@ -658,9 +658,26 @@ public sealed class SeikoMcpServer
                     {
                         ["id"] = status.Id,
                         ["reachable"] = status.Reachable,
-                        ["sei"] = status.SeiCount,
-                        ["catalog"] = status.CatalogPresent,
+                        ["seiCount"] = status.SeiCount,
+                        ["catalogPresent"] = status.CatalogPresent,
                         ["problems"] = Strings(status.Problems),
+                        ["selected"] = status.Selected,
+                        ["locations"] = new JsonArray(
+                            status
+                                .Locations.Select(location =>
+                                    (JsonNode)
+                                        new JsonObject
+                                        {
+                                            ["url"] = location.Url,
+                                            ["reachable"] = location.Reachable,
+                                            ["selected"] = location.Selected,
+                                            ["seiCount"] = location.SeiCount,
+                                            ["catalogPresent"] = location.CatalogPresent,
+                                            ["problems"] = Strings(location.Problems),
+                                        }
+                                )
+                                .ToArray()
+                        ),
                     }
             );
         }
@@ -696,6 +713,12 @@ public sealed class SeikoMcpServer
 
     private static JsonObject SourceJson(SourceConfig source)
     {
+        var mirrors = new JsonArray();
+        foreach (var mirror in source.Mirrors ?? [])
+        {
+            mirrors.Add((JsonNode)mirror);
+        }
+
         var hosts = new JsonArray();
         foreach (var host in source.TokenHosts ?? [])
         {
@@ -706,6 +729,7 @@ public sealed class SeikoMcpServer
         {
             ["id"] = source.Id,
             ["index"] = source.Index,
+            ["mirrors"] = mirrors,
             ["tokenHosts"] = hosts,
         };
     }
@@ -715,7 +739,13 @@ public sealed class SeikoMcpServer
         var root = Root(arguments, required: true);
         var id = RequiredString(arguments, "id");
         var index = RequiredString(arguments, "index");
-        var sources = _client.SourceAdd(root, id, index, StringArray(arguments, "tokenHosts"));
+        var sources = _client.SourceAdd(
+            root,
+            id,
+            index,
+            StringArray(arguments, "tokenHosts"),
+            StringArray(arguments, "mirrors")
+        );
         return SourcesJson(sources);
     }
 
@@ -1622,6 +1652,11 @@ public sealed class SeikoMcpServer
                 ["id"] = new JsonObject { ["type"] = "string" },
                 ["index"] = new JsonObject { ["type"] = "string" },
                 ["tokenHosts"] = new JsonObject
+                {
+                    ["type"] = "array",
+                    ["items"] = new JsonObject { ["type"] = "string" },
+                },
+                ["mirrors"] = new JsonObject
                 {
                     ["type"] = "array",
                     ["items"] = new JsonObject { ["type"] = "string" },

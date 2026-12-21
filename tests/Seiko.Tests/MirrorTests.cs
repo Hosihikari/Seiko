@@ -1,0 +1,809 @@
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Xunit;
+
+namespace Seiko.Tests;
+
+public sealed class MirrorTests
+{
+    private static Fixture HelloFixture()
+    {
+        var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "hello" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64");
+        return fixture;
+    }
+
+    private static string Escape(string value) =>
+        value.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal);
+
+    private static string SourceBlock(
+        string id,
+        string index,
+        IReadOnlyList<string>? mirrors = null,
+        IReadOnlyList<string>? tokenHosts = null
+    )
+    {
+        var parts = new List<string>
+        {
+            $"id = \"{Escape(id)}\"",
+            $"index = \"{Escape(index)}\"",
+        };
+        if (mirrors is { Count: > 0 })
+        {
+            parts.Add(
+                $"mirrors = [{string.Join(", ", mirrors.Select(item => $"\"{Escape(item)}\""))}]"
+            );
+        }
+
+        if (tokenHosts is { Count: > 0 })
+        {
+            parts.Add(
+                $"tokenHosts = [{string.Join(", ", tokenHosts.Select(item => $"\"{Escape(item)}\""))}]"
+            );
+        }
+
+        return $"{{ {string.Join(", ", parts)} }}";
+    }
+
+    private static void WriteSourcesConfig(
+        Fixture fixture,
+        IReadOnlyList<string> sources,
+        params SpecFixture[] specs
+    )
+    {
+        var lines = new List<string>
+        {
+            $"schemaVersion = {SeikoConfig.CurrentSchemaVersion}",
+            "sources = [",
+        };
+        lines.AddRange(sources.Select((source, index) =>
+            $"  {source}{(index == sources.Count - 1 ? "" : ",")}"
+        ));
+        lines.Add("]");
+        lines.Add("rid = \"win-x64\"");
+        if (specs.Length == 0)
+        {
+            lines.Add("sei = []");
+        }
+        else
+        {
+            lines.Add("sei = [");
+            lines.AddRange(specs.Select((spec, index) =>
+            {
+                var version = spec.Version is null ? "" : $", version = \"{Escape(spec.Version)}\"";
+                return $"  {{ name = \"{Escape(spec.Name)}\"{version} }}"
+                    + (index == specs.Length - 1 ? "" : ",");
+            }));
+            lines.Add("]");
+        }
+
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            string.Join("\n", lines) + "\n"
+        );
+    }
+
+    private static void CopyDirectory(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(source, file);
+            var target = Path.Combine(destination, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
+        }
+    }
+
+    private static int FreePort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    [Fact]
+    public void Config_ValidatesMirrorsAndNormalizesDuplicates()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+
+        void Load(string primary, params string[] mirrors)
+        {
+            WriteSourcesConfig(
+                fixture,
+                [SourceBlock("src", primary, mirrors)]
+            );
+            ConfigLoader.Load(fixture.Root);
+        }
+
+        var duplicatePrimaryMirror = Assert.Throws<SeikoException>(() =>
+            Load(
+                "https://EXAMPLE.invalid:443/index.json",
+                "https://example.invalid/index.json"
+            )
+        );
+        Assert.Equal("config", duplicatePrimaryMirror.Code);
+        Assert.Contains("duplicate", duplicatePrimaryMirror.Message);
+
+        var duplicate = Assert.Throws<SeikoException>(() =>
+            Load("https://a.example/index.json", "https://B.example/index.json", "HTTPS://b.example:443/index.json")
+        );
+        Assert.Equal("config", duplicate.Code);
+        Assert.Contains("duplicate", duplicate.Message);
+        Assert.Contains("https://b.example/index.json", duplicate.Message);
+
+        var userinfo = Assert.Throws<SeikoException>(() =>
+            Load("https://example.invalid/index.json", "https://user:secret@mirror.example/index.json")
+        );
+        Assert.Equal("config", userinfo.Code);
+        Assert.Contains("userinfo", userinfo.Message);
+        Assert.DoesNotContain("secret", userinfo.Message);
+
+        var fragment = Assert.Throws<SeikoException>(() =>
+            Load("https://example.invalid/index.json#frag")
+        );
+        Assert.Equal("config", fragment.Code);
+
+        var localMirror = Assert.Throws<SeikoException>(() =>
+            Load("source/index.json", "https://mirror.example/index.json")
+        );
+        Assert.Equal("config", localMirror.Code);
+        Assert.Contains("mirrors", localMirror.Message);
+
+        // Different query and trailing slash are distinct addresses.
+        Load(
+            "https://example.invalid/index.json",
+            "https://example.invalid/index.json?signature=1",
+            "https://example.invalid/index.json/"
+        );
+        Assert.Equal(
+            ["https://example.invalid/index.json?signature=1", "https://example.invalid/index.json/"],
+            Assert.Single(ConfigLoader.Load(fixture.Root).Sources).Mirrors
+        );
+    }
+
+    [Fact]
+    public void SourceAdd_RoundTripsMirrorsAndRejectsWithoutPartialWrite()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var client = new SeikoClient();
+
+        client.SourceAdd(
+            fixture.Root,
+            "remote",
+            "https://example.invalid/index.json",
+            tokenHosts: ["cdn.example.invalid"],
+            mirrors:
+            [
+                "https://mirror1.example.invalid/index.json",
+                "https://mirror2.example.invalid/index.json",
+            ]
+        );
+        var source = Assert.Single(client.ListSources(fixture.Root), item => item.Id == "remote");
+        Assert.Equal(
+            ["https://mirror1.example.invalid/index.json", "https://mirror2.example.invalid/index.json"],
+            source.Mirrors
+        );
+        Assert.Contains("mirrors = [", File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf")));
+
+        var before = File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf"));
+        var duplicate = Assert.Throws<SeikoException>(() =>
+            client.SourceAdd(
+                fixture.Root,
+                "local",
+                "https://example.invalid/index.json",
+                mirrors: ["https://other.example.invalid/index.json"]
+            )
+        );
+        Assert.Equal("config", duplicate.Code);
+        Assert.Equal(before, File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf")));
+
+        var localMirrors = Assert.Throws<SeikoException>(() =>
+            client.SourceAdd(
+                fixture.Root,
+                "bad-local",
+                Path.Combine(fixture.SourceDirectory, "index.json"),
+                mirrors: ["https://other.example.invalid/index.json"]
+            )
+        );
+        Assert.Equal("config", localMirrors.Code);
+        Assert.Equal(before, File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf")));
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{\"hello\":\"world\"}")]
+    [InlineData("{\"schemaVersion\":1,\"sei\":[]}")]
+    public void Sync_FallsBackToMirrorForBrokenRoot(string primaryIndex)
+    {
+        using var fixture = HelloFixture();
+        var primaryRoot = Path.Combine(fixture.Root, "bad-primary");
+        Directory.CreateDirectory(primaryRoot);
+        File.WriteAllText(Path.Combine(primaryRoot, "index.json"), primaryIndex);
+        using var primary = new TestHttpServer(primaryRoot);
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    primary.BaseUrl + "index.json",
+                    [mirror.BaseUrl + "index.json"]
+                ),
+            ],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(1, result.SeiInstalled);
+        Assert.Equal("hello", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+    }
+
+    [Fact]
+    public void Sync_FallsBackToMirrorFor404()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    server.BaseUrl + "missing/index.json",
+                    [server.BaseUrl + "index.json"]
+                ),
+            ],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(1, result.SeiInstalled);
+    }
+
+    [Fact]
+    public void Sync_FallsBackToMirrorAfterNetworkFailure()
+    {
+        using var fixture = HelloFixture();
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    $"http://127.0.0.1:{FreePort()}/index.json",
+                    [mirror.BaseUrl + "index.json"]
+                ),
+            ],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(1, result.SeiInstalled);
+    }
+
+    [Fact]
+    public void HttpSource_AllLocationsFailAggregatesSanitizedUrlsAndReasons()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        File.WriteAllText(Path.Combine(fixture.SourceDirectory, "bad-mirror.json"), "{");
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    server.BaseUrl + "missing/index.json?token=PRIMARY_SECRET",
+                    [server.BaseUrl + "bad-mirror.json?token=MIRROR_SECRET"]
+                ),
+            ],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory)
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains(server.BaseUrl + "missing/index.json", error.Message);
+        Assert.Contains(server.BaseUrl + "bad-mirror.json", error.Message);
+        Assert.Contains("404", error.Message);
+        Assert.Contains("invalid index", error.Message);
+        Assert.DoesNotContain("PRIMARY_SECRET", error.Message);
+        Assert.DoesNotContain("MIRROR_SECRET", error.Message);
+    }
+
+    [Fact]
+    public void Sync_SkipsMirrorWhenPrimaryIsHealthy()
+    {
+        using var fixture = HelloFixture();
+        using var primary = new TestHttpServer(fixture.SourceDirectory);
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    primary.BaseUrl + "index.json",
+                    [mirror.BaseUrl + "index.json"]
+                ),
+            ],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(1, result.SeiInstalled);
+        Assert.Empty(mirror.Requests);
+    }
+
+    [Fact]
+    public void HttpSource_SelectedLocationIsStickyAfterName404()
+    {
+        using var fixture = HelloFixture();
+        var primaryRoot = Path.Combine(fixture.Root, "primary-index-only");
+        Directory.CreateDirectory(primaryRoot);
+        File.Copy(
+            Path.Combine(fixture.SourceDirectory, "index.json"),
+            Path.Combine(primaryRoot, "index.json")
+        );
+        using var primary = new TestHttpServer(primaryRoot);
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    primary.BaseUrl + "index.json",
+                    [mirror.BaseUrl + "index.json"]
+                ),
+            ],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Info(fixture.Root, "hello", storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("not found", error.Message);
+        Assert.Empty(mirror.Requests);
+    }
+
+    [Fact]
+    public void HttpSource_UsesMirrorHostTokenAndResolvesRelativeArtifactsAgainstIt()
+    {
+        const string PrimaryHost = "primary.example";
+        const string MirrorHost = "mirror.example";
+        var primaryVariable = HttpSource.TokenEnvironmentName(PrimaryHost);
+        var mirrorVariable = HttpSource.TokenEnvironmentName(MirrorHost);
+        Environment.SetEnvironmentVariable(primaryVariable, "primary-token");
+        Environment.SetEnvironmentVariable(mirrorVariable, "mirror-token");
+        try
+        {
+            var indexJson = JsonSerializer.SerializeToUtf8Bytes(
+                new IndexRoot { Sei = ["hello"] },
+                SeikoJsonContext.Default.IndexRoot
+            );
+            var handler = new RoutingHandler(uri =>
+                uri.Host == PrimaryHost
+                    ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                    : new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(indexJson),
+                    }
+            );
+            using var session = new DownloadSession(1, CancellationToken.None);
+            using var source = new HttpSource(
+                new SourceConfig
+                {
+                    Id = "src",
+                    Index = $"https://{PrimaryHost}/index.json",
+                    Mirrors = [$"https://{MirrorHost}/index.json"],
+                },
+                proxy: null,
+                session,
+                metadataRoot: null,
+                offline: false,
+                handler
+            );
+
+            Assert.Equal(2, handler.Requests.Count);
+            Assert.Equal("Bearer primary-token", handler.Requests[0].Authorization);
+            Assert.Equal("Bearer mirror-token", handler.Requests[1].Authorization);
+            Assert.Equal(
+                "https://mirror.example/artifacts/hello.zip",
+                source.ResolveArtifact(new ArtifactLocation { Url = "artifacts/hello.zip" })
+            );
+            Assert.Equal(
+                "https://cdn.example/hello.zip",
+                source.ResolveArtifact(
+                    new ArtifactLocation { Url = "https://cdn.example/hello.zip" }
+                )
+            );
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(primaryVariable, null);
+            Environment.SetEnvironmentVariable(mirrorVariable, null);
+        }
+    }
+
+    [Fact]
+    public void Offline_SelectsFirstValidCachedRootAndReplaysFromMirror()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        var primaryUrl = server.BaseUrl + "missing/index.json";
+        var mirrorUrl = server.BaseUrl + "index.json";
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primaryUrl, [mirrorUrl])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        var info = client.Info(
+            fixture.Root,
+            "hello",
+            offline: true,
+            storeRoot: fixture.StoreDirectory
+        );
+        var replay = client.Sync(
+            fixture.Root,
+            fixture.StoreDirectory,
+            mode: SyncMode.Locked,
+            offline: true
+        );
+
+        Assert.Equal("hello", info.Name);
+        Assert.Equal(1, replay.SeiInstalled);
+    }
+
+    [Fact]
+    public void SourceUrls_OfflineSelectionPrefersFirstValidCachedRoot()
+    {
+        using var fixture = new Fixture();
+        var primary = new Uri("https://primary.example/index.json");
+        var mirror = new Uri("https://mirror.example/index.json");
+        var config = new SourceConfig
+        {
+            Id = "src",
+            Index = primary.AbsoluteUri,
+            Mirrors = [mirror.AbsoluteUri],
+        };
+        var primaryPath = MetadataCache.PathFor(fixture.StoreDirectory, primary.AbsoluteUri);
+        var mirrorPath = MetadataCache.PathFor(fixture.StoreDirectory, mirror.AbsoluteUri);
+        MetadataCache.Write(
+            primaryPath,
+            new IndexRoot { Sei = ["a"] },
+            SeikoJsonContext.Default.IndexRoot
+        );
+        MetadataCache.Write(
+            mirrorPath,
+            new IndexRoot { Sei = ["b"] },
+            SeikoJsonContext.Default.IndexRoot
+        );
+
+        Assert.Equal(primary, SourceUrls.SelectOfflineLocation(config, fixture.StoreDirectory));
+
+        // A cached primary that is not a valid root is skipped for a valid mirror.
+        File.WriteAllText(primaryPath, "{\"hello\":\"world\"}");
+        Assert.Equal(mirror, SourceUrls.SelectOfflineLocation(config, fixture.StoreDirectory));
+
+        File.Delete(mirrorPath);
+        Assert.Equal(primary, SourceUrls.SelectOfflineLocation(config, fixture.StoreDirectory));
+    }
+
+    [Fact]
+    public void SourceStatus_ProbesAllLocationsAndSelectsFirstUsableMirror()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        var primaryUrl = server.BaseUrl + "missing/index.json";
+        var mirrorUrl = server.BaseUrl + "index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primaryUrl, [mirrorUrl])]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(mirrorUrl, status.Selected);
+        Assert.Equal(1, status.SeiCount);
+        Assert.True(status.CatalogPresent);
+        Assert.Equal(2, status.Locations.Count);
+        Assert.False(status.Locations[0].Reachable);
+        Assert.False(status.Locations[0].Selected);
+        Assert.NotEmpty(status.Locations[0].Problems);
+        Assert.True(status.Locations[1].Reachable);
+        Assert.True(status.Locations[1].Selected);
+        Assert.Contains(status.Problems, problem => problem.Contains(primaryUrl));
+        Assert.Contains(server.Requests, request => request.Path == "/index.json");
+        Assert.Contains(server.Requests, request => request.Path == "/catalog.json");
+    }
+
+    [Fact]
+    public void SourceStatus_ProbesHealthyPrimaryAndReportsMirrorFailureWithoutFailing()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        var primaryUrl = server.BaseUrl + "index.json";
+        var mirrorUrl = server.BaseUrl + "missing/index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primaryUrl, [mirrorUrl])]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(primaryUrl, status.Selected);
+        Assert.Equal(2, status.Locations.Count);
+        Assert.True(status.Locations[0].Selected);
+        Assert.False(status.Locations[1].Reachable);
+        Assert.False(status.Locations[1].Selected);
+        Assert.Contains(status.Problems, problem => problem.Contains(mirrorUrl));
+        Assert.Contains(server.Requests, request => request.Path == "/missing/index.json");
+    }
+
+    [Fact]
+    public void SourceStatus_OfflineUsesOnlyCachePerLocation()
+    {
+        using var fixture = HelloFixture();
+        var primary = new Uri("https://primary.example/index.json");
+        var mirror = new Uri("https://mirror.example/index.json");
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primary.AbsoluteUri, [mirror.AbsoluteUri])]
+        );
+        MetadataCache.Write(
+            MetadataCache.PathFor(fixture.StoreDirectory, mirror.AbsoluteUri),
+            new IndexRoot { Sei = ["hello"] },
+            SeikoJsonContext.Default.IndexRoot
+        );
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(mirror.AbsoluteUri, status.Selected);
+        Assert.False(status.Locations[0].Reachable);
+        Assert.True(status.Locations[1].Reachable);
+        Assert.True(status.Locations[1].Selected);
+    }
+
+    [Fact]
+    public void Cli_SourceAddMirrorsListAndStatusExitZeroWhenMirrorWorks()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.WriteConfig("win-x64");
+        var primaryUrl = server.BaseUrl + "missing/index.json";
+        var mirrorUrl = server.BaseUrl + "index.json";
+        var env = new Dictionary<string, string>
+        {
+            ["SEIKO_STORE"] = fixture.StoreDirectory,
+        };
+
+        var add = Cli.Run(
+            [
+                "source",
+                "add",
+                "src",
+                primaryUrl,
+                "--mirror",
+                mirrorUrl,
+                "--root",
+                fixture.Root,
+                "--json",
+            ],
+            env
+        );
+        Assert.Equal(0, add.ExitCode);
+        var added = JsonNode
+            .Parse(add.Stdout)!["data"]!.AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "src")!;
+        Assert.Equal(mirrorUrl, added["mirrors"]![0]!.GetValue<string>());
+
+        var list = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, list.ExitCode);
+        var listed = JsonNode
+            .Parse(list.Stdout)!["data"]!.AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "src")!;
+        Assert.Equal(mirrorUrl, listed["mirrors"]![0]!.GetValue<string>());
+        var humanList = Cli.Run(["source", "list", "--root", fixture.Root], env);
+        Assert.Equal(0, humanList.ExitCode);
+        Assert.Contains("ID\tINDEX\tMIRRORS\tTOKEN HOSTS", humanList.Stdout);
+        Assert.Contains(mirrorUrl, humanList.Stdout);
+
+        var jsonStatus = Cli.Run(["source", "status", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, jsonStatus.ExitCode);
+        var row = JsonNode
+            .Parse(jsonStatus.Stdout)!["data"]!.AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "src")!;
+        Assert.True(row["reachable"]!.GetValue<bool>());
+        Assert.Equal(mirrorUrl, row["selected"]!.GetValue<string>());
+        Assert.Equal(2, row["locations"]!.AsArray().Count);
+        Assert.Contains(
+            row["problems"]!.AsArray(),
+            problem => problem!.GetValue<string>().Contains(primaryUrl)
+        );
+
+        var humanStatus = Cli.Run(["source", "status", "--root", fixture.Root], env);
+        Assert.Equal(0, humanStatus.ExitCode);
+        Assert.Contains("* " + mirrorUrl, humanStatus.Stdout);
+        Assert.Contains(primaryUrl, humanStatus.Stdout);
+        Assert.Contains("unreachable", humanStatus.Stdout);
+    }
+
+    [Fact]
+    public void Mcp_SourceAddListAndStatusExposeMirrorsAndLocations()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.WriteConfig("win-x64");
+        var primaryUrl = server.BaseUrl + "missing/index.json";
+        var mirrorUrl = server.BaseUrl + "index.json";
+        var mcp = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            defaultStore: fixture.StoreDirectory
+        );
+
+        var add = CallTool(
+            mcp,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "src",
+                ["index"] = primaryUrl,
+                ["mirrors"] = new JsonArray(mirrorUrl),
+            }
+        );
+        Assert.False(add["isError"]!.GetValue<bool>());
+        var added = JsonNode
+            .Parse(ToolText(add))!.AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "src")!;
+        Assert.Equal(mirrorUrl, added["mirrors"]![0]!.GetValue<string>());
+
+        var status = CallTool(
+            mcp,
+            "source_status",
+            new JsonObject { ["root"] = fixture.Root }
+        );
+        Assert.False(status["isError"]!.GetValue<bool>());
+        var row = JsonNode
+            .Parse(ToolText(status))!.AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "src")!;
+        Assert.True(row["reachable"]!.GetValue<bool>());
+        Assert.Equal(mirrorUrl, row["selected"]!.GetValue<string>());
+        Assert.True(row["catalogPresent"]!.GetValue<bool>());
+        Assert.Equal(1, row["seiCount"]!.GetValue<int>());
+        Assert.Equal(2, row["locations"]!.AsArray().Count);
+        Assert.True(row["locations"]![1]!["selected"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void CrossSourceCheck_OpensOtherSourceMirrorAndFailsExplicitlyWhenNoneWork()
+    {
+        using var fixture = HelloFixture();
+        var copy = Path.Combine(fixture.Root, "copy");
+        CopyDirectory(fixture.SourceDirectory, copy);
+        using var server = new TestHttpServer(copy);
+        var localIndex = Path.Combine(fixture.SourceDirectory, "index.json").Replace('\\', '/');
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock("a", localIndex),
+                SourceBlock(
+                    "b",
+                    server.BaseUrl + "missing/index.json",
+                    [server.BaseUrl + "index.json"]
+                ),
+            ],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var synced = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+        Assert.Equal(1, synced.SeiInstalled);
+
+        // A changed digest on the source reached through its mirror is caught.
+        var seiPath = Path.Combine(copy, "sei", "hello.json");
+        var index = JsonSerializer.Deserialize(
+            File.ReadAllBytes(seiPath),
+            SeikoJsonContext.Default.SeiIndex
+        )!;
+        index.Versions[0].Artifacts[0].Source.Sha256 = new string('0', 64);
+        File.WriteAllBytes(
+            seiPath,
+            JsonSerializer.SerializeToUtf8Bytes(index, SeikoJsonContext.Default.SeiIndex)
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory)
+        );
+        Assert.Equal("checksum", error.Code);
+
+        // If every location of another source fails, the check fails explicitly.
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock("a", localIndex),
+                SourceBlock(
+                    "b",
+                    server.BaseUrl + "missing/index.json",
+                    [server.BaseUrl + "also-missing/index.json"]
+                ),
+            ],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+        var sourceError = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory)
+        );
+        Assert.Equal("source", sourceError.Code);
+        Assert.Contains("missing/index.json", sourceError.Message);
+        Assert.Contains("also-missing/index.json", sourceError.Message);
+    }
+
+    private sealed class RoutingHandler : HttpMessageHandler
+    {
+        private readonly Func<Uri, HttpResponseMessage> _respond;
+
+        public RoutingHandler(Func<Uri, HttpResponseMessage> respond) => _respond = respond;
+
+        public List<(Uri Uri, string? Authorization)> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            Requests.Add((request.RequestUri!, request.Headers.Authorization?.ToString()));
+            return Task.FromResult(_respond(request.RequestUri!));
+        }
+    }
+
+    private static JsonObject CallTool(
+        Seiko.McpServer.SeikoMcpServer server,
+        string name,
+        JsonObject arguments
+    )
+    {
+        var request = new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = 1,
+            ["method"] = "tools/call",
+            ["params"] = new JsonObject { ["name"] = name, ["arguments"] = arguments },
+        }.ToJsonString();
+        return JsonNode.Parse(server.Handle(request)!)!.AsObject()["result"]!.AsObject();
+    }
+
+    private static string ToolText(JsonObject result) =>
+        result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>();
+}

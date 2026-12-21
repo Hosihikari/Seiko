@@ -495,9 +495,10 @@ internal static class OfflineMetadata
                     continue;
                 }
 
+                var location = SourceUrls.SelectOfflineLocation(source, storePath);
                 var path = MetadataCache.PathFor(
                     storePath,
-                    new Uri(new Uri(source.Index), $"sei/{name}.json").AbsoluteUri
+                    new Uri(location, $"sei/{name}.json").AbsoluteUri
                 );
                 if (MetadataCache.IsMissing(path))
                 {
@@ -558,9 +559,10 @@ internal static class OfflineMetadata
                 return;
             }
 
+            var location = SourceUrls.SelectOfflineLocation(source, storePath);
             var path = MetadataCache.PathFor(
                 storePath,
-                new Uri(new Uri(source.Index), $"sei/{name}.json").AbsoluteUri
+                new Uri(location, $"sei/{name}.json").AbsoluteUri
             );
             if (MetadataCache.IsMissing(path))
             {
@@ -600,7 +602,7 @@ internal static class OfflineMetadata
         {
             if (IsHttp(source))
             {
-                var indexUri = new Uri(source.Index);
+                var indexUri = SourceUrls.SelectOfflineLocation(source, storePath);
                 var indexPath = MetadataCache.PathFor(storePath, indexUri.AbsoluteUri);
                 if (!File.Exists(indexPath))
                 {
@@ -746,11 +748,9 @@ internal static class OfflineMetadata
         }
     }
 
-    private static bool IsHttp(SourceConfig source) => IsHttpUri(source.Index);
+    private static bool IsHttp(SourceConfig source) => SourceUrls.IsHttp(source.Index);
 
-    private static bool IsHttpUri(string value) =>
-        value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-        || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+    private static bool IsHttpUri(string value) => SourceUrls.IsHttp(value);
 
     private static bool IsHttpUri(ISeiSource source) => source is HttpSource;
 }

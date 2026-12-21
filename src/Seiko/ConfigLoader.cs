@@ -88,14 +88,20 @@ public static class ConfigLoader
                 .Select(value => value!.Trim())
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
-            config.Sources.Add(
-                new SourceConfig
-                {
-                    Id = id,
-                    Index = index,
-                    TokenHosts = tokenHosts.Count > 0 ? tokenHosts : null,
-                }
-            );
+            var mirrors = child
+                .GetSection("mirrors")
+                .GetChildren()
+                .Select(section => section.Value?.Trim() ?? "")
+                .ToList();
+            var source = new SourceConfig
+            {
+                Id = id,
+                Index = index,
+                Mirrors = mirrors.Count > 0 ? mirrors : null,
+                TokenHosts = tokenHosts.Count > 0 ? tokenHosts : null,
+            };
+            SourceUrls.Validate(source, path);
+            config.Sources.Add(source);
         }
 
         if (requireSources && config.Sources.Count == 0)

@@ -251,6 +251,7 @@ public sealed class SourceConfig
 {
     public string Id { get; set; } = "";
     public string Index { get; set; } = "";
+    public List<string>? Mirrors { get; set; }
     public List<string>? TokenHosts { get; set; }
 }
 
@@ -384,10 +385,22 @@ public sealed record AuditResult(
 );
 
 // One row of `source status`. Catalog issues are warnings, index issues are
-// errors; nothing here changes a source or falls back to another one.
+// errors; nothing here changes a source or falls back to another source.
 public sealed record SourceStatus(
     string Id,
     bool Reachable,
+    int? SeiCount,
+    bool CatalogPresent,
+    IReadOnlyList<string> Problems,
+    string? Selected,
+    IReadOnlyList<SourceLocationStatus> Locations
+);
+
+// One candidate position of a source in `source status` (ADR-0046).
+public sealed record SourceLocationStatus(
+    string Url,
+    bool Reachable,
+    bool Selected,
     int? SeiCount,
     bool CatalogPresent,
     IReadOnlyList<string> Problems
