@@ -713,16 +713,24 @@ public sealed class SeikoMcpServer
 
     private static JsonObject SourceJson(SourceConfig source)
     {
-        var mirrors = new JsonArray();
-        foreach (var mirror in source.Mirrors ?? [])
+        JsonArray? mirrors = null;
+        if (source.Mirrors is { Count: > 0 })
         {
-            mirrors.Add((JsonNode)mirror);
+            mirrors = [];
+            foreach (var mirror in source.Mirrors)
+            {
+                mirrors.Add((JsonNode)mirror);
+            }
         }
 
-        var hosts = new JsonArray();
-        foreach (var host in source.TokenHosts ?? [])
+        JsonArray? hosts = null;
+        if (source.TokenHosts is { Count: > 0 })
         {
-            hosts.Add((JsonNode)host);
+            hosts = [];
+            foreach (var host in source.TokenHosts)
+            {
+                hosts.Add((JsonNode)host);
+            }
         }
 
         return new JsonObject
@@ -744,7 +752,7 @@ public sealed class SeikoMcpServer
             id,
             index,
             StringArray(arguments, "tokenHosts"),
-            StringArray(arguments, "mirrors")
+            StringArray(arguments, "mirrors", keepEmpty: true)
         );
         return SourcesJson(sources);
     }
@@ -1450,7 +1458,11 @@ public sealed class SeikoMcpServer
         throw new SeikoException($"{name} must be an integer");
     }
 
-    private static IReadOnlyList<string>? StringArray(JsonObject arguments, string name)
+    private static IReadOnlyList<string>? StringArray(
+        JsonObject arguments,
+        string name,
+        bool keepEmpty = false
+    )
     {
         if (!arguments.TryGetPropertyValue(name, out var node))
         {
@@ -1470,7 +1482,7 @@ public sealed class SeikoMcpServer
                 throw new SeikoException($"{name} must be an array of strings");
             }
 
-            if (!string.IsNullOrWhiteSpace(text))
+            if (keepEmpty || !string.IsNullOrWhiteSpace(text))
             {
                 result.Add(text.Trim());
             }

@@ -64,8 +64,10 @@ public static class ConfigLoader
         }
 
         var config = new SeikoConfig { Rid = configuration["rid"] };
+        var rawSources = ReadRawSources(path);
 
         var sourceIds = new HashSet<string>(StringComparer.Ordinal);
+        var sourceIndex = 0;
         foreach (var child in configuration.GetSection("sources").GetChildren())
         {
             var id = child["id"];
@@ -93,14 +95,27 @@ public static class ConfigLoader
                 .GetChildren()
                 .Select(section => section.Value?.Trim() ?? "")
                 .ToList();
+            // Configuration children cannot distinguish `mirrors = []` from an
+            // omitted key. Local sources reject any mirrors key, including an
+            // empty array, so ask the raw HOCON tree whether it was declared.
+            var declaredMirrors =
+                rawSources is not null
+                && sourceIndex < rawSources.Count
+                && rawSources[sourceIndex].TryGetField("mirrors", out _);
+            sourceIndex++;
             var source = new SourceConfig
             {
                 Id = id,
                 Index = index,
-                Mirrors = mirrors.Count > 0 ? mirrors : null,
+                Mirrors = mirrors.Count > 0 || declaredMirrors ? mirrors : null,
                 TokenHosts = tokenHosts.Count > 0 ? tokenHosts : null,
             };
             SourceUrls.Validate(source, path);
+            if (source.Mirrors is { Count: 0 })
+            {
+                source.Mirrors = null;
+            }
+
             config.Sources.Add(source);
         }
 
@@ -113,6 +128,22 @@ public static class ConfigLoader
         ReadOrigins(configuration.GetSection("origin"), config, path);
         EnsureUniqueDirect(config, path);
         return config;
+    }
+
+    private static IList<HoconObject>? ReadRawSources(string path)
+    {
+        try
+        {
+            var root = HoconParser.Parse(File.ReadAllText(path), null);
+            return root.TryGetValue("sources", out var value)
+                && value.TryGetObjectList(out var sources)
+                ? sources
+                : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     // `origin` is a reserved source id: a configured source of that name would

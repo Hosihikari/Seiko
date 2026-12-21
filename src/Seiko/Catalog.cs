@@ -117,6 +117,10 @@ public static class CatalogFile
         {
             return null;
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     // An invalid catalog is ignored rather than reported: it is a derived

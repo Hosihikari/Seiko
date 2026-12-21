@@ -129,6 +129,32 @@ internal static class Urls
         return visible;
     }
 
+    // Configured source addresses can be file URLs or invalid addresses with a
+    // non-http scheme. Strip userinfo, query and fragment from URLs and leave
+    // ordinary local paths untouched.
+    public static string RedactAddress(string value)
+    {
+        if (
+            (value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            && Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            && !string.IsNullOrEmpty(uri.Host)
+        )
+        {
+            return Redact(uri);
+        }
+
+        if (
+            value.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("://", StringComparison.Ordinal)
+        )
+        {
+            return StripTextually(value);
+        }
+
+        return value;
+    }
+
     // Logs and errors may be persisted or handed to MCP callers. Drop userinfo,
     // query, and fragment so signed URLs and embedded credentials do not leak.
     public static string Redact(Uri uri)

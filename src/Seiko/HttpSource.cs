@@ -1084,12 +1084,10 @@ public sealed class HttpSource : ISeiSource, IDisposable
 
             return catalog;
         }
-        catch (SeikoException)
+        catch (Exception)
         {
-            return null;
-        }
-        catch (JsonException)
-        {
+            // The catalog is derived data: any failure falls back to per-name
+            // reads and must not make a reachable source look unavailable.
             return null;
         }
     }

@@ -41,9 +41,10 @@ internal static class SourceStatusProbe
         else
         {
             var (reachable, seiCount, catalogPresent, problems) = ProbeLocal(source, root);
+            var url = Urls.RedactAddress(source.Index);
             locations.Add(
                 new SourceLocationStatus(
-                    source.Index,
+                    url,
                     reachable,
                     false,
                     seiCount,
@@ -111,6 +112,7 @@ internal static class SourceStatusProbe
         string? storePath
     )
     {
+        HttpSource probe;
         try
         {
             var single = new SourceConfig
@@ -119,13 +121,26 @@ internal static class SourceStatusProbe
                 Index = uri.AbsoluteUri,
                 TokenHosts = source.TokenHosts,
             };
-            using var probe = new HttpSource(single, proxy, session, storePath, offline: false);
-            var catalog = probe.Catalog;
-            return (true, probe.Index.Sei?.Count, catalog is not null, []);
+            probe = new HttpSource(single, proxy, session, storePath, offline: false);
         }
         catch (Exception ex) when (ex is SeikoException or JsonException or IOException)
         {
             return (false, null, false, [ex.Message]);
+        }
+
+        using (probe)
+        {
+            var catalogPresent = false;
+            try
+            {
+                catalogPresent = probe.Catalog is not null;
+            }
+            catch (Exception)
+            {
+                // A catalog failure is a warning, not an unreachable location.
+            }
+
+            return (true, probe.Index.Sei?.Count, catalogPresent, []);
         }
     }
 
@@ -145,15 +160,26 @@ internal static class SourceStatusProbe
             );
         }
 
-        var catalog = storePath is null
-            ? null
-            : CatalogFile.TryRead(
-                MetadataCache.PathFor(
-                    storePath,
-                    new Uri(new Uri(uri, "."), CatalogFile.FileName).AbsoluteUri
-                )
-            );
-        return (true, index.Sei?.Count, catalog is not null, []);
+        var catalogPresent = false;
+        if (storePath is not null)
+        {
+            try
+            {
+                catalogPresent =
+                    CatalogFile.TryRead(
+                        MetadataCache.PathFor(
+                            storePath,
+                            new Uri(new Uri(uri, "."), CatalogFile.FileName).AbsoluteUri
+                        )
+                    ) is not null;
+            }
+            catch (Exception)
+            {
+                // A broken cached catalog does not make the cached root invalid.
+            }
+        }
+
+        return (true, index.Sei?.Count, catalogPresent, []);
     }
 
     private static (bool Reachable, int? SeiCount, bool CatalogPresent, List<string> Problems) ProbeLocal(
@@ -161,15 +187,26 @@ internal static class SourceStatusProbe
         string root
     )
     {
+        LocalSource local;
         try
         {
-            var local = new LocalSource(source, root);
-            var catalog = local.Catalog;
-            return (true, local.Index.Sei?.Count, catalog is not null, []);
+            local = new LocalSource(source, root);
         }
         catch (Exception ex) when (ex is SeikoException or JsonException or IOException)
         {
             return (false, null, false, [ex.Message]);
         }
+
+        var catalogPresent = false;
+        try
+        {
+            catalogPresent = local.Catalog is not null;
+        }
+        catch (Exception)
+        {
+            // A catalog failure is a warning, not an unreachable location.
+        }
+
+        return (true, local.Index.Sei?.Count, catalogPresent, []);
     }
 }

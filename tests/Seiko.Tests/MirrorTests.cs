@@ -40,7 +40,7 @@ public sealed class MirrorTests
             $"id = \"{Escape(id)}\"",
             $"index = \"{Escape(index)}\"",
         };
-        if (mirrors is { Count: > 0 })
+        if (mirrors is not null)
         {
             parts.Add(
                 $"mirrors = [{string.Join(", ", mirrors.Select(item => $"\"{Escape(item)}\""))}]"
@@ -165,6 +165,22 @@ public sealed class MirrorTests
         Assert.Equal("config", localMirror.Code);
         Assert.Contains("mirrors", localMirror.Message);
 
+        // Declaring an empty mirrors list on a local source is still a config error.
+        var localEmptyMirror = Assert.Throws<SeikoException>(() => Load("source/index.json"));
+        Assert.Equal("config", localEmptyMirror.Code);
+        Assert.Contains("mirrors", localEmptyMirror.Message);
+
+        var ftpMirror = Assert.Throws<SeikoException>(() =>
+            Load(
+                "https://example.invalid/index.json",
+                "ftp://user:pass@mirror.example/index.json?token=secret"
+            )
+        );
+        Assert.Equal("config", ftpMirror.Code);
+        Assert.DoesNotContain("user:pass", ftpMirror.Message);
+        Assert.DoesNotContain("token=secret", ftpMirror.Message);
+        Assert.Contains("ftp://mirror.example/index.json", ftpMirror.Message);
+
         // Different query and trailing slash are distinct addresses.
         Load(
             "https://example.invalid/index.json",
@@ -223,6 +239,17 @@ public sealed class MirrorTests
             )
         );
         Assert.Equal("config", localMirrors.Code);
+        Assert.Equal(before, File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf")));
+
+        var localEmptyMirrors = Assert.Throws<SeikoException>(() =>
+            client.SourceAdd(
+                fixture.Root,
+                "bad-local-empty",
+                Path.Combine(fixture.SourceDirectory, "index.json"),
+                mirrors: []
+            )
+        );
+        Assert.Equal("config", localEmptyMirrors.Code);
         Assert.Equal(before, File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf")));
     }
 
@@ -706,6 +733,115 @@ public sealed class MirrorTests
         Assert.Equal(1, row["seiCount"]!.GetValue<int>());
         Assert.Equal(2, row["locations"]!.AsArray().Count);
         Assert.True(row["locations"]![1]!["selected"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void SourceStatus_RedactsLocalFileUrlQuery()
+    {
+        using var fixture = HelloFixture();
+        var fileUrl =
+            new Uri(Path.Combine(fixture.SourceDirectory, "index.json")).AbsoluteUri
+            + "?token=secret";
+        WriteSourcesConfig(fixture, [SourceBlock("src", fileUrl)]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        var location = Assert.Single(status.Locations);
+        Assert.Equal(status.Selected, location.Url);
+        Assert.DoesNotContain("token=secret", status.Selected);
+        Assert.DoesNotContain("token=secret", location.Url);
+
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var json = Cli.Run(["source", "status", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, json.ExitCode);
+        Assert.DoesNotContain("token=secret", json.Stdout);
+        var human = Cli.Run(["source", "status", "--root", fixture.Root], env);
+        Assert.Equal(0, human.ExitCode);
+        Assert.DoesNotContain("token=secret", human.Stdout);
+    }
+
+    [Fact]
+    public void SourceStatus_CatalogReadFailureKeepsLocationReachable()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory)
+        {
+            TruncateBodyResponses = 1,
+            TruncateBodyPath = "catalog.json",
+        };
+        var indexUrl = server.BaseUrl + "index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", indexUrl)]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+        Assert.True(status.Reachable);
+        Assert.Equal(indexUrl, status.Selected);
+        Assert.False(status.CatalogPresent);
+        Assert.Empty(status.Problems);
+
+        var offline = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+        Assert.True(offline.Reachable);
+        Assert.False(offline.CatalogPresent);
+    }
+
+    [Fact]
+    public void Mcp_RejectsEmptyMirrorAndMatchesCliSourceListShape()
+    {
+        using var fixture = HelloFixture();
+        var mcp = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            defaultStore: fixture.StoreDirectory
+        );
+
+        var empty = CallTool(
+            mcp,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "empty-mirror",
+                ["index"] = "https://example.invalid/index.json",
+                ["mirrors"] = new JsonArray(""),
+            }
+        );
+        Assert.True(empty["isError"]!.GetValue<bool>());
+        Assert.Contains("must not be empty", ToolText(empty));
+
+        var list = CallTool(mcp, "source_list", new JsonObject { ["root"] = fixture.Root });
+        Assert.False(list["isError"]!.GetValue<bool>());
+        var mcpRow = JsonNode
+            .Parse(ToolText(list))!
+            .AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "local")!
+            .AsObject();
+        Assert.True(mcpRow.ContainsKey("mirrors"));
+        Assert.Null(mcpRow["mirrors"]);
+        Assert.True(mcpRow.ContainsKey("tokenHosts"));
+        Assert.Null(mcpRow["tokenHosts"]);
+
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var cli = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, cli.ExitCode);
+        var cliRow = JsonNode
+            .Parse(cli.Stdout)!["data"]!
+            .AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "local")!
+            .AsObject();
+        Assert.True(cliRow.ContainsKey("mirrors"));
+        Assert.Null(cliRow["mirrors"]);
+        Assert.True(cliRow.ContainsKey("tokenHosts"));
+        Assert.Null(cliRow["tokenHosts"]);
     }
 
     [Fact]

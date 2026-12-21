@@ -2236,15 +2236,21 @@ public sealed class SeikoClient
             .Where(host => host.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var mirrorList = (mirrors ?? []).Select(mirror => mirror.Trim()).ToList();
+        var mirrorList = mirrors is null
+            ? null
+            : mirrors.Select(mirror => mirror.Trim()).ToList();
         var added = new SourceConfig
         {
             Id = id,
             Index = index,
-            Mirrors = mirrorList.Count > 0 ? mirrorList : null,
+            Mirrors = mirrorList,
             TokenHosts = hosts.Count > 0 ? hosts : null,
         };
         SourceUrls.Validate(added);
+        if (added.Mirrors is { Count: 0 })
+        {
+            added.Mirrors = null;
+        }
 
         // A local index that does not exist would only fail at the next load,
         // after the config was rewritten. Check it now; an http(s) index is

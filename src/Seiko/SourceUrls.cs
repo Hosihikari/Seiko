@@ -45,7 +45,7 @@ internal static class SourceUrls
         var mirrors = source.Mirrors ?? [];
         if (!IsHttp(source.Index))
         {
-            if (mirrors.Count > 0)
+            if (source.Mirrors is not null)
             {
                 throw Fail(source, prefix, "mirrors are only allowed on http(s) sources");
             }
@@ -191,15 +191,7 @@ internal static class SourceUrls
         }
     }
 
-    private static string Show(string value)
-    {
-        if (TryParseHttp(value, out var uri, out _) && uri is not null)
-        {
-            return Urls.Redact(uri);
-        }
-
-        return Urls.RedactText(value);
-    }
+    private static string Show(string value) => Urls.RedactAddress(value);
 
     private static SeikoException Fail(SourceConfig source, string? prefix, string detail) =>
         new(
