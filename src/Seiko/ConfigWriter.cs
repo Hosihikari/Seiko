@@ -144,7 +144,9 @@ public static class ConfigWriter
             {
                 if (edit.Block is not null)
                 {
-                    appended.Add(edit.Block.Replace("\n", newline, StringComparison.Ordinal));
+                    appended.Add(
+                        NormalizeNewlines(edit.Block).Replace("\n", newline, StringComparison.Ordinal)
+                    );
                 }
 
                 continue;
@@ -156,7 +158,8 @@ public static class ConfigWriter
                 continue;
             }
 
-            var block = edit.Block.Replace("\n", newline, StringComparison.Ordinal);
+            var block = NormalizeNewlines(edit.Block)
+                .Replace("\n", newline, StringComparison.Ordinal);
             replacements.Add((matches[0].Start, matches[0].End, block));
             replacements.AddRange(
                 matches.Skip(1).Select(field => RemovalSpan(original, field))

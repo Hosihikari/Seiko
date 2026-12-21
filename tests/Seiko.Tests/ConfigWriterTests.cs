@@ -107,6 +107,38 @@ sei = []
     }
 
     [Fact]
+    public void WriteSources_PreservesCrLfAndUneditedText()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var original = string.Join(
+                "\r\n",
+                [
+                    $"schemaVersion = {SeikoConfig.CurrentSchemaVersion}",
+                    "meta = { url = ${base} }",
+                    "base = hello",
+                    "sources = [{ id = \"local\", index = \"source/index.json\" }]",
+                    "rid = \"win-x64\"",
+                    "sei = []",
+                    "",
+                ]
+            );
+        File.WriteAllText(path, original);
+
+        ConfigWriter.WriteSources(
+            fixture.Root,
+            [new SourceConfig { Id = "mirror", Index = "https://example.invalid/index.json" }]
+        );
+
+        var text = File.ReadAllText(path);
+        Assert.DoesNotContain("\r\r", text);
+        Assert.Contains("meta = { url = ${base} }\r\n", text);
+        Assert.Contains("base = hello\r\n", text);
+        Assert.Contains("rid = \"win-x64\"\r\n", text);
+        Assert.Equal("win-x64", ConfigLoader.Load(fixture.Root).Rid);
+    }
+
+    [Fact]
     public void SourceAndConfigCommands_RoundTrip()
     {
         using var fixture = new Fixture();
