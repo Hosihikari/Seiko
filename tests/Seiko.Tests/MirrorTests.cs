@@ -704,11 +704,44 @@ public sealed class MirrorTests
         }
     }
 
+    private static void CacheHelloSourceMetadata(Fixture fixture, Uri location)
+    {
+        var index = JsonSerializer.Deserialize(
+            File.ReadAllBytes(Path.Combine(fixture.SourceDirectory, "index.json")),
+            SeikoJsonContext.Default.IndexRoot
+        )!;
+        MetadataCache.Write(
+            MetadataCache.PathFor(fixture.StoreDirectory, location.AbsoluteUri),
+            index,
+            SeikoJsonContext.Default.IndexRoot
+        );
+        var sei = JsonSerializer.Deserialize(
+            File.ReadAllBytes(Path.Combine(fixture.SourceDirectory, "sei", "hello.json")),
+            SeikoJsonContext.Default.SeiIndex
+        )!;
+        MetadataCache.Write(
+            MetadataCache.PathFor(
+                fixture.StoreDirectory,
+                new Uri(location, "sei/hello.json").AbsoluteUri
+            ),
+            sei,
+            SeikoJsonContext.Default.SeiIndex
+        );
+    }
+
     [Fact]
     public void Offline_SelectsFirstValidCachedRootAndReplaysFromMirror()
     {
         using var fixture = HelloFixture();
         using var server = new TestHttpServer(fixture.SourceDirectory);
+        var localIndex = Path.Combine(fixture.SourceDirectory, "index.json").Replace('\\', '/');
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", localIndex)],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
         var primaryUrl = server.BaseUrl + "missing/index.json";
         var mirrorUrl = server.BaseUrl + "index.json";
         WriteSourcesConfig(
@@ -716,9 +749,7 @@ public sealed class MirrorTests
             [SourceBlock("src", primaryUrl, [mirrorUrl])],
             new SpecFixture("hello", "[1.0.0]")
         );
-        var client = new SeikoClient();
-        client.Sync(fixture.Root, fixture.StoreDirectory);
-        var requestsAfterWarmup = server.Requests.Count;
+        CacheHelloSourceMetadata(fixture, new Uri(mirrorUrl));
 
         var info = client.Info(
             fixture.Root,
@@ -735,7 +766,49 @@ public sealed class MirrorTests
 
         Assert.Equal("hello", info.Name);
         Assert.Equal(1, replay.SeiInstalled);
-        Assert.Equal(requestsAfterWarmup, server.Requests.Count);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public void SourceStatus_OfflinePrefersValidPrimaryCacheAndMakesNoRequests()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        var primary = new Uri(server.BaseUrl + "primary/index.json");
+        var mirror = new Uri(server.BaseUrl + "mirror/index.json");
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primary.AbsoluteUri, [mirror.AbsoluteUri])]
+        );
+        MetadataCache.Write(
+            MetadataCache.PathFor(fixture.StoreDirectory, primary.AbsoluteUri),
+            new IndexRoot { Sei = ["hello"] },
+            SeikoJsonContext.Default.IndexRoot
+        );
+        MetadataCache.Write(
+            MetadataCache.PathFor(fixture.StoreDirectory, mirror.AbsoluteUri),
+            new IndexRoot { Sei = ["one", "two"] },
+            SeikoJsonContext.Default.IndexRoot
+        );
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(primary.AbsoluteUri, status.Selected);
+        Assert.Equal(1, status.SeiCount);
+        Assert.Equal(2, status.Locations.Count);
+        Assert.True(status.Locations[0].Reachable);
+        Assert.True(status.Locations[0].Selected);
+        Assert.True(status.Locations[1].Reachable);
+        Assert.False(status.Locations[1].Selected);
+        Assert.Equal(2, status.Locations[1].SeiCount);
+        Assert.Empty(server.Requests);
     }
 
     [Fact]
