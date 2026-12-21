@@ -236,6 +236,49 @@ public sealed class DownloadTests
     }
 
     [Fact]
+    public async Task HttpSource_SharesSegmentRetryBudgetBetweenStatusAndBodyFailures()
+    {
+        using var fixture = new Fixture();
+        using var handler = new MixedStatusHandler(4);
+        using var session = new DownloadSession(1, CancellationToken.None);
+        using var source = new HttpSource(
+            new SourceConfig { Id = "test", Index = "http://example.test/index.json" },
+            proxy: null,
+            session,
+            metadataRoot: null,
+            offline: false,
+            handler: handler
+        );
+        var downloadDirectory = Path.Combine(fixture.Root, "download");
+        Directory.CreateDirectory(downloadDirectory);
+
+        var error = await Assert.ThrowsAsync<SeikoException>(() =>
+            source.DownloadAsync(
+                "hello",
+                new ArtifactLocation
+                {
+                    Url = "artifacts/blob.bin",
+                    Sha256 = new string('a', 64),
+                    Size = 4,
+                },
+                downloadDirectory,
+                session,
+                CancellationToken.None
+            )
+        );
+
+        Assert.Equal("download", error.Code);
+        Assert.Contains("short segment", error.Message);
+        Assert.Equal(
+            4,
+            handler.Requests.Count(request =>
+                request.Method == HttpMethod.Get && request.Path == "/artifacts/blob.bin"
+            )
+        );
+        Assert.False(File.Exists(Path.Combine(downloadDirectory, "artifact")));
+    }
+
+    [Fact]
     public async Task HttpSource_ResumesPartialDownload()
     {
         using var fixture = new Fixture();
@@ -620,6 +663,65 @@ public sealed class DownloadTests
                     Content = new StringContent(errorBody),
                 }
             );
+        }
+    }
+
+    private sealed class MixedStatusHandler(int artifactSize) : HttpMessageHandler
+    {
+        private int _artifactRequests;
+
+        public List<(HttpMethod Method, string Path)> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            Requests.Add((request.Method, path));
+            if (request.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent([]),
+                };
+                head.Content.Headers.ContentLength = artifactSize;
+                return Task.FromResult(head);
+            }
+
+            if (path == "/index.json")
+            {
+                return Task.FromResult(
+                    new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            """{"schemaVersion":2,"generatedBy":"test","sei":[]}"""
+                        ),
+                    }
+                );
+            }
+
+            _artifactRequests++;
+            HttpResponseMessage response;
+            if (_artifactRequests % 4 == 0)
+            {
+                response = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent([]),
+                };
+            }
+            else
+            {
+                response = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    Content = new StringContent("busy"),
+                };
+                response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(
+                    TimeSpan.FromMilliseconds(10)
+                );
+            }
+
+            return Task.FromResult(response);
         }
     }
 

@@ -461,124 +461,152 @@ public sealed class HttpSource : ISeiSource, IDisposable
         var expectedLength = end >= 0 ? end - start + 1 : -1;
         var maxBytes = expectedLength >= 0 ? expectedLength : ArchiveLimits.MaxTotalBytes;
 
-        for (var attempt = 1; ; attempt++)
+        var have = File.Exists(segmentPath) ? new FileInfo(segmentPath).Length : 0;
+        if (expectedLength >= 0 && have == expectedLength)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var have = File.Exists(segmentPath) ? new FileInfo(segmentPath).Length : 0;
-            if (end < 0 && have > 0)
-            {
-                // Without a known total length we cannot issue a Range request,
-                // so a retry must restart the segment rather than append a full
-                // body to an existing prefix.
-                File.Delete(segmentPath);
-                onRead(-have);
-                have = 0;
-            }
+            return;
+        }
 
-            if (expectedLength >= 0 && have == expectedLength)
-            {
-                return;
-            }
+        if (have > maxBytes)
+        {
+            File.Delete(segmentPath);
+            have = 0;
+        }
 
-            if (have > maxBytes)
-            {
-                File.Delete(segmentPath);
-                have = 0;
-            }
-
+        // A segment download has one retry budget shared by the request, the
+        // response status and the body/length check. Mixing 503 responses and
+        // short bodies therefore still makes at most MaxAttempts requests.
+        var currentHave = 0L;
+        var currentUsesRange = false;
+        try
+        {
+            await session.HttpSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await session.HttpSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
-                try
-                {
-                    var usesRange = end >= 0 && (state.SegmentCount > 1 || have > 0);
-                    using var response = await SendWithRetryAsync(
-                            () => CreateRangeRequest(uri, state, start, end, have, usesRange),
-                            "download",
-                            $"GET {SafeUri(new Uri(uri))} [{index}]",
-                            cancellationToken
-                        )
-                        .ConfigureAwait(false);
+                await SendWithRetryCoreAsync(
+                        () =>
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            currentHave =
+                                File.Exists(segmentPath)
+                                    ? new FileInfo(segmentPath).Length
+                                    : 0;
+                            if (end < 0 && currentHave > 0)
+                            {
+                                // Without a known total length we cannot issue
+                                // a Range request, so a retry must restart the
+                                // segment rather than append a full body to an
+                                // existing prefix.
+                                File.Delete(segmentPath);
+                                onRead(-currentHave);
+                                currentHave = 0;
+                            }
 
-                    if (
-                        response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable
-                        && expectedLength >= 0
-                        && have == expectedLength
+                            if (currentHave > maxBytes)
+                            {
+                                File.Delete(segmentPath);
+                                currentHave = 0;
+                            }
+
+                            currentUsesRange =
+                                end >= 0 && (state.SegmentCount > 1 || currentHave > 0);
+                            return CreateRangeRequest(
+                                uri,
+                                state,
+                                start,
+                                end,
+                                currentHave,
+                                currentUsesRange
+                            );
+                        },
+                        "download",
+                        $"GET {SafeUri(new Uri(uri))} [{index}]",
+                        async (response, token) =>
+                        {
+                            if (
+                                response.StatusCode
+                                    == HttpStatusCode.RequestedRangeNotSatisfiable
+                                && expectedLength >= 0
+                                && currentHave == expectedLength
+                            )
+                            {
+                                return Array.Empty<byte>();
+                            }
+
+                            if (!response.IsSuccessStatusCode)
+                            {
+                                throw new SeikoException(
+                                    $"HTTP {(int)response.StatusCode} for {SafeUri(new Uri(uri))}",
+                                    "download"
+                                )
+                                {
+                                    RequestRetriesExhausted = true,
+                                };
+                            }
+
+                            if (
+                                currentUsesRange
+                                && response.StatusCode != HttpStatusCode.PartialContent
+                            )
+                            {
+                                if (
+                                    state.SegmentCount == 1
+                                    && currentHave > 0
+                                    && response.StatusCode == HttpStatusCode.OK
+                                )
+                                {
+                                    File.Delete(segmentPath);
+                                }
+
+                                throw new SeikoException(
+                                    $"server did not honor Range for {SafeUri(new Uri(uri))} (HTTP {(int)response.StatusCode})",
+                                    "download"
+                                );
+                            }
+
+                            await AppendBodyAsync(
+                                    response,
+                                    segmentPath,
+                                    currentHave,
+                                    maxBytes,
+                                    onRead,
+                                    token
+                                )
+                                .ConfigureAwait(false);
+
+                            if (
+                                expectedLength >= 0
+                                && new FileInfo(segmentPath).Length != expectedLength
+                            )
+                            {
+                                throw new SeikoException(
+                                    $"short segment for {SafeUri(new Uri(uri))}",
+                                    "download"
+                                );
+                            }
+
+                            return Array.Empty<byte>();
+                        },
+                        cancellationToken
                     )
-                    {
-                        return;
-                    }
-
-                    if (!response.IsSuccessStatusCode)
-                    {
-                        throw new SeikoException(
-                            $"HTTP {(int)response.StatusCode} for {SafeUri(new Uri(uri))}",
-                            "download"
-                        )
-                        {
-                            RequestRetriesExhausted = true,
-                        };
-                    }
-
-                    if (usesRange && response.StatusCode != HttpStatusCode.PartialContent)
-                    {
-                        if (
-                            state.SegmentCount == 1
-                            && have > 0
-                            && response.StatusCode == HttpStatusCode.OK
-                        )
-                        {
-                            File.Delete(segmentPath);
-                        }
-
-                        throw new SeikoException(
-                            $"server did not honor Range for {SafeUri(new Uri(uri))} (HTTP {(int)response.StatusCode})",
-                            "download"
-                        );
-                    }
-
-                    await AppendBodyAsync(
-                            response,
-                            segmentPath,
-                            have,
-                            maxBytes,
-                            onRead,
-                            cancellationToken
-                        )
-                        .ConfigureAwait(false);
-                }
-                finally
-                {
-                    session.HttpSlots.Release();
-                }
-
-                if (expectedLength >= 0 && new FileInfo(segmentPath).Length != expectedLength)
-                {
-                    throw new SeikoException(
-                        $"short segment for {SafeUri(new Uri(uri))}",
-                        "download"
-                    );
-                }
-
-                return;
+                    .ConfigureAwait(false);
             }
-            catch (SeikoException ex) when (ex.Code == "download-size")
+            finally
             {
-                // An overrun can leave the segment holding exactly the expected
-                // length (the excess arrived in a later read). Retrying would
-                // then accept that truncated prefix as a complete segment.
-                if (File.Exists(segmentPath))
-                {
-                    File.Delete(segmentPath);
-                }
-
-                throw new SeikoException(ex.Message, "download", ex);
+                session.HttpSlots.Release();
             }
-            catch (SeikoException ex)
-                when (attempt < MaxAttempts && !ex.RequestRetriesExhausted)
+        }
+        catch (SeikoException ex) when (ex.Code == "download-size")
+        {
+            // An overrun can leave the segment holding exactly the expected
+            // length (the excess arrived in a later read). Retrying would then
+            // accept that truncated prefix as a complete segment.
+            if (File.Exists(segmentPath))
             {
-                await Task.Delay(Backoff(attempt), cancellationToken).ConfigureAwait(false);
+                File.Delete(segmentPath);
             }
+
+            throw new SeikoException(ex.Message, "download", ex);
         }
     }
 
@@ -946,10 +974,13 @@ public sealed class HttpSource : ISeiSource, IDisposable
         Exception exception,
         CancellationToken cancellationToken
     ) =>
-        exception is IOException or InvalidDataException or HttpRequestException
-        || (
-            !cancellationToken.IsCancellationRequested
-            && exception is OperationCanceledException or SeikoException { Code: "download" }
+        exception is not SeikoException { RequestRetriesExhausted: true }
+        && (
+            exception is IOException or InvalidDataException or HttpRequestException
+            || (
+                !cancellationToken.IsCancellationRequested
+                && exception is OperationCanceledException or SeikoException { Code: "download" }
+            )
         );
 
     private static bool IsRetryable(HttpStatusCode status) =>
