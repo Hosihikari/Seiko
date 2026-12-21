@@ -4,6 +4,127 @@ namespace Seiko.Tests;
 
 public sealed class ConfigLoaderTests
 {
+    [Fact]
+    public void Load_MergesCaseAliasedSeiAndOriginContainers()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ name = "foo" }]
+            Sei = []
+            origin = [{
+              name = "foo"
+              paths = ["foo.sei"]
+              selectors = [{ rid = "win-x64" }]
+            }]
+            Origin = []
+            """
+        );
+
+        var config = ConfigLoader.Load(fixture.Root);
+
+        Assert.Equal("foo", Assert.Single(config.Sei).Name);
+        var origin = Assert.Single(config.Origin);
+        Assert.Equal("foo", origin.Name);
+        Assert.Equal(["foo.sei"], origin.Paths);
+        Assert.Equal("win-x64", Assert.Single(origin.Selectors).Rid);
+    }
+
+    [Theory]
+    [InlineData("name = \"foo\"\nversion = \"[1.0]\"\nVersion = \"[2.0]\"")]
+    [InlineData("name = \"foo\"\nversion = \"[1.0]\"\nVersion = 1.2")]
+    [InlineData("name = \"foo\"\nName = \"bar\"")]
+    public void Load_RejectsCaseConflictingSeiEntryFields(string fields)
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ {{fields}} }]
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("duplicate field", error.Message);
+        Assert.Contains("conflicts", error.Message);
+    }
+
+    [Fact]
+    public void Load_RejectsCaseConflictingOriginEntryFields()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ name = "foo" }]
+            origin = [{
+              name = "foo"
+              paths = ["foo.sei"]
+              selectors = [{ rid = "win-x64", RID = "linux-x64" }]
+            }]
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("duplicate field", error.Message);
+    }
+
+    [Fact]
+    public void Load_RejectsCaseConflictingTopLevelScalars()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            rid = "win-x64"
+            RID = "linux-x64"
+            sources = [{ id = "x", index = "x" }]
+            sei = []
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("duplicate field", error.Message);
+    }
+
+    [Fact]
+    public void Load_RejectsDuplicateFieldsInObjectPaths()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ name = "foo" }]
+            origin = [{
+              name = "foo"
+              paths = { key = "a.sei", Key = "b.sei" }
+              selectors = { a = { rid = "win-x64" }, b = { rid = "linux-x64" } }
+            }]
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("duplicate field", error.Message);
+    }
+
     [Theory]
     [InlineData("1.2", "1.2")]
     [InlineData("1.0", "1.0")]

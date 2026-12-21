@@ -5,6 +5,15 @@ namespace Seiko;
 
 public static class ConfigLoader
 {
+    private static readonly HashSet<string> s_mergeableSections = new(
+        StringComparer.OrdinalIgnoreCase
+    )
+    {
+        "sources",
+        "sei",
+        "origin",
+    };
+
     public static SeikoConfig Load(string root, bool requireSources = true) =>
         LoadPath(Path.Combine(root, "seiko.conf"), requireSources);
 
@@ -25,7 +34,11 @@ public static class ConfigLoader
             throw new SeikoException($"{path}: {ex.Message}", "config", ex);
         }
 
-        var schemaText = ReadScalar(HoconConfig.FindTopLevel(rawRoot, "schemaVersion"));
+        ValidateTopLevelAliases(rawRoot, path);
+
+        var schemaText = HoconConfig.ReadScalar(
+            HoconConfig.FindTopLevel(rawRoot, "schemaVersion")
+        );
         if (
             !int.TryParse(schemaText, out var schemaVersion)
             || schemaVersion != SeikoConfig.CurrentSchemaVersion
@@ -47,7 +60,7 @@ public static class ConfigLoader
 
         var config = new SeikoConfig
         {
-            Rid = ReadScalar(HoconConfig.FindTopLevel(rawRoot, "rid")),
+            Rid = HoconConfig.ReadScalar(HoconConfig.FindTopLevel(rawRoot, "rid")),
         };
         var sourceIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var rawSource in ReadRawSources(rawRoot))
@@ -99,42 +112,44 @@ public static class ConfigLoader
         return config;
     }
 
+    private static void ValidateTopLevelAliases(HoconRoot root, string path)
+    {
+        var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in root.AsEnumerable())
+        {
+            if (s_mergeableSections.Contains(pair.Key))
+            {
+                continue;
+            }
+
+            if (seen.TryGetValue(pair.Key, out var existing))
+            {
+                throw HoconConfig.DuplicateField(path, null, pair.Key, existing);
+            }
+
+            seen[pair.Key] = pair.Key;
+        }
+    }
+
     internal sealed class RawSource
     {
-        private readonly List<KeyValuePair<string, HoconValue>> _fields = [];
+        private readonly HoconFields _fields;
 
-        public IReadOnlyList<KeyValuePair<string, HoconValue>> Fields => _fields;
-
-        public void Merge(HoconObject source)
+        public RawSource(HoconFields fields)
         {
-            foreach (var pair in source)
-            {
-                _fields.Add(new KeyValuePair<string, HoconValue>(pair.Key, pair.Value.Value));
-            }
+            _fields = fields;
         }
 
-        public void EnsureUniqueFields(string path, string? id)
-        {
-            var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var field in _fields)
-            {
-                if (seen.TryGetValue(field.Key, out var existing))
-                {
-                    throw new SeikoException(
-                        $"{path}: source '{id ?? "?"}': duplicate field '{field.Key}' conflicts with '{existing}'",
-                        "config"
-                    );
-                }
+        public IReadOnlyList<KeyValuePair<string, HoconValue>> Fields => _fields.Items;
 
-                seen[field.Key] = field.Key;
-            }
-        }
+        public void EnsureUniqueFields(string path, string? id) =>
+            _fields.EnsureUnique(path, $"source '{id ?? "?"}'");
 
-        public string? String(string name) => ReadScalar(Value(name));
+        public string? String(string name) => _fields.String(name);
 
         public List<string> StringList(string name)
         {
-            var value = Value(name);
+            var value = _fields.Find(name);
             if (
                 value is null
                 || value.Type != HoconType.Array
@@ -167,7 +182,7 @@ public static class ConfigLoader
 
         public (bool Declared, List<string> Values) ReadMirrors(string path, string id)
         {
-            var value = Value("mirrors");
+            var value = _fields.Find("mirrors");
             if (value is null)
             {
                 return (false, []);
@@ -191,76 +206,95 @@ public static class ConfigLoader
 
             return (true, mirrors);
         }
+    }
 
-        private HoconValue? Value(string name)
+    private sealed class SectionEntry(string key)
+    {
+        public string Key { get; } = key;
+        public HoconFields Fields { get; } = new();
+    }
+
+    private static void AccumulateEntries(
+        HoconValue value,
+        Dictionary<string, SectionEntry> byKey
+    )
+    {
+        SectionEntry Entry(string key)
         {
-            foreach (var field in _fields)
+            if (!byKey.TryGetValue(key, out var entry))
             {
-                if (string.Equals(field.Key, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    return field.Value;
-                }
+                entry = new SectionEntry(key);
+                byKey[key] = entry;
             }
 
-            return null;
-        }
-    }
-
-    private static string? ReadScalar(HoconValue? value)
-    {
-        if (value is null)
-        {
-            return null;
-        }
-
-        if (value.Type == HoconType.String && value.TryGetString(out var text))
-        {
-            return text;
-        }
-
-        // Keep the literal spelling of non-string scalars. HOCON numbers such
-        // as `version = 1.2` or `1.0` are version constraints, so reparsing
-        // them through int or a numeric type would silently change or drop
-        // the declared range.
-        return value.Type is HoconType.Number or HoconType.Boolean ? value.Raw : null;
-    }
-
-    private static List<HoconObject?> ReadSectionEntries(HoconValue? value)
-    {
-        var entries = new List<HoconObject?>();
-        if (value is null)
-        {
-            return entries;
+            return entry;
         }
 
         if (value.Type == HoconType.Array && value.TryGetArray(out var items))
         {
-            foreach (var item in items)
+            for (var i = 0; i < items.Count; i++)
             {
-                entries.Add(
-                    item.Type == HoconType.Object && item.TryGetObject(out var entry)
-                        ? entry
-                        : null
-                );
+                var entry = Entry(i.ToString(CultureInfo.InvariantCulture));
+                if (items[i].Type == HoconType.Object && items[i].TryGetObject(out var item))
+                {
+                    entry.Fields.Merge(item);
+                }
             }
         }
         else if (value.Type == HoconType.Object && value.TryGetObject(out var fields))
         {
             foreach (var pair in fields)
             {
-                entries.Add(
+                var entry = Entry(pair.Key);
+                if (
                     pair.Value.Value.Type == HoconType.Object
-                    && pair.Value.Value.TryGetObject(out var entry)
-                        ? entry
-                        : null
-                );
+                    && pair.Value.Value.TryGetObject(out var item)
+                )
+                {
+                    entry.Fields.Merge(item);
+                }
+            }
+        }
+    }
+
+    private static List<SectionEntry> OrderEntries(Dictionary<string, SectionEntry> byKey) =>
+        byKey
+            .Values.OrderBy(
+                entry => entry.Key,
+                Comparer<string>.Create(HoconConfig.CompareKeys)
+            )
+            .ToList();
+
+    private static List<SectionEntry> ReadSection(HoconRoot root, string sectionName)
+    {
+        var byKey = new Dictionary<string, SectionEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in root.AsEnumerable())
+        {
+            if (string.Equals(pair.Key, sectionName, StringComparison.OrdinalIgnoreCase))
+            {
+                AccumulateEntries(pair.Value.Value, byKey);
             }
         }
 
-        return entries;
+        return OrderEntries(byKey);
     }
 
-    private static List<string> ReadScalarChildren(HoconValue? value)
+    private static List<SectionEntry> ReadEntries(HoconValue? value)
+    {
+        var byKey = new Dictionary<string, SectionEntry>(StringComparer.OrdinalIgnoreCase);
+        if (value is not null)
+        {
+            AccumulateEntries(value, byKey);
+        }
+
+        return OrderEntries(byKey);
+    }
+
+    private static List<string> ReadScalarChildren(
+        HoconValue? value,
+        string path,
+        string? context
+    )
     {
         var values = new List<string>();
         if (value is null)
@@ -272,7 +306,10 @@ public static class ConfigLoader
         {
             foreach (var item in items)
             {
-                if (ReadScalar(item) is { } text && !string.IsNullOrWhiteSpace(text))
+                if (
+                    HoconConfig.ReadScalar(item) is { } text
+                    && !string.IsNullOrWhiteSpace(text)
+                )
                 {
                     values.Add(text);
                 }
@@ -280,9 +317,14 @@ public static class ConfigLoader
         }
         else if (value.Type == HoconType.Object && value.TryGetObject(out var fields))
         {
-            foreach (var pair in fields)
+            var unique = HoconConfig.UniqueFields(fields, path, context);
+            unique.Sort((left, right) => HoconConfig.CompareKeys(left.Key, right.Key));
+            foreach (var pair in unique)
             {
-                if (ReadScalar(pair.Value.Value) is { } text && !string.IsNullOrWhiteSpace(text))
+                if (
+                    HoconConfig.ReadScalar(pair.Value) is { } text
+                    && !string.IsNullOrWhiteSpace(text)
+                )
                 {
                     values.Add(text);
                 }
@@ -292,65 +334,14 @@ public static class ConfigLoader
         return values;
     }
 
-    // HOCON keys keep their spelling, while the configuration view matches
-    // them case-insensitively. Merge every `sources` spelling by array index
-    // or object key, and read all source fields from the merged raw entry so
-    // identity, mirrors and token hosts can never drift apart.
-    internal static List<RawSource> ReadRawSources(HoconRoot root)
-    {
-        var byKey = new Dictionary<string, RawSource>(StringComparer.OrdinalIgnoreCase);
-
-        RawSource Entry(string key)
-        {
-            if (!byKey.TryGetValue(key, out var entry))
-            {
-                entry = new RawSource();
-                byKey[key] = entry;
-            }
-
-            return entry;
-        }
-
-        foreach (var pair in root.AsEnumerable())
-        {
-            if (!string.Equals(pair.Key, "sources", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var value = pair.Value.Value;
-            if (value.Type == HoconType.Array && value.TryGetArray(out var items))
-            {
-                for (var i = 0; i < items.Count; i++)
-                {
-                    var entry = Entry(i.ToString(CultureInfo.InvariantCulture));
-                    if (items[i].Type == HoconType.Object && items[i].TryGetObject(out var source))
-                    {
-                        entry.Merge(source);
-                    }
-                }
-            }
-            else if (value.Type == HoconType.Object && value.TryGetObject(out var sourceMap))
-            {
-                foreach (var field in sourceMap)
-                {
-                    var entry = Entry(field.Key);
-                    if (
-                        field.Value.Value.Type == HoconType.Object
-                        && field.Value.Value.TryGetObject(out var source)
-                    )
-                    {
-                        entry.Merge(source);
-                    }
-                }
-            }
-        }
-
-        return byKey
-            .OrderBy(pair => pair.Key, Comparer<string>.Create(HoconConfig.CompareKeys))
-            .Select(pair => pair.Value)
+    // HOCON keys keep their spelling, while the configuration contract matches
+    // them case-insensitively. Every `sources` spelling is merged by array
+    // index or object key, and all source fields are read from the merged
+    // entry so identity, mirrors and token hosts can never drift apart.
+    internal static List<RawSource> ReadRawSources(HoconRoot root) =>
+        ReadSection(root, "sources")
+            .Select(entry => new RawSource(entry.Fields))
             .ToList();
-    }
 
     private static SeikoException InvalidMirrors(string path, string id) =>
         new($"{path}: source '{id}': mirrors must be an array of strings", "config");
@@ -406,15 +397,20 @@ public static class ConfigLoader
 
     private static void ReadOrigins(HoconRoot root, SeikoConfig config, string path)
     {
-        foreach (var entry in ReadSectionEntries(HoconConfig.FindTopLevel(root, "origin")))
+        foreach (var entry in ReadSection(root, "origin"))
         {
-            var name = ReadScalar(entry is null ? null : HoconConfig.FindField(entry, "name"));
+            entry.Fields.EnsureUnique(path, $"origin entry '{entry.Key}'");
+            var name = entry.Fields.String("name");
             if (string.IsNullOrWhiteSpace(name))
             {
                 throw new SeikoException($"{path}: each origin entry needs a name", "config");
             }
 
-            var paths = ReadScalarChildren(entry is null ? null : HoconConfig.FindField(entry, "paths"))
+            var paths = ReadScalarChildren(
+                    entry.Fields.Find("paths"),
+                    path,
+                    $"origin '{name}' paths"
+                )
                 .Select(value => value.Trim())
                 .Where(value => !string.IsNullOrWhiteSpace(value))
                 .ToList();
@@ -443,10 +439,8 @@ public static class ConfigLoader
                 }
             }
 
-            var selectors = ReadSectionEntries(
-                    entry is null ? null : HoconConfig.FindField(entry, "selectors")
-                )
-                .Select(ReadSelector)
+            var selectors = ReadEntries(entry.Fields.Find("selectors"))
+                .Select(selector => ReadSelector(selector, name, path))
                 .ToList();
             if (selectors.Count != paths.Count)
             {
@@ -467,22 +461,30 @@ public static class ConfigLoader
         }
     }
 
-    private static OriginSelector ReadSelector(HoconObject? entry)
+    private static OriginSelector ReadSelector(
+        SectionEntry entry,
+        string originName,
+        string path
+    )
     {
-        var prerequisites = ReadSectionEntries(
-                entry is null ? null : HoconConfig.FindField(entry, "prerequisites")
-            )
-            .Select(item => new SeiDependency
+        entry.Fields.EnsureUnique(path, $"origin '{originName}' selector '{entry.Key}'");
+        var prerequisites = ReadEntries(entry.Fields.Find("prerequisites"))
+            .Select(item =>
             {
-                Name =
-                    ReadScalar(item is null ? null : HoconConfig.FindField(item, "name"))
-                    ?? "",
-                Version = ReadScalar(item is null ? null : HoconConfig.FindField(item, "version")),
+                item.Fields.EnsureUnique(
+                    path,
+                    $"origin '{originName}' prerequisite '{item.Key}'"
+                );
+                return new SeiDependency
+                {
+                    Name = item.Fields.String("name") ?? "",
+                    Version = item.Fields.String("version"),
+                };
             })
             .ToList();
         return new OriginSelector
         {
-            Rid = ReadScalar(entry is null ? null : HoconConfig.FindField(entry, "rid")),
+            Rid = entry.Fields.String("rid"),
             Prerequisites = prerequisites,
         };
     }
@@ -494,9 +496,10 @@ public static class ConfigLoader
         string path
     )
     {
-        foreach (var entry in ReadSectionEntries(HoconConfig.FindTopLevel(root, sectionName)))
+        foreach (var entry in ReadSection(root, sectionName))
         {
-            var name = ReadScalar(entry is null ? null : HoconConfig.FindField(entry, "name"));
+            entry.Fields.EnsureUnique(path, $"{sectionName} entry '{entry.Key}'");
+            var name = entry.Fields.String("name");
             if (string.IsNullOrWhiteSpace(name))
             {
                 throw new SeikoException(
@@ -509,7 +512,7 @@ public static class ConfigLoader
                 new SeiSpec
                 {
                     Name = name,
-                    Version = ReadScalar(entry is null ? null : HoconConfig.FindField(entry, "version")),
+                    Version = entry.Fields.String("version"),
                 }
             );
         }

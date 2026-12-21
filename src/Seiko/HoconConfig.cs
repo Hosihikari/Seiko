@@ -24,18 +24,59 @@ internal static class HoconConfig
         return found;
     }
 
-    public static HoconValue? FindField(HoconObject source, string name)
+    public static string? ReadScalar(HoconValue? value)
     {
-        HoconValue? found = null;
-        foreach (var pair in source)
+        if (value is null)
         {
-            if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
-            {
-                found = pair.Value.Value;
-            }
+            return null;
         }
 
-        return found;
+        if (value.Type == HoconType.String && value.TryGetString(out var text))
+        {
+            return text;
+        }
+
+        // Keep the literal spelling of non-string scalars. HOCON numbers such
+        // as `version = 1.2` or `1.0` are version constraints, so reparsing
+        // them through int or a numeric type would silently change or drop
+        // the declared range.
+        return value.Type is HoconType.Number or HoconType.Boolean ? value.Raw : null;
+    }
+
+    public static SeikoException DuplicateField(
+        string? path,
+        string? context,
+        string key,
+        string existing
+    )
+    {
+        var prefix = string.IsNullOrEmpty(context) ? path : $"{path}: {context}";
+        return new SeikoException(
+            $"{prefix}: duplicate field '{key}' conflicts with '{existing}'",
+            "config"
+        );
+    }
+
+    public static List<KeyValuePair<string, HoconValue>> UniqueFields(
+        HoconObject source,
+        string? path,
+        string? context
+    )
+    {
+        var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var fields = new List<KeyValuePair<string, HoconValue>>();
+        foreach (var pair in source)
+        {
+            if (seen.TryGetValue(pair.Key, out var existing))
+            {
+                throw DuplicateField(path, context, pair.Key, existing);
+            }
+
+            seen[pair.Key] = pair.Key;
+            fields.Add(new KeyValuePair<string, HoconValue>(pair.Key, pair.Value.Value));
+        }
+
+        return fields;
     }
 
     public static bool TryGetStringItem(HoconValue item, out string? text)
@@ -132,4 +173,51 @@ internal static class HoconConfig
 
     public static string RenderField(string key, HoconValue value) =>
         $"{FormatKey(key)} = {RenderValue(value)}";
+}
+
+// Fields of one logical HOCON object after case-insensitive container merging.
+// Declarations stay in source order; duplicate logical field names are rejected
+// explicitly by EnsureUnique instead of silently overwriting each other.
+internal sealed class HoconFields
+{
+    private readonly List<KeyValuePair<string, HoconValue>> _fields = [];
+
+    public IReadOnlyList<KeyValuePair<string, HoconValue>> Items => _fields;
+
+    public void Merge(HoconObject source)
+    {
+        foreach (var pair in source)
+        {
+            _fields.Add(new KeyValuePair<string, HoconValue>(pair.Key, pair.Value.Value));
+        }
+    }
+
+    public void EnsureUnique(string? path, string? context)
+    {
+        var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in _fields)
+        {
+            if (seen.TryGetValue(field.Key, out var existing))
+            {
+                throw HoconConfig.DuplicateField(path, context, field.Key, existing);
+            }
+
+            seen[field.Key] = field.Key;
+        }
+    }
+
+    public HoconValue? Find(string name)
+    {
+        foreach (var field in _fields)
+        {
+            if (string.Equals(field.Key, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return field.Value;
+            }
+        }
+
+        return null;
+    }
+
+    public string? String(string name) => HoconConfig.ReadScalar(Find(name));
 }
