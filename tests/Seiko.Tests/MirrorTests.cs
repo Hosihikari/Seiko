@@ -2776,6 +2776,11 @@ public sealed class MirrorTests
         Assert.DoesNotContain("PASS", auditText);
         Assert.DoesNotContain("key=SEC", auditText);
         Assert.Contains("/127.0.0.1/b", auditText);
+        var audited = JsonNode.Parse(File.ReadAllLines(audit)[0])!;
+        Assert.Equal(
+            "/127.0.0.1/b",
+            audited["arguments"]!["mirrors"]![0]!.GetValue<string>()
+        );
     }
 
     [WindowsFact]
