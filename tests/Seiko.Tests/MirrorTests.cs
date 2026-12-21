@@ -2788,7 +2788,7 @@ public sealed class MirrorTests
     {
         using var fixture = new Fixture();
         var unique = "seiko-drive-relative-" + Guid.NewGuid().ToString("N");
-        var relative = $"C:{unique}/index.json";
+        var relative = $"C:pkg@v1/{unique}/index.json";
         var resolved = Path.GetFullPath(relative);
         Directory.CreateDirectory(Path.GetDirectoryName(resolved)!);
         try
