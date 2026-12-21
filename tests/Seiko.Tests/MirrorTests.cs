@@ -970,6 +970,33 @@ public sealed class MirrorTests
         Assert.Contains("unable to open index at any location", error.Message);
     }
 
+    [Fact]
+    public void OfflineSearch_FailsWhenNoLocationHasValidCachedRoot()
+    {
+        using var fixture = HelloFixture();
+        var primary = new Uri("https://primary.example/index.json");
+        var mirror = new Uri("https://mirror.example/index.json");
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primary.AbsoluteUri, [mirror.AbsoluteUri])]
+        );
+        var primaryPath = MetadataCache.PathFor(fixture.StoreDirectory, primary.AbsoluteUri);
+        Directory.CreateDirectory(Path.GetDirectoryName(primaryPath)!);
+        File.WriteAllText(primaryPath, "{}");
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Search(
+                fixture.Root,
+                "hello",
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("index metadata of source 'src'", error.Message);
+    }
+
     private sealed class RoutingHandler : HttpMessageHandler
     {
         private readonly Func<Uri, HttpResponseMessage> _respond;
