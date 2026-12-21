@@ -532,6 +532,35 @@ internal sealed class Fixture : IDisposable
         WriteSei(name);
     }
 
+    public static string SourceBlock(
+        string id,
+        string index,
+        IReadOnlyList<string>? mirrors = null,
+        IReadOnlyList<string>? tokenHosts = null
+    )
+    {
+        var parts = new List<string>
+        {
+            $"id = \"{ConfigWriter.Escape(id)}\"",
+            $"index = \"{ConfigWriter.Escape(index)}\"",
+        };
+        if (mirrors is not null)
+        {
+            parts.Add(
+                $"mirrors = [{string.Join(", ", mirrors.Select(item => $"\"{ConfigWriter.Escape(item)}\""))}]"
+            );
+        }
+
+        if (tokenHosts is { Count: > 0 })
+        {
+            parts.Add(
+                $"tokenHosts = [{string.Join(", ", tokenHosts.Select(item => $"\"{ConfigWriter.Escape(item)}\""))}]"
+            );
+        }
+
+        return $"{{ {string.Join(", ", parts)} }}";
+    }
+
     public void WriteConfig(string rid, params SpecFixture[] specs)
     {
         var indexPath = Path.Combine(SourceDirectory, "index.json").Replace('\\', '/');
@@ -543,7 +572,11 @@ internal sealed class Fixture : IDisposable
         WriteConfigCore("http", baseUrl.TrimEnd('/') + "/index.json", rid, specs);
     }
 
-    private void WriteConfigCore(string sourceId, string indexUrl, string rid, SpecFixture[] specs)
+    public void WriteSourcesConfig(
+        IReadOnlyList<string> sources,
+        string rid,
+        params SpecFixture[] specs
+    )
     {
         var index = new IndexRoot
         {
@@ -559,10 +592,12 @@ internal sealed class Fixture : IDisposable
         {
             $"schemaVersion = {SeikoConfig.CurrentSchemaVersion}",
             "sources = [",
-            $"  {{ id = \"{sourceId}\", index = \"{indexUrl}\" }}",
-            "]",
-            $"rid = \"{rid}\"",
         };
+        lines.AddRange(
+            sources.Select((source, i) => $"  {source}{(i == sources.Count - 1 ? "" : ",")}")
+        );
+        lines.Add("]");
+        lines.Add($"rid = \"{rid}\"");
 
         if (specs.Length == 0)
         {
@@ -584,6 +619,9 @@ internal sealed class Fixture : IDisposable
 
         File.WriteAllText(Path.Combine(Root, "seiko.conf"), string.Join("\n", lines) + "\n");
     }
+
+    private void WriteConfigCore(string sourceId, string indexUrl, string rid, SpecFixture[] specs) =>
+        WriteSourcesConfig([SourceBlock(sourceId, indexUrl)], rid, specs);
 
     public void CorruptChecksum(string name)
     {

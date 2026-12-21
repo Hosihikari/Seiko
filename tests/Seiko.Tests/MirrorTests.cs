@@ -4,6 +4,8 @@ using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xunit;
+using static Seiko.Tests.Fixture;
+using static Seiko.Tests.TestMcp;
 
 namespace Seiko.Tests;
 
@@ -24,76 +26,11 @@ public sealed class MirrorTests
         return fixture;
     }
 
-    private static string Escape(string value) =>
-        value.Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("\"", "\\\"", StringComparison.Ordinal);
-
-    private static string SourceBlock(
-        string id,
-        string index,
-        IReadOnlyList<string>? mirrors = null,
-        IReadOnlyList<string>? tokenHosts = null
-    )
-    {
-        var parts = new List<string>
-        {
-            $"id = \"{Escape(id)}\"",
-            $"index = \"{Escape(index)}\"",
-        };
-        if (mirrors is not null)
-        {
-            parts.Add(
-                $"mirrors = [{string.Join(", ", mirrors.Select(item => $"\"{Escape(item)}\""))}]"
-            );
-        }
-
-        if (tokenHosts is { Count: > 0 })
-        {
-            parts.Add(
-                $"tokenHosts = [{string.Join(", ", tokenHosts.Select(item => $"\"{Escape(item)}\""))}]"
-            );
-        }
-
-        return $"{{ {string.Join(", ", parts)} }}";
-    }
-
     private static void WriteSourcesConfig(
         Fixture fixture,
         IReadOnlyList<string> sources,
         params SpecFixture[] specs
-    )
-    {
-        var lines = new List<string>
-        {
-            $"schemaVersion = {SeikoConfig.CurrentSchemaVersion}",
-            "sources = [",
-        };
-        lines.AddRange(sources.Select((source, index) =>
-            $"  {source}{(index == sources.Count - 1 ? "" : ",")}"
-        ));
-        lines.Add("]");
-        lines.Add("rid = \"win-x64\"");
-        if (specs.Length == 0)
-        {
-            lines.Add("sei = []");
-        }
-        else
-        {
-            lines.Add("sei = [");
-            lines.AddRange(specs.Select((spec, index) =>
-            {
-                var version = spec.Version is null ? "" : $", version = \"{Escape(spec.Version)}\"";
-                return $"  {{ name = \"{Escape(spec.Name)}\"{version} }}"
-                    + (index == specs.Length - 1 ? "" : ",");
-            }));
-            lines.Add("]");
-        }
-
-        File.WriteAllText(
-            Path.Combine(fixture.Root, "seiko.conf"),
-            string.Join("\n", lines) + "\n"
-        );
-    }
+    ) => fixture.WriteSourcesConfig(sources, "win-x64", specs);
 
     private static void CopyDirectory(string source, string destination)
     {
@@ -924,22 +861,4 @@ public sealed class MirrorTests
         }
     }
 
-    private static JsonObject CallTool(
-        Seiko.McpServer.SeikoMcpServer server,
-        string name,
-        JsonObject arguments
-    )
-    {
-        var request = new JsonObject
-        {
-            ["jsonrpc"] = "2.0",
-            ["id"] = 1,
-            ["method"] = "tools/call",
-            ["params"] = new JsonObject { ["name"] = name, ["arguments"] = arguments },
-        }.ToJsonString();
-        return JsonNode.Parse(server.Handle(request)!)!.AsObject()["result"]!.AsObject();
-    }
-
-    private static string ToolText(JsonObject result) =>
-        result["content"]!.AsArray()[0]!.AsObject()["text"]!.GetValue<string>();
 }

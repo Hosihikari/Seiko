@@ -1405,6 +1405,9 @@ static int SourceRemoveCommand(string? rootOption, string id, bool json)
 
 static void PrintSources(string command, IReadOnlyList<SourceConfig> sources, bool json)
 {
+    static string JoinList(List<string>? values) =>
+        values is null ? "" : string.Join(",", values);
+
     var items = sources
         .Select(source => new SourceItem(source.Id, source.Index, source.Mirrors, source.TokenHosts))
         .ToList();
@@ -1417,9 +1420,9 @@ static void PrintSources(string command, IReadOnlyList<SourceConfig> sources, bo
     Console.WriteLine("ID\tINDEX\tMIRRORS\tTOKEN HOSTS");
     foreach (var source in items)
     {
-        var mirrors = source.Mirrors is null ? "" : string.Join(",", source.Mirrors);
-        var hosts = source.TokenHosts is null ? "" : string.Join(",", source.TokenHosts);
-        Console.WriteLine($"{source.Id}\t{source.Index}\t{mirrors}\t{hosts}");
+        Console.WriteLine(
+            $"{source.Id}\t{source.Index}\t{JoinList(source.Mirrors)}\t{JoinList(source.TokenHosts)}"
+        );
     }
 }
 
@@ -1923,17 +1926,23 @@ static int SourceStatusCommand(
         return failed ? 1 : 0;
     }
 
+    static string CountText(int? count) => count is null ? "?" : count.Value.ToString();
+
+    static string CatalogText(bool present) =>
+        Loc.Get(present ? "status.catalog" : "status.no-catalog");
+
+    static string StateText(bool reachable) =>
+        Loc.Get(reachable ? "status.reachable" : "status.unreachable");
+
     foreach (var status in statuses)
     {
-        var catalog = Loc.Get(status.CatalogPresent ? "status.catalog" : "status.no-catalog");
-        var count = status.SeiCount is null ? "?" : status.SeiCount.Value.ToString();
         Console.WriteLine(
             Loc.Get(
                 "status.row",
                 status.Id,
-                Loc.Get(status.Reachable ? "status.reachable" : "status.unreachable"),
-                count,
-                catalog
+                StateText(status.Reachable),
+                CountText(status.SeiCount),
+                CatalogText(status.CatalogPresent)
             )
         );
         foreach (var location in status.Locations)
@@ -1942,9 +1951,9 @@ static int SourceStatusCommand(
                 Loc.Get(
                     location.Selected ? "status.location.selected" : "status.location.other",
                     location.Url,
-                    Loc.Get(location.Reachable ? "status.reachable" : "status.unreachable"),
-                    location.SeiCount is null ? "?" : location.SeiCount.Value.ToString(),
-                    Loc.Get(location.CatalogPresent ? "status.catalog" : "status.no-catalog")
+                    StateText(location.Reachable),
+                    CountText(location.SeiCount),
+                    CatalogText(location.CatalogPresent)
                 )
             );
             foreach (var problem in location.Problems)

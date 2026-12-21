@@ -7,9 +7,22 @@ namespace Seiko;
 // path rules.
 internal static class SourceUrls
 {
+    internal enum RootParseFailure
+    {
+        None,
+        InvalidJson,
+        NotObject,
+        MissingSchemaVersion,
+        UnsupportedSchemaVersion,
+        InvalidIndex,
+    }
+
     public static bool IsHttp(string value) =>
         value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
         || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsLocationFailure(Exception ex) =>
+        ex is SeikoException or JsonException or IOException;
 
     public static bool TryParseHttp(string? value, out Uri? uri, out string? reason)
     {
@@ -40,14 +53,14 @@ internal static class SourceUrls
     public static bool TryParseHttp(string? value, out Uri? uri) =>
         TryParseHttp(value, out uri, out _);
 
-    public static void Validate(SourceConfig source, string? prefix = null)
+    public static void Validate(SourceConfig source, string? context = null)
     {
         var mirrors = source.Mirrors ?? [];
         if (!IsHttp(source.Index))
         {
             if (source.Mirrors is not null)
             {
-                throw Fail(source, prefix, "mirrors are only allowed on http(s) sources");
+                throw Fail(source, context, "mirrors are only allowed on http(s) sources");
             }
 
             return;
@@ -55,7 +68,11 @@ internal static class SourceUrls
 
         if (!TryParseHttp(source.Index, out var primary, out var reason))
         {
-            throw Fail(source, prefix, $"invalid http index '{Show(source.Index)}' ({reason})");
+            throw Fail(
+                source,
+                context,
+                $"invalid http index '{RedactedAddress(source.Index)}' ({reason})"
+            );
         }
 
         var seen = new HashSet<string>(StringComparer.Ordinal) { primary!.AbsoluteUri };
@@ -63,19 +80,23 @@ internal static class SourceUrls
         {
             if (string.IsNullOrWhiteSpace(mirror))
             {
-                throw Fail(source, prefix, "mirror URLs must not be empty");
+                throw Fail(source, context, "mirror URLs must not be empty");
             }
 
             if (!TryParseHttp(mirror, out var parsed, out reason))
             {
-                throw Fail(source, prefix, $"invalid mirror '{Show(mirror)}' ({reason})");
+                throw Fail(
+                    source,
+                    context,
+                    $"invalid mirror '{RedactedAddress(mirror)}' ({reason})"
+                );
             }
 
             if (!seen.Add(parsed!.AbsoluteUri))
             {
                 throw Fail(
                     source,
-                    prefix,
+                    context,
                     $"duplicate source address '{Urls.Redact(parsed)}'"
                 );
             }
@@ -90,7 +111,7 @@ internal static class SourceUrls
             throw Fail(
                 source,
                 null,
-                $"invalid http index '{Show(source.Index)}' (must be an absolute http(s) URL)"
+                $"invalid http index '{RedactedAddress(source.Index)}' (must be an absolute http(s) URL)"
             );
         }
 
@@ -109,19 +130,37 @@ internal static class SourceUrls
     public static Uri SelectOfflineLocation(SourceConfig source, string? metadataRoot)
     {
         var locations = HttpLocations(source);
+        return FindFirstCachedLocation(metadataRoot, locations).Location;
+    }
+
+    internal static (Uri Location, IndexRoot? Index) FindFirstCachedLocation(
+        string? metadataRoot,
+        IReadOnlyList<Uri> locations
+    )
+    {
         foreach (var uri in locations)
         {
-            if (TryReadCachedRoot(metadataRoot, uri) is not null)
+            if (TryReadCachedRoot(metadataRoot, uri) is { } cached)
             {
-                return uri;
+                return (uri, cached);
             }
         }
 
-        return locations[0];
+        return (locations[0], null);
     }
 
-    public static IndexRoot? TryReadCachedRoot(string? metadataRoot, Uri indexUri)
+    public static IndexRoot? TryReadCachedRoot(string? metadataRoot, Uri indexUri) =>
+        TryReadCachedRoot(metadataRoot, indexUri, out _, out _);
+
+    public static IndexRoot? TryReadCachedRoot(
+        string? metadataRoot,
+        Uri indexUri,
+        out string? problem,
+        out RootParseFailure failure
+    )
     {
+        problem = null;
+        failure = RootParseFailure.None;
         if (string.IsNullOrEmpty(metadataRoot))
         {
             return null;
@@ -135,7 +174,9 @@ internal static class SourceUrls
 
         try
         {
-            return TryParseRoot(File.ReadAllBytes(path), out var index, out _) ? index : null;
+            return TryParseRoot(File.ReadAllBytes(path), out var index, out problem, out failure)
+                ? index
+                : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -146,16 +187,26 @@ internal static class SourceUrls
     // A valid root is a JSON object with a supported integer schemaVersion.
     // Checking the document first keeps `{}` or an arbitrary object from
     // passing only because IndexRoot's schema property has a default.
-    public static bool TryParseRoot(byte[] bytes, out IndexRoot? index, out string? problem)
+    public static bool TryParseRoot(byte[] bytes, out IndexRoot? index, out string? problem) =>
+        TryParseRoot(bytes, out index, out problem, out _);
+
+    public static bool TryParseRoot(
+        byte[] bytes,
+        out IndexRoot? index,
+        out string? problem,
+        out RootParseFailure failure
+    )
     {
         index = null;
         problem = null;
+        failure = RootParseFailure.None;
         try
         {
             using var document = JsonDocument.Parse(bytes);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 problem = "index is not a JSON object";
+                failure = RootParseFailure.NotObject;
                 return false;
             }
 
@@ -166,12 +217,14 @@ internal static class SourceUrls
             )
             {
                 problem = "index has no integer schemaVersion";
+                failure = RootParseFailure.MissingSchemaVersion;
                 return false;
             }
 
             if (schema != IndexRoot.CurrentSchemaVersion)
             {
                 problem = $"unsupported index schemaVersion {schema}";
+                failure = RootParseFailure.UnsupportedSchemaVersion;
                 return false;
             }
 
@@ -179,6 +232,7 @@ internal static class SourceUrls
             if (index is null)
             {
                 problem = "invalid index";
+                failure = RootParseFailure.InvalidIndex;
                 return false;
             }
 
@@ -187,17 +241,18 @@ internal static class SourceUrls
         catch (JsonException ex)
         {
             problem = $"invalid JSON ({ex.Message})";
+            failure = RootParseFailure.InvalidJson;
             return false;
         }
     }
 
-    private static string Show(string value) => Urls.RedactAddress(value);
+    private static string RedactedAddress(string value) => Urls.RedactAddress(value);
 
-    private static SeikoException Fail(SourceConfig source, string? prefix, string detail) =>
+    private static SeikoException Fail(SourceConfig source, string? context, string detail) =>
         new(
-            string.IsNullOrEmpty(prefix)
+            string.IsNullOrEmpty(context)
                 ? $"source '{source.Id}': {detail}"
-                : $"{prefix}: source '{source.Id}': {detail}",
+                : $"{context}: source '{source.Id}': {detail}",
             "config"
         );
 }

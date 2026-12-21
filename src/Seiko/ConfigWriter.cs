@@ -306,18 +306,8 @@ public static class ConfigWriter
                 $"id = \"{Escape(source.Id)}\"",
                 $"index = \"{Escape(source.Index)}\"",
             };
-            if (source.Mirrors is { Count: > 0 } mirrors)
-            {
-                var items = mirrors.Select(mirror => $"\"{Escape(mirror)}\"");
-                parts.Add($"mirrors = [{string.Join(", ", items)}]");
-            }
-
-            if (source.TokenHosts is { Count: > 0 } tokenHosts)
-            {
-                var hosts = tokenHosts.Select(host => $"\"{Escape(host)}\"");
-                parts.Add($"tokenHosts = [{string.Join(", ", hosts)}]");
-            }
-
+            AddStringList(parts, "mirrors", source.Mirrors);
+            AddStringList(parts, "tokenHosts", source.TokenHosts);
             lines.Add($"  {{ {string.Join(", ", parts)} }},");
         }
 
@@ -325,7 +315,20 @@ public static class ConfigWriter
         return lines;
     }
 
-    private static string Escape(string value) =>
+    private static void AddStringList(
+        List<string> parts,
+        string key,
+        IReadOnlyList<string>? values
+    )
+    {
+        if (values is { Count: > 0 })
+        {
+            var items = values.Select(value => $"\"{Escape(value)}\"");
+            parts.Add($"{key} = [{string.Join(", ", items)}]");
+        }
+    }
+
+    internal static string Escape(string value) =>
         value
             .Replace("\\", "\\\\", StringComparison.Ordinal)
             .Replace("\"", "\\\"", StringComparison.Ordinal);

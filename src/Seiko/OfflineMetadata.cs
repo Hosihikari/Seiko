@@ -717,7 +717,7 @@ internal static class OfflineMetadata
     public static void EnsureArtifacts(Store store, IReadOnlyList<ResolvedSei> resolved)
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var sei in resolved.Where(sei => IsHttpUri(sei.Source)))
+        foreach (var sei in resolved.Where(sei => sei.Source is HttpSource))
         {
             try
             {
@@ -749,8 +749,4 @@ internal static class OfflineMetadata
     }
 
     private static bool IsHttp(SourceConfig source) => SourceUrls.IsHttp(source.Index);
-
-    private static bool IsHttpUri(string value) => SourceUrls.IsHttp(value);
-
-    private static bool IsHttpUri(ISeiSource source) => source is HttpSource;
 }

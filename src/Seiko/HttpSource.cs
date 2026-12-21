@@ -13,8 +13,8 @@ public sealed class HttpSource : ISeiSource, IDisposable
     private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(30);
 
     private readonly HttpClient _client = null!;
-    private Uri _baseUri = null!;
-    private Uri _indexUri = null!;
+    private readonly Uri _baseUri = null!;
+    private readonly Uri _indexUri = null!;
     private readonly HashSet<string> _tokenHosts;
     private readonly DownloadSession _session;
     private readonly Dictionary<string, SeiIndex?> _cache = new(StringComparer.Ordinal);
@@ -869,11 +869,11 @@ public sealed class HttpSource : ISeiSource, IDisposable
         TimeSpan.FromSeconds(Math.Pow(2, attempt - 1))
         + TimeSpan.FromMilliseconds(Random.Shared.Next(0, 250));
 
-    private HttpRequestMessage NewRequest(HttpMethod method, Uri uri)
+    private HttpRequestMessage NewRequest(HttpMethod method, Uri uri, Uri? location = null)
     {
         var request = new HttpRequestMessage(method, uri);
         request.Headers.TryAddWithoutValidation("User-Agent", SeikoHttp.UserAgent);
-        var token = TokenFor(uri);
+        var token = TokenFor(uri, location);
         if (token is not null)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -885,17 +885,20 @@ public sealed class HttpSource : ISeiSource, IDisposable
     // The project owns seiko.conf, so it must not be able to name an arbitrary
     // environment variable. The destination host selects the token instead;
     // an attacker's index can only receive a token the user set for that host.
-    internal string? TokenFor(Uri uri)
+    internal string? TokenFor(Uri uri) => TokenFor(uri, null);
+
+    private string? TokenFor(Uri uri, Uri? location)
     {
         if (uri.Scheme != Uri.UriSchemeHttps)
         {
             return null;
         }
 
+        var indexUri = location ?? _indexUri;
         var sameOrigin =
-            string.Equals(uri.Scheme, _indexUri.Scheme, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(uri.Host, _indexUri.Host, StringComparison.OrdinalIgnoreCase)
-            && uri.Port == _indexUri.Port;
+            string.Equals(uri.Scheme, indexUri.Scheme, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(uri.Host, indexUri.Host, StringComparison.OrdinalIgnoreCase)
+            && uri.Port == indexUri.Port;
         if (!sameOrigin && !_tokenHosts.Contains(uri.Host))
         {
             return null;
@@ -934,30 +937,23 @@ public sealed class HttpSource : ISeiSource, IDisposable
     {
         if (_offline)
         {
-            foreach (var uri in locations)
-            {
-                if (SourceUrls.TryReadCachedRoot(_metadataRoot, uri) is { } cached)
-                {
-                    return new SelectedLocation(uri, cached);
-                }
-            }
-
-            var primary = locations[0];
-            return new SelectedLocation(primary, ReadOfflineFallbackRoot(primary));
+            var (location, cached) = SourceUrls.FindFirstCachedLocation(
+                _metadataRoot,
+                locations
+            );
+            return new SelectedLocation(location, cached ?? ReadOfflineFallbackRoot(location));
         }
 
         var failures = new List<string>();
         foreach (var uri in locations)
         {
-            _indexUri = uri;
-            _baseUri = new Uri(uri, ".");
             try
             {
-                return new SelectedLocation(uri, FetchIndex(uri));
+                return new SelectedLocation(uri, FetchIndex(uri, uri));
             }
-            catch (Exception ex) when (IsLocationFailure(ex))
+            catch (Exception ex) when (SourceUrls.IsLocationFailure(ex))
             {
-                failures.Add($"{SafeUri(uri)}: {Urls.RedactText(ReasonFor(ex))}");
+                failures.Add($"{SafeUri(uri)}: {Urls.RedactText(ex.Message)}");
             }
         }
 
@@ -977,28 +973,18 @@ public sealed class HttpSource : ISeiSource, IDisposable
             return new IndexRoot();
         }
 
-        var path = MetadataCache.PathFor(_metadataRoot, uri.AbsoluteUri);
-        if (!File.Exists(path))
+        var cached = SourceUrls.TryReadCachedRoot(
+            _metadataRoot,
+            uri,
+            out var problem,
+            out var failure
+        );
+        if (cached is not null)
         {
-            return new IndexRoot();
+            return cached;
         }
 
-        byte[] bytes;
-        try
-        {
-            bytes = File.ReadAllBytes(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return new IndexRoot();
-        }
-
-        if (SourceUrls.TryParseRoot(bytes, out var index, out var problem))
-        {
-            return index!;
-        }
-
-        if (problem?.StartsWith("unsupported index schemaVersion", StringComparison.Ordinal) == true)
+        if (failure == SourceUrls.RootParseFailure.UnsupportedSchemaVersion)
         {
             throw new SeikoException($"source '{Id}': {problem}", "source");
         }
@@ -1006,17 +992,12 @@ public sealed class HttpSource : ISeiSource, IDisposable
         return new IndexRoot();
     }
 
-    private static bool IsLocationFailure(Exception ex) =>
-        ex is SeikoException or JsonException or IOException;
-
-    private static string ReasonFor(Exception ex) => ex.Message;
-
-    private IndexRoot FetchIndex(Uri uri)
+    private IndexRoot FetchIndex(Uri uri, Uri location)
     {
         var cachePath = _metadataRoot is null
             ? null
             : MetadataCache.PathFor(_metadataRoot, uri.AbsoluteUri);
-        var bytes = FetchBytes(uri);
+        var bytes = FetchBytes(uri, location);
         if (!SourceUrls.TryParseRoot(bytes, out var index, out var problem))
         {
             throw new SeikoException($"source '{Id}': invalid index: {problem}", "source");
@@ -1092,13 +1073,13 @@ public sealed class HttpSource : ISeiSource, IDisposable
         }
     }
 
-    private byte[] FetchBytes(Uri uri)
+    private byte[] FetchBytes(Uri uri, Uri location)
     {
         _session.HttpSlots.Wait();
         try
         {
             using var response = SendWithRetryAsync(
-                    () => NewRequest(HttpMethod.Get, uri),
+                    () => NewRequest(HttpMethod.Get, uri, location),
                     "source",
                     $"GET {SafeUri(uri)}",
                     CancellationToken.None

@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace Seiko;
 
 // Probes every location of a source so `sk source status` can report the
@@ -22,35 +20,16 @@ internal static class SourceStatusProbe
         {
             foreach (var uri in SourceUrls.HttpLocations(source))
             {
-                var url = Urls.Redact(uri);
-                var (reachable, seiCount, catalogPresent, problems) = offline
+                var outcome = offline
                     ? ProbeOffline(uri, storePath)
                     : ProbeOnline(source, uri, proxy, session, storePath);
-                locations.Add(
-                    new SourceLocationStatus(
-                        url,
-                        reachable,
-                        false,
-                        seiCount,
-                        catalogPresent,
-                        problems
-                    )
-                );
+                locations.Add(ToLocation(Urls.Redact(uri), outcome));
             }
         }
         else
         {
-            var (reachable, seiCount, catalogPresent, problems) = ProbeLocal(source, root);
-            var url = Urls.RedactAddress(source.Index);
             locations.Add(
-                new SourceLocationStatus(
-                    url,
-                    reachable,
-                    false,
-                    seiCount,
-                    catalogPresent,
-                    problems
-                )
+                ToLocation(Urls.RedactAddress(source.Index), ProbeLocal(source, root))
             );
         }
 
@@ -61,50 +40,82 @@ internal static class SourceStatusProbe
             var marked = locations
                 .Select((location, index) => location with { Selected = index == selectedIndex })
                 .ToList();
-            var problems = new List<string>(selected.Problems);
-            for (var i = 0; i < marked.Count; i++)
-            {
-                if (i == selectedIndex)
-                {
-                    continue;
-                }
-
-                foreach (var problem in marked[i].Problems)
-                {
-                    problems.Add($"{marked[i].Url}: {problem}");
-                }
-            }
-
             return new SourceStatus(
                 source.Id,
                 true,
                 selected.SeiCount,
                 selected.CatalogPresent,
-                problems,
+                CollectProblems(marked, selectedIndex),
                 selected.Url,
                 marked
             );
         }
 
-        var allProblems = new List<string>();
-        foreach (var location in locations)
+        return new SourceStatus(
+            source.Id,
+            false,
+            null,
+            false,
+            CollectProblems(locations, selectedIndex: -1),
+            null,
+            locations
+        );
+    }
+
+    private static SourceLocationStatus ToLocation(string url, ProbeOutcome outcome) =>
+        new(
+            url,
+            outcome.Reachable,
+            false,
+            outcome.SeiCount,
+            outcome.CatalogPresent,
+            outcome.Problems
+        );
+
+    private static List<string> CollectProblems(
+        IReadOnlyList<SourceLocationStatus> locations,
+        int selectedIndex
+    )
+    {
+        var problems =
+            selectedIndex >= 0
+                ? new List<string>(locations[selectedIndex].Problems)
+                : [];
+        for (var i = 0; i < locations.Count; i++)
         {
+            if (i == selectedIndex)
+            {
+                continue;
+            }
+
+            var location = locations[i];
             if (location.Problems.Count == 0)
             {
-                allProblems.Add($"{location.Url}: unreachable");
+                if (selectedIndex < 0)
+                {
+                    problems.Add($"{location.Url}: unreachable");
+                }
+
                 continue;
             }
 
             foreach (var problem in location.Problems)
             {
-                allProblems.Add($"{location.Url}: {problem}");
+                problems.Add($"{location.Url}: {problem}");
             }
         }
 
-        return new SourceStatus(source.Id, false, null, false, allProblems, null, locations);
+        return problems;
     }
 
-    private static (bool Reachable, int? SeiCount, bool CatalogPresent, List<string> Problems) ProbeOnline(
+    private sealed record ProbeOutcome(
+        bool Reachable,
+        int? SeiCount,
+        bool CatalogPresent,
+        List<string> Problems
+    );
+
+    private static ProbeOutcome ProbeOnline(
         SourceConfig source,
         Uri uri,
         string? proxy,
@@ -123,36 +134,28 @@ internal static class SourceStatusProbe
             };
             probe = new HttpSource(single, proxy, session, storePath, offline: false);
         }
-        catch (Exception ex) when (ex is SeikoException or JsonException or IOException)
+        catch (Exception ex) when (SourceUrls.IsLocationFailure(ex))
         {
-            return (false, null, false, [ex.Message]);
+            return new ProbeOutcome(false, null, false, [ex.Message]);
         }
 
         using (probe)
         {
-            var catalogPresent = false;
-            try
-            {
-                catalogPresent = probe.Catalog is not null;
-            }
-            catch (Exception)
-            {
-                // A catalog failure is a warning, not an unreachable location.
-            }
-
-            return (true, probe.Index.Sei?.Count, catalogPresent, []);
+            return new ProbeOutcome(
+                true,
+                probe.Index.Sei?.Count,
+                TryReadCatalog(() => probe.Catalog),
+                []
+            );
         }
     }
 
-    private static (bool Reachable, int? SeiCount, bool CatalogPresent, List<string> Problems) ProbeOffline(
-        Uri uri,
-        string? storePath
-    )
+    private static ProbeOutcome ProbeOffline(Uri uri, string? storePath)
     {
         var index = SourceUrls.TryReadCachedRoot(storePath, uri);
         if (index is null)
         {
-            return (
+            return new ProbeOutcome(
                 false,
                 null,
                 false,
@@ -160,53 +163,53 @@ internal static class SourceStatusProbe
             );
         }
 
-        var catalogPresent = false;
-        if (storePath is not null)
-        {
-            try
-            {
-                catalogPresent =
-                    CatalogFile.TryRead(
+        return new ProbeOutcome(
+            true,
+            index.Sei?.Count,
+            TryReadCatalog(() =>
+                storePath is null
+                    ? null
+                    : CatalogFile.TryRead(
                         MetadataCache.PathFor(
                             storePath,
                             new Uri(new Uri(uri, "."), CatalogFile.FileName).AbsoluteUri
                         )
-                    ) is not null;
-            }
-            catch (Exception)
-            {
-                // A broken cached catalog does not make the cached root invalid.
-            }
-        }
-
-        return (true, index.Sei?.Count, catalogPresent, []);
+                    )
+            ),
+            []
+        );
     }
 
-    private static (bool Reachable, int? SeiCount, bool CatalogPresent, List<string> Problems) ProbeLocal(
-        SourceConfig source,
-        string root
-    )
+    private static ProbeOutcome ProbeLocal(SourceConfig source, string root)
     {
         LocalSource local;
         try
         {
             local = new LocalSource(source, root);
         }
-        catch (Exception ex) when (ex is SeikoException or JsonException or IOException)
+        catch (Exception ex) when (SourceUrls.IsLocationFailure(ex))
         {
-            return (false, null, false, [ex.Message]);
+            return new ProbeOutcome(false, null, false, [ex.Message]);
         }
 
-        var catalogPresent = false;
+        return new ProbeOutcome(
+            true,
+            local.Index.Sei?.Count,
+            TryReadCatalog(() => local.Catalog),
+            []
+        );
+    }
+
+    private static bool TryReadCatalog(Func<SeiCatalog?> read)
+    {
         try
         {
-            catalogPresent = local.Catalog is not null;
+            return read() is not null;
         }
         catch (Exception)
         {
             // A catalog failure is a warning, not an unreachable location.
+            return false;
         }
-
-        return (true, local.Index.Sei?.Count, catalogPresent, []);
     }
 }
