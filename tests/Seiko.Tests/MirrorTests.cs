@@ -844,7 +844,7 @@ public sealed class MirrorTests
     }
 
     [Fact]
-    public void CrossSourceCheck_OpensOtherSourceMirrorAndFailsExplicitlyWhenNoneWork()
+    public void CrossSourceCheck_UsesOtherSourceMirrorAndDetectsDigestConflict()
     {
         using var fixture = HelloFixture();
         var copy = Path.Combine(fixture.Root, "copy");
@@ -866,6 +866,7 @@ public sealed class MirrorTests
 
         var synced = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
         Assert.Equal(1, synced.SeiInstalled);
+        Assert.Contains(server.Requests, request => request.Path == "/index.json");
 
         // A changed digest on the source reached through its mirror is caught.
         var seiPath = Path.Combine(copy, "sei", "hello.json");
@@ -883,8 +884,14 @@ public sealed class MirrorTests
             new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory)
         );
         Assert.Equal("checksum", error.Code);
+    }
 
-        // If every location of another source fails, the check fails explicitly.
+    [Fact]
+    public void CrossSourceCheck_FailsExplicitlyWhenOtherSourceHasNoWorkingLocation()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        var localIndex = Path.Combine(fixture.SourceDirectory, "index.json").Replace('\\', '/');
         WriteSourcesConfig(
             fixture,
             [
@@ -897,12 +904,14 @@ public sealed class MirrorTests
             ],
             new SpecFixture("hello", "[1.0.0]")
         );
-        var sourceError = Assert.Throws<SeikoException>(() =>
+
+        var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory)
         );
-        Assert.Equal("source", sourceError.Code);
-        Assert.Contains("missing/index.json", sourceError.Message);
-        Assert.Contains("also-missing/index.json", sourceError.Message);
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("missing/index.json", error.Message);
+        Assert.Contains("also-missing/index.json", error.Message);
     }
 
     [Fact]
