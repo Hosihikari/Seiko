@@ -295,10 +295,7 @@ public static class ConfigLoader
             )
         )
         {
-            throw new SeikoException(
-                $"{path}: source id '{OriginPaths.SourceId}' is reserved for local files",
-                "config"
-            );
+            throw OriginPaths.ReservedSourceIdError(path);
         }
 
         var names = new HashSet<string>(StringComparer.Ordinal);

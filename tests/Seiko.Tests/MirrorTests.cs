@@ -1481,11 +1481,43 @@ public sealed class MirrorTests
             )
         );
 
-        Assert.Equal("config", error.Code);
+        Assert.Equal("source", error.Code);
+        Assert.NotNull(error.Hint);
+        Assert.Contains("rename", error.Hint, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("hint.origin-reserved", error.HintKey);
         Assert.Contains("origin", error.Message);
         Assert.Contains("reserved", error.Message);
         Assert.Equal(before, File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf")));
         Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
+    }
+
+    [Fact]
+    public void Cli_ReportsSourceErrorAndRenameHintForReservedOriginSourceId()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            """
+            schemaVersion = 2
+            sources = [ { id = "origin", index = "https://example.invalid/index.json" } ]
+            sei = []
+            """
+        );
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var json = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.NotEqual(0, json.ExitCode);
+        var error = JsonNode.Parse(json.Stdout)!.AsObject()["error"]!.AsObject();
+        Assert.Equal("source", error["code"]!.GetValue<string>());
+        Assert.Contains(
+            "rename",
+            error["hint"]!.GetValue<string>(),
+            StringComparison.OrdinalIgnoreCase
+        );
+
+        var human = Cli.Run(["source", "list", "--root", fixture.Root], env);
+        Assert.NotEqual(0, human.ExitCode);
+        Assert.Contains("rename the source", human.Stderr);
     }
 
     [Fact]

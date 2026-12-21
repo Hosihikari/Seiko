@@ -2233,10 +2233,7 @@ public sealed class SeikoClient
         var config = ConfigLoader.Load(root, requireSources: false);
         if (string.Equals(id, OriginPaths.SourceId, StringComparison.Ordinal))
         {
-            throw new SeikoException(
-                $"source id '{OriginPaths.SourceId}' is reserved for local files",
-                "config"
-            );
+            throw OriginPaths.ReservedSourceIdError();
         }
 
         if (config.Sources.Any(source => string.Equals(source.Id, id, StringComparison.Ordinal)))
