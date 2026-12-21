@@ -33,40 +33,103 @@ sha256sum -c SHA256SUMS --ignore-missing
 
 Upgrade by re-running the installer; uninstall by deleting `sk` and `seiko-mcp` (or `sk.exe` and `seiko-mcp.exe`) and removing the install directory from `PATH` if it was added.
 
-Current slice:
+## Quick start
 
-- `sk init` — atomically writes a minimal `seiko.conf` with the required `schemaVersion` and the official index as source `official`.
-- `sk sync` — reads `seiko.conf`, resolves sei from a static index (local or HTTPS), selects an artifact by `rid` and artifact prerequisites, verifies SHA-256, reads the artifact as tar (plain, or compressed with deflate, zlib, gzip, or Brotli) or zip (Stored, Deflate, or Deflate64) detected by its bytes, extracts into the content-addressed store, deploys files into the install root, and writes `seiko.lock.json`. The resolved root is printed.
-- `sk sync --frozen` — replays `seiko.lock.json` without resolving; the declared direct set must match the lock's direct entries, and the lock must target the configured `rid`; `--locked` fails if the lock is out of date; `sk install` is an alias. Neither mode rewrites the lock.
-- `sk add <name>[@range]... [--remove <name>]...` / `sk remove <name>` / `sk update [name] [--latest]` — edit direct declarations and sync in one transaction.
-- `sk add <path>` installs a local `.sei` file instead: a token with a path separator, a `.sei` suffix, or an existing file of that name is read as a path (write `./x.sei` when a source also has `x`). The file may be a tar or zip artifact, detected by its bytes. The path is stored relative to the install root (`./` and `../` allowed; an absolute path or a `file:` URL is rejected), the file is snapshotted into `<store>/origin/<name>-<sha>.sei`, a plain `sk add <name>` drops the declaration again, and rebuilding bytes under an unchanged version is a `checksum` error. Sync output, `--dry-run`, `sk info` and the JSON envelopes mark such entries as `origin` and not index-verified, because no index entry was compared. `--offline` accepts a path but not a name. Adding without a range records `[version, next-major)` (or the next minor for `0.y.z`); repeating `add A` re-resolves A within its range. `sync`, `add`, and `update` accept `--latest-installable` to skip versions with no artifact for the resolved graph; the default remains the highest version.
-- Relations: `dependencies` (installed and kept alive), `prerequisites` (must exist, not auto-added, used to pick artifacts), `optionalPeers` (must match when present), and `conflicts`. Both version-level and artifact-level scopes are enforced, and resolving backtracks over versions and artifacts together.
-- `--dry-run` prints the planned `changes` and `blocked` constraints and resolves without downloading payloads or writing config, lock, or deployment; `--diagnostics` adds relation and constraint details; `--offline` limits work to the lock, store, and cached index metadata.
-- `--adopt` keeps existing or edited files and records them as adopted; `--force` overwrites them; both work on unmanaged paths and modified managed files. Modified managed files are otherwise blocked before deployment.
-- `sk remove --purge` moves `config/seiko/<name>.conf` and `data/seiko/<name>/` into the transaction trash and deletes them on commit; config/data are kept by default.
-- `sk why <name>` — shows the dependency chains to a sei.
-- `sk outdated` — shows newer in-range, overall, and latest installable versions.
-- `sk list` — lists installed sei from the lock.
-- `sk rollback [--to <n>] [--proxy <url>]` — restores a generation's config, lock, and deployment from the store; missing target artifacts are downloaded again.
-- `sk search <term>` — searches sei names in the configured indexes.
-- `sk info <name>` — shows versions, dependencies, and artifact counts.
-- Sources may be a local path or an http(s) index; a local source may name its directory, which then supplies `index.json`; the official index is `https://raw.githubusercontent.com/Hosihikari/SeiIndex/main/index.json`. Private sources use host-keyed bearer tokens: set `SEIKO_TOKEN_<HOST>` where ASCII letters and digits are uppercased and every other UTF-8 byte is written as `_XX`, for example `SEIKO_TOKEN_PACKAGES_2EEXAMPLE_2ECOM` for `packages.example.com`. Tokens are only sent over HTTPS to the index host or to hosts listed in the source's `tokenHosts`; project configuration cannot name an arbitrary environment variable.
-- `sk index verify [path] [--check-artifacts] [--strict]` — validates an index directory: schema, names, versions, artifact URLs, SHA-256, and with `--check-artifacts` the artifact bytes and the embedded `sei.json`; `--strict` also fails on warnings.
-- Downloads use a global HTTP request budget (`--jobs`, default 4), retries with backoff, Range chunking for large artifacts, `--proxy`, and cross-process resume from `<store>/.partial`. Index metadata is cached under `<store>/.metadata` for offline use, and every selected version is cross-checked against other sources for conflicting digests of artifacts with equal conditions — except `origin` entries, whose bytes the user chose, so they carry no index cross-check.
-- `sk source add|remove|list` — manage sources (repeatable `--token-host`; `add` also accepts repeatable `--mirror <url>` for same-origin mirrors, only when creating a source). `source remove` removes the whole source with its mirrors; edit an existing source's mirrors in `seiko.conf` or remove and add it again. `source list --json` includes `mirrors`, and human output is `ID\tINDEX\tMIRRORS\tTOKEN HOSTS`. `sk source status [id]` probes every location and reports `selected` plus per-location results; a source with any usable location exits 0. `sk config get|set rid` — read or write the platform override. A local index path is checked to exist before the config is written; http(s) indexes are not probed, so `source add` stays offline.
-- `sk cache status|verify|clean` — inspect the store, verify artifacts, or remove artifacts not referenced by any registered root's current lock or its retained rollback generations. Sync and rollback re-download artifacts whose digest metadata or payload is missing or corrupt.
-- `sk doctor [--clean]` — checks the lock, store, deployment, and residual partial downloads, and reports an unfinished transaction as an error; `sk check` is its read-only form.
-- `sk completion bash|zsh|fish|powershell` — prints a completion script that calls `sk "[suggest]"`.
-- `--json` — emits a `{schemaVersion, command, data}` envelope for machine use; errors use the same envelope with an error code. Exit codes are 0 success, 1 domain error, 2 usage error; a dry-run with blockers still exits 0.
-- `-v/--verbose` adds debug logs and demystified stack traces; `-q/--quiet` suppresses progress and log output. Progress bars appear only on an interactive stdout.
-- `seiko-mcp` — MCP server over stdio with full CLI parity; read-only tools by default, `--allow-mutations` adds the mutating tools (`sync`, `rollback`, `add`, `remove`, `update`, source/config/cache changes). Mutation tools take `dryRun`, `offline`, `adopt`, and `force`. `--allowed-root` and `--allowed-store` optionally restrict mutation paths; `--audit-log <path>` appends one JSON line per call without credentials.
+```bash
+sk init            # write seiko.conf with the official index
+sk add <name>      # add a direct declaration and sync
+sk list            # inspect the lock
+```
+
+## Commands
+
+### Project and deployment
+
+| Command | Description |
+| --- | --- |
+| `sk init` | Atomically writes a minimal `seiko.conf` with the required `schemaVersion` and the official index as source `official`. |
+| `sk sync [--frozen \| --locked]` | Reads `seiko.conf`, resolves sei from configured static indexes (local or HTTPS), selects an artifact by `rid` and artifact prerequisites, verifies SHA-256, deploys files into the install root, and writes `seiko.lock.json`. The resolved root is printed. `sk install` is an alias. |
+| `sk add <name>[@range]... [--remove <name>]...` | Edits direct declarations and syncs in one transaction. Adding without a range records `[version, next-major)` (or the next minor for `0.y.z`); repeating `add A` re-resolves A within its range. |
+| `sk add <path>` | Installs a local `.sei` file instead; see [Local `.sei` files](#local-sei-files). |
+| `sk remove <name> [--purge]` | Removes a direct declaration and syncs. `--purge` moves `config/seiko/<name>.conf` and `data/seiko/<name>/` into the transaction trash and deletes them on commit; config/data are kept by default. |
+| `sk update [name] [--latest]` | Updates direct declarations and syncs in one transaction. |
+| `sk rollback [--to <n>] [--proxy <url>]` | Restores a generation's config, lock, and deployment from the store; missing target artifacts are downloaded again. |
+
+### Inspect
+
+| Command | Description |
+| --- | --- |
+| `sk list` | Lists installed sei from the lock. |
+| `sk info <name>` | Shows versions, dependencies, and artifact counts. |
+| `sk why <name>` | Shows the dependency chains to a sei. |
+| `sk search <term>` | Searches sei names in the configured indexes. |
+| `sk outdated` | Shows newer in-range, overall, and latest installable versions. |
+
+### Sources and config
+
+| Command | Description |
+| --- | --- |
+| `sk source add\|remove\|list` | Manages sources. `add` accepts repeatable `--token-host` and repeatable `--mirror <url>` (mirrors only when creating a source); a local index path is checked to exist before the config is written, while http(s) indexes are not probed so `add` stays offline. `remove` deletes the whole source with its mirrors; edit an existing source's mirrors in `seiko.conf` or remove and add it again. `list --json` includes `mirrors`; human output is `ID\tINDEX\tMIRRORS\tTOKEN HOSTS`. |
+| `sk source status [id]` | Probes every location of the source and reports `selected` plus per-location results; a source with any usable location exits 0. |
+| `sk config get\|set rid` | Reads or writes the platform override. |
+
+### Index, cache, and health
+
+| Command | Description |
+| --- | --- |
+| `sk index verify [path] [--check-artifacts] [--strict]` | Validates an index directory: schema, names, versions, artifact URLs, and SHA-256. `--check-artifacts` also downloads artifact bytes and verifies the embedded `sei.json`; `--strict` also fails on warnings. |
+| `sk cache status\|verify\|clean` | Inspects the store, verifies artifacts, or removes artifacts not referenced by any registered root's current lock or its retained rollback generations. Sync and rollback re-download artifacts whose digest metadata or payload is missing or corrupt. |
+| `sk doctor [--clean]` | Checks the lock, store, deployment, and residual partial downloads, and reports an unfinished transaction as an error; `sk check` is its read-only form. |
+| `sk completion bash\|zsh\|fish\|powershell` | Prints a completion script that calls `sk "[suggest]"`. |
+
+## Behavior
+
+### Local `.sei` files
+
+A token passed to `sk add` is read as a path when it has a path separator, ends in `.sei`, or names an existing file (write `./x.sei` when a source also has `x`). The file may be a tar or zip artifact, detected by its bytes.
+
+The path is stored relative to the install root (`./` and `../` allowed; an absolute path or a `file:` URL is rejected), and the file is snapshotted into `<store>/origin/<name>-<sha>.sei`. A plain `sk add <name>` drops the declaration again, and rebuilding bytes under an unchanged version is a `checksum` error. Sync output, `--dry-run`, `sk info`, and the JSON envelopes mark such entries as `origin` and not index-verified, because no index entry was compared. `--offline` accepts a path but not a name.
+
+### Relations and resolution
+
+Relations come in four kinds: `dependencies` (installed and kept alive), `prerequisites` (must exist, not auto-added, used to pick artifacts), `optionalPeers` (must match when present), and `conflicts`. Both version-level and artifact-level scopes are enforced, and resolving backtracks over versions and artifacts together.
+
+Common options and modes:
+
+- `--dry-run` prints the planned `changes` and `blocked` constraints and resolves without downloading payloads or writing config, lock, or deployment.
+- `--diagnostics` adds relation and constraint details.
+- `--offline` limits work to the lock, store, and cached index metadata.
+- `sync`, `add`, and `update` accept `--latest-installable` to skip versions with no artifact for the resolved graph; the default remains the highest version.
+- `--adopt` keeps existing or edited files and records them as adopted; `--force` overwrites them. Both work on unmanaged paths and modified managed files; modified managed files are otherwise blocked before deployment.
+- `sk sync --frozen` replays `seiko.lock.json` without resolving; the declared direct set must match the lock's direct entries, and the lock must target the configured `rid`. `--locked` fails if the lock is out of date. Neither replay mode rewrites the lock; `sk install` aliases `sk sync`.
+
+### Sources and authentication
+
+A source may be a local path or an http(s) index; a local source may name its directory, which then supplies `index.json`. The official index is `https://raw.githubusercontent.com/Hosihikari/SeiIndex/main/index.json`. HTTP(S) sources may also define same-origin `mirrors`: each command tries the primary index and mirrors in order, sticks with the first location that provides a valid root `index.json`, and resolves relative artifact URLs against that location. `--offline` likewise picks the first location with a valid cached root. Each location uses its own host token.
+
+Private sources use host-keyed bearer tokens: set `SEIKO_TOKEN_<HOST>` where ASCII letters and digits are uppercased and every other UTF-8 byte is written as `_XX`, for example `SEIKO_TOKEN_PACKAGES_2EEXAMPLE_2ECOM` for `packages.example.com`. Tokens are only sent over HTTPS to the index host or to hosts listed in the source's `tokenHosts`; project configuration cannot name an arbitrary environment variable.
+
+### Downloads, cache, and offline
+
+Downloads use a global HTTP request budget (`--jobs`, default 4), retries with backoff, Range chunking for large artifacts, `--proxy`, and cross-process resume from `<store>/.partial`. Index metadata is cached under `<store>/.metadata` for offline use.
+
+Every selected version is cross-checked against other sources for conflicting digests of artifacts with equal conditions — except `origin` entries, whose bytes the user chose, so they carry no index cross-check.
+
+### Store and deployment
+
+- `sk sync` reads each artifact by its bytes as tar (plain, or compressed with deflate, zlib, gzip, or Brotli) or zip (Stored, Deflate, or Deflate64), extracts it into the content-addressed store, and deploys files into the install root.
 - Payload files are deployed by reflink when the filesystem supports it (APFS, btrfs, XFS), otherwise by hardlink on the same volume, otherwise by copy. The store records a SHA-256 for every file, so a corrupt cached artifact is downloaded again and `sk cache verify` checks the payload too. Hardlinked payload files must not be edited in place; editing them also edits the store.
 - Unix modes are limited to `0000–0777`: setuid, setgid, and sticky bits are rejected by deployment and `sk index verify`. Extraction is capped at 100,000 entries, 1 GiB per entry, and 4 GiB total; artifact inputs are also capped at 4 GiB, whether downloaded or copied from an origin file.
 - Payload paths must be unique ignoring case and Unicode normalization. A deployment that would write both `A.txt`/`a.txt` or NFC/NFD forms of one name is rejected, so roots stay consistent across case-sensitive, case-insensitive, and Unicode-normalizing volumes.
 
+### Output and diagnostics
+
+- `--json` emits a `{schemaVersion, command, data}` envelope for machine use; errors use the same envelope with an error code. Exit codes are 0 success, 1 domain error, 2 usage error; a dry-run with blockers still exits 0.
+- `-v/--verbose` adds debug logs and demystified stack traces; `-q/--quiet` suppresses progress and log output. Progress bars appear only on an interactive stdout.
+
 ## MCP server
 
-`seiko-mcp` exposes the same operations over stdio. It is read-only by default; start it with `--allow-mutations` to register the mutating tools (`sync`, `rollback`, `add`, `remove`, `update`, source/config/cache changes). Every mutating call still takes an explicit `root` argument. `--root <path>` sets the default install root; it defaults to the current directory.
+`seiko-mcp` exposes the same operations over stdio with full CLI parity. It is read-only by default; start it with `--allow-mutations` to register the mutating tools (`sync`, `rollback`, `add`, `remove`, `update`, source/config/cache changes). Mutation tools accept `dryRun`, `offline`, `adopt`, and `force`. Every mutating call takes an explicit `root` argument; `--root <path>` sets the default install root and defaults to the current directory. `--allowed-root` and `--allowed-store` optionally restrict mutation paths, and `--audit-log <path>` appends one JSON line per call (tool, root, arguments, outcome, truncated result) without credentials.
 
 Claude Code:
 
@@ -87,7 +150,7 @@ Claude Desktop (`claude_desktop_config.json`):
 }
 ```
 
-Add `"--allow-mutations"` to `args` to enable mutation tools. `--audit-log <path>` writes one JSON line per call (tool, root, arguments, outcome, truncated result). `seiko-mcp --help` lists the options and `seiko-mcp --version` prints the build.
+Add `"--allow-mutations"` to `args` to enable mutation tools. `seiko-mcp --help` lists the options and `seiko-mcp --version` prints the build.
 
 ## Official index
 
