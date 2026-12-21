@@ -1243,6 +1243,51 @@ public sealed class MirrorTests
         Assert.False(offline.CatalogPresent);
     }
 
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("invalid")]
+    public void Search_StaysOnSelectedLocationWhenCatalogIsMissingOrInvalid(string catalogState)
+    {
+        using var fixture = HelloFixture();
+        var primaryRoot = Path.Combine(fixture.Root, "primary");
+        var mirrorRoot = Path.Combine(fixture.Root, "mirror");
+        CopyDirectory(fixture.SourceDirectory, primaryRoot);
+        CopyDirectory(fixture.SourceDirectory, mirrorRoot);
+        var primaryCatalog = Path.Combine(primaryRoot, "catalog.json");
+        if (catalogState == "missing")
+        {
+            File.Delete(primaryCatalog);
+        }
+        else
+        {
+            File.WriteAllText(primaryCatalog, "{ not json");
+        }
+
+        using var primary = new TestHttpServer(primaryRoot);
+        using var mirror = new TestHttpServer(mirrorRoot);
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    primary.BaseUrl + "index.json",
+                    [mirror.BaseUrl + "index.json"]
+                ),
+            ]
+        );
+
+        var results = new SeikoClient().Search(
+            fixture.Root,
+            "hello",
+            storeRoot: fixture.StoreDirectory
+        );
+
+        Assert.Equal("hello", Assert.Single(results).Name);
+        Assert.Contains(primary.Requests, request => request.Path == "/catalog.json");
+        Assert.Contains(primary.Requests, request => request.Path == "/sei/hello.json");
+        Assert.Empty(mirror.Requests);
+    }
+
     [Fact]
     public void Mcp_RejectsEmptyMirrorAndMatchesCliSourceListShape()
     {
