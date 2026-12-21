@@ -1759,6 +1759,37 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public async Task HttpSource_CatalogWaitsForHttpSlotBeforeFetching()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        using var cancellation = new CancellationTokenSource();
+        using var session = new DownloadSession(1, cancellation.Token);
+        using var source = new HttpSource(
+            new SourceConfig { Id = "src", Index = server.BaseUrl + "index.json" },
+            proxy: null,
+            session,
+            metadataRoot: null,
+            offline: false
+        );
+
+        Assert.True(session.HttpSlots.Wait(TimeSpan.Zero));
+        try
+        {
+            cancellation.CancelAfter(200);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                Task.Run(() => source.Catalog)
+            );
+        }
+        finally
+        {
+            session.HttpSlots.Release();
+        }
+
+        Assert.DoesNotContain(server.Requests, request => request.Path == "/catalog.json");
+    }
+
+    [Fact]
     public void SourceAdd_CleansUpTempConfigWhenReplaceFails()
     {
         if (!OperatingSystem.IsWindows())

@@ -1036,23 +1036,35 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 return cachePath is null ? null : CatalogFile.TryRead(cachePath);
             }
 
-            using var response = SendWithRetryAsync(
-                    () => NewRequest(HttpMethod.Get, uri),
-                    "source",
-                    $"GET {SafeUri(uri)}",
-                    _session.CancellationToken
-                )
-                .GetAwaiter()
-                .GetResult();
-            if (!response.IsSuccessStatusCode)
+            _session.HttpSlots.Wait(_session.CancellationToken);
+            SeiCatalog? catalog;
+            try
             {
-                return null;
+                using var response = SendWithRetryAsync(
+                        () => NewRequest(HttpMethod.Get, uri),
+                        "source",
+                        $"GET {SafeUri(uri)}",
+                        _session.CancellationToken
+                    )
+                    .GetAwaiter()
+                    .GetResult();
+                if (!response.IsSuccessStatusCode)
+                {
+                    return null;
+                }
+
+                catalog = JsonSerializer.Deserialize(
+                    ReadAllBytesAsync(response, _session.CancellationToken)
+                        .GetAwaiter()
+                        .GetResult(),
+                    SeikoJsonContext.Default.SeiCatalog
+                );
+            }
+            finally
+            {
+                _session.HttpSlots.Release();
             }
 
-            var catalog = JsonSerializer.Deserialize(
-                ReadAllBytesAsync(response, _session.CancellationToken).GetAwaiter().GetResult(),
-                SeikoJsonContext.Default.SeiCatalog
-            );
             if (!CatalogFile.IsValid(catalog))
             {
                 return null;
