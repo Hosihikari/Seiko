@@ -843,6 +843,66 @@ public sealed class MirrorTests
         Assert.Contains("also-missing/index.json", sourceError.Message);
     }
 
+    [Fact]
+    public void Config_TrimsPrimaryAndMirrorHttpAddresses()
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    " http://127.0.0.1/a ",
+                    [" https://mirror.example.invalid/b "]
+                ),
+            ]
+        );
+
+        var source = Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
+
+        Assert.Equal("http://127.0.0.1/a", source.Index);
+        Assert.Equal(["https://mirror.example.invalid/b"], source.Mirrors);
+    }
+
+    [Theory]
+    [InlineData("http://@127.0.0.1/a")]
+    [InlineData(" http://u:p@127.0.0.1/a?token=SECRET")]
+    public void Config_RejectsUserInfoIncludingEmptyDelimiterAndLeadingSpace(string index)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index)]);
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("userinfo", error.Message);
+        Assert.DoesNotContain("u:p", error.Message);
+        Assert.DoesNotContain("SECRET", error.Message);
+    }
+
+    [Fact]
+    public void SourceAdd_TrimsPrimaryAndRejectsUserInfoWithoutWriting()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "remote", "  https://example.invalid/index.json  ");
+        var source = Assert.Single(client.ListSources(fixture.Root), item => item.Id == "remote");
+        Assert.Equal("https://example.invalid/index.json", source.Index);
+
+        var before = File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf"));
+        var error = Assert.Throws<SeikoException>(() =>
+            client.SourceAdd(fixture.Root, "bad", " http://u:p@127.0.0.1/a?token=SECRET")
+        );
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("userinfo", error.Message);
+        Assert.DoesNotContain("u:p", error.Message);
+        Assert.DoesNotContain("SECRET", error.Message);
+        Assert.Equal(before, File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf")));
+    }
+
     [Theory]
     [InlineData("mirrors = \"https://user:pass@127.0.0.1/b\"")]
     [InlineData("mirrors = { k = \"http://127.0.0.1/b\" }")]
@@ -892,7 +952,6 @@ public sealed class MirrorTests
 
     [Theory]
     [InlineData("ftp://u:pass@127.0.0.1/a?key=SECRET")]
-    [InlineData(" http://u:pass@127.0.0.1/a?key=SECRET")]
     [InlineData("//u:pass@127.0.0.1/a?key=SECRET")]
     public void SourceStatus_RedactsCredentialsInLocalAndInvalidAddressErrors(string indexPath)
     {

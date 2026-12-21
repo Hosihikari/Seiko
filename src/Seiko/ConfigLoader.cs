@@ -71,7 +71,7 @@ public static class ConfigLoader
         foreach (var child in configuration.GetSection("sources").GetChildren())
         {
             var id = child["id"];
-            var index = child["index"];
+            var index = child["index"]?.Trim();
             if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(index))
             {
                 throw new SeikoException($"{path}: each source needs id and index", "config");

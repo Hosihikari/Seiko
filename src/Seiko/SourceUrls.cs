@@ -17,9 +17,12 @@ internal static class SourceUrls
         InvalidIndex,
     }
 
-    public static bool IsHttp(string value) =>
-        value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-        || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+    public static bool IsHttp(string value)
+    {
+        var trimmed = value.Trim();
+        return trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+    }
 
     internal static bool IsLocationFailure(Exception ex) =>
         ex is SeikoException or JsonException or IOException or InvalidDataException;
@@ -28,19 +31,20 @@ internal static class SourceUrls
     {
         uri = null;
         reason = null;
-        if (value is null || !Urls.TryGetHttp(value, out var parsed))
+        var trimmed = value?.Trim();
+        if (trimmed is null || !Urls.TryGetHttp(trimmed, out var parsed))
         {
             reason = "must be an absolute http(s) URL with a host";
             return false;
         }
 
-        if (parsed!.UserInfo.Length > 0)
+        if (parsed!.UserInfo.Length > 0 || AuthorityContainsAt(trimmed))
         {
             reason = "must not contain userinfo";
             return false;
         }
 
-        if (parsed.Fragment.Length > 0 || value.Contains('#'))
+        if (parsed.Fragment.Length > 0 || trimmed.Contains('#'))
         {
             reason = "must not contain a fragment";
             return false;
@@ -48,6 +52,24 @@ internal static class SourceUrls
 
         uri = parsed;
         return true;
+    }
+
+    private static bool AuthorityContainsAt(string value)
+    {
+        var schemeEnd = value.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd < 0)
+        {
+            return false;
+        }
+
+        var authorityStart = schemeEnd + 3;
+        var authorityEnd = value.IndexOfAny(['/', '?', '#'], authorityStart);
+        if (authorityEnd < 0)
+        {
+            authorityEnd = value.Length;
+        }
+
+        return value.AsSpan(authorityStart, authorityEnd - authorityStart).Contains('@');
     }
 
     public static bool TryParseHttp(string? value, out Uri? uri) =>
@@ -115,10 +137,10 @@ internal static class SourceUrls
             );
         }
 
-        var locations = new List<Uri> { new(source.Index, UriKind.Absolute) };
+        var locations = new List<Uri> { new(source.Index.Trim(), UriKind.Absolute) };
         foreach (var mirror in source.Mirrors ?? [])
         {
-            locations.Add(new Uri(mirror, UriKind.Absolute));
+            locations.Add(new Uri(mirror.Trim(), UriKind.Absolute));
         }
 
         return locations;
