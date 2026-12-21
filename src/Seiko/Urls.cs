@@ -110,67 +110,37 @@ internal static class Urls
 
     // Last resort for a URL the parser rejected: drop query, fragment and
     // userinfo textually so credentials are gone even when malformed scheme
-    // separators defeat the URI parser. The authority starts after any
-    // optional scheme-like prefix and its separator run, so this does not
-    // depend on enumerating individual malformed slash spellings.
+    // separators defeat the URI parser. Every non-empty segment ending at `@`
+    // after a separator is treated as userinfo; this rule is independent of
+    // scheme or slash spellings.
     private static string StripTextually(string candidate)
     {
         var cut = candidate.IndexOfAny(['?', '#']);
         var visible = cut < 0 ? candidate : candidate[..cut];
-        var authorityStart = FindAuthorityStart(visible);
-        var authorityEnd = visible.IndexOfAny(['/', '\\'], authorityStart);
-        if (authorityEnd < 0)
+        var search = 0;
+        while (true)
         {
-            authorityEnd = visible.Length;
-        }
-
-        if (authorityEnd > authorityStart)
-        {
-            var authority = visible[authorityStart..authorityEnd];
-            var at = authority.LastIndexOf('@');
-            if (at > 0)
+            var at = visible.IndexOf('@', search);
+            if (at < 0)
             {
-                visible =
-                    visible[..authorityStart] + authority[(at + 1)..] + visible[authorityEnd..];
-            }
-        }
-
-        return visible;
-    }
-
-    private static int FindAuthorityStart(string visible)
-    {
-        var index = 0;
-        if (visible.Length > 0 && char.IsAsciiLetter(visible[0]))
-        {
-            while (
-                index < visible.Length
-                && (
-                    char.IsAsciiLetterOrDigit(visible[index])
-                    || visible[index] is '+' or '-' or '.'
-                )
-            )
-            {
-                index++;
+                return visible;
             }
 
-            if (index < visible.Length && visible[index] == ':')
+            var start = at;
+            while (start > 0 && !IsAuthorityBoundary(visible[start - 1]))
             {
-                index++;
+                start--;
             }
-        }
 
-        if (index >= visible.Length || !IsAuthorityBoundary(visible[index]))
-        {
-            return 0;
-        }
+            if (start == at)
+            {
+                search = at + 1;
+                continue;
+            }
 
-        while (index < visible.Length && IsAuthorityBoundary(visible[index]))
-        {
-            index++;
+            visible = visible[..start] + visible[(at + 1)..];
+            search = start;
         }
-
-        return index;
     }
 
     private static bool IsAuthorityBoundary(char value) =>
@@ -193,6 +163,15 @@ internal static class Urls
         if (IsDrivePath(trimmed) || trimmed.StartsWith("\\\\", StringComparison.Ordinal))
         {
             return value;
+        }
+
+        if (
+            trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+            && Uri.TryCreate(trimmed, UriKind.Absolute, out var fileUri)
+            && fileUri.IsFile
+        )
+        {
+            return Redact(fileUri);
         }
 
         if (

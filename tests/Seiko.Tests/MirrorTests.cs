@@ -2464,6 +2464,7 @@ public sealed class MirrorTests
     [InlineData("https//user:PASS@127.0.0.1/b?key=SEC", "https//127.0.0.1/b")]
     [InlineData("https:/\\/user:PASS@127.0.0.1/b?key=SEC", "https:/\\/127.0.0.1/b")]
     [InlineData("http:/ /user:PASS@127.0.0.1/a?sig=SEC", "http:/ /127.0.0.1/a")]
+    [InlineData("/prefix/user:PASS@127.0.0.1/b?key=SEC", "/prefix/127.0.0.1/b")]
     public void Config_RedactsMalformedSchemeMirrorAddresses(string mirror, string redacted)
     {
         using var fixture = new Fixture();
