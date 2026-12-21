@@ -1369,6 +1369,8 @@ public sealed class MirrorTests
     [InlineData("mirrors = \"https://user:pass@127.0.0.1/b\"")]
     [InlineData("mirrors = { k = \"http://127.0.0.1/b\" }")]
     [InlineData("mirrors = [1]")]
+    [InlineData("Mirrors = \"bad\"")]
+    [InlineData("Mirrors = { k = \"http://127.0.0.1/b\" }")]
     public void Config_RejectsNonStringArrayMirrors(string mirrorsField)
     {
         using var fixture = new Fixture();
@@ -1389,6 +1391,78 @@ public sealed class MirrorTests
         Assert.Equal("config", error.Code);
         Assert.Contains("mirrors", error.Message);
         Assert.Contains("array of strings", error.Message);
+    }
+
+    [Fact]
+    public void Config_ValidatesMirrorsInObjectSourcesAndUppercaseField()
+    {
+        using var fixture = new Fixture();
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+
+        void Write(string sources)
+        {
+            File.WriteAllText(
+                configPath,
+                $$"""
+                schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+                {{sources}}
+                rid = "win-x64"
+                sei = []
+                """
+            );
+        }
+
+        Write(
+            """
+            sources = {
+              one = {
+                id = "src"
+                index = "http://127.0.0.1/a"
+                mirrors = "bad"
+              }
+            }
+            """
+        );
+        var badShape = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+        Assert.Equal("config", badShape.Code);
+        Assert.Contains("mirrors", badShape.Message);
+        Assert.Contains("array of strings", badShape.Message);
+
+        Write(
+            """
+            sources = {
+              one = {
+                id = "local"
+                index = "source/index.json"
+                Mirrors = []
+              }
+            }
+            """
+        );
+        var objectLocal = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+        Assert.Equal("config", objectLocal.Code);
+        Assert.Contains("mirrors", objectLocal.Message);
+
+        Write(
+            """
+            sources = [
+              { id = "local", index = "source/index.json", Mirrors = [] }
+            ]
+            """
+        );
+        var arrayLocal = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+        Assert.Equal("config", arrayLocal.Code);
+        Assert.Contains("mirrors", arrayLocal.Message);
+
+        Write(
+            """
+            sources = [
+              { id = "src", index = "http://127.0.0.1/a", Mirrors = [ " http://127.0.0.1/b " ] }
+            ]
+            """
+        );
+        var source = Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
+        Assert.Equal(["http://127.0.0.1/b"], source.Mirrors);
     }
 
     [Fact]
