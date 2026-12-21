@@ -1728,6 +1728,24 @@ public sealed class MirrorTests
     }
 
     [Theory]
+    [InlineData("https:/user:PASS@127.0.0.1/b?key=SEC", "https:/127.0.0.1/b")]
+    [InlineData("///user:PASS@127.0.0.1/b?key=SEC", "///127.0.0.1/b")]
+    [InlineData("https:///user:PASS@127.0.0.1/b?key=SEC", "https:///127.0.0.1/b")]
+    [InlineData("https:/user:PASS@127.0.0.1/b", "https:/127.0.0.1/b")]
+    public void Config_RedactsMalformedSchemeMirrorAddresses(string mirror, string redacted)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a", [mirror])]);
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains(redacted, error.Message);
+        Assert.DoesNotContain("PASS", error.Message);
+        Assert.DoesNotContain("key=SEC", error.Message);
+    }
+
+    [Theory]
     [InlineData("u:pass@127.0.0.1/a?key=SECRET", "127.0.0.1/a")]
     [InlineData("127.0.0.1/a?sig=ABC", "127.0.0.1/a")]
     [InlineData("//u:pass@127.0.0.1/path://test?q=SECRET", "//127.0.0.1/path://test")]

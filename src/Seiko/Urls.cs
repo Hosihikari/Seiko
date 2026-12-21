@@ -115,16 +115,33 @@ internal static class Urls
         var cut = candidate.IndexOfAny(['?', '#']);
         var visible = cut < 0 ? candidate : candidate[..cut];
         // A leading `//` introduces the authority before any later `://`
-        // inside the path, so check it first.
+        // inside the path, so check it first. Malformed scheme separators such
+        // as `scheme:/` and `scheme:///` still bound the authority after the
+        // scheme's colon and slash run.
         int authorityStart;
         if (visible.StartsWith("//", StringComparison.Ordinal))
         {
-            authorityStart = 2;
+            authorityStart = 0;
+            while (authorityStart < visible.Length && visible[authorityStart] == '/')
+            {
+                authorityStart++;
+            }
+        }
+        else if (TryGetSchemeAndSlashes(visible, out var colon, out var slashCount))
+        {
+            var slashStart = colon + 1;
+            var skip = string.Equals(
+                visible[..colon],
+                "file",
+                StringComparison.OrdinalIgnoreCase
+            )
+                ? Math.Min(slashCount, 2)
+                : slashCount;
+            authorityStart = slashStart + skip;
         }
         else
         {
-            var scheme = SchemeDelimiterIndex(visible);
-            authorityStart = scheme >= 0 ? scheme + 3 : 0;
+            authorityStart = 0;
         }
 
         var authorityEnd = visible.IndexOf('/', authorityStart);
@@ -153,14 +170,9 @@ internal static class Urls
     public static string RedactAddress(string value)
     {
         var trimmed = value.Trim();
-        if (
-            (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                || trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            && Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
-            && !string.IsNullOrEmpty(uri.Host)
-        )
+        if (TryRedactHttp(trimmed, out var redacted))
         {
-            return Redact(uri);
+            return redacted;
         }
 
         if (
@@ -174,6 +186,63 @@ internal static class Urls
         }
 
         return value;
+    }
+
+    // Validation errors describe arbitrary configured addresses, even when
+    // the input is not a syntactically valid URL at all.
+    public static string RedactUrlAddress(string value)
+    {
+        var trimmed = value.Trim();
+        return TryRedactHttp(trimmed, out var redacted) ? redacted : StripTextually(trimmed);
+    }
+
+    private static bool TryRedactHttp(string value, out string redacted)
+    {
+        if (
+            (
+                value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            )
+            && Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            && !string.IsNullOrEmpty(uri.Host)
+        )
+        {
+            redacted = Redact(uri);
+            return true;
+        }
+
+        redacted = "";
+        return false;
+    }
+
+    // A scheme delimiter only counts at the start of the text, not inside a
+    // path that happens to contain `://`. Malformed separators with one or
+    // more slashes still delimit an authority for redaction purposes.
+    private static bool TryGetSchemeAndSlashes(string value, out int colon, out int slashCount)
+    {
+        colon = value.IndexOf(':');
+        slashCount = 0;
+        if (colon <= 0 || colon >= value.Length - 1 || !char.IsAsciiLetter(value[0]))
+        {
+            return false;
+        }
+
+        for (var i = 1; i < colon; i++)
+        {
+            var c = value[i];
+            if (!char.IsAsciiLetterOrDigit(c) && c is not ('+' or '-' or '.'))
+            {
+                return false;
+            }
+        }
+
+        var slashStart = colon + 1;
+        while (slashStart + slashCount < value.Length && value[slashStart + slashCount] == '/')
+        {
+            slashCount++;
+        }
+
+        return slashCount > 0;
     }
 
     // A scheme delimiter only counts at the start of the text, not inside a

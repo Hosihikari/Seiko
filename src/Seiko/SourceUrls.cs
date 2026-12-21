@@ -265,7 +265,7 @@ internal static class SourceUrls
         }
     }
 
-    private static string RedactedAddress(string value) => Urls.RedactAddress(value);
+    private static string RedactedAddress(string value) => Urls.RedactUrlAddress(value);
 
     private static SeikoException Fail(SourceConfig source, string? context, string detail) =>
         new(
