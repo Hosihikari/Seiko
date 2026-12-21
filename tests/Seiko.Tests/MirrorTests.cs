@@ -1431,12 +1431,15 @@ public sealed class MirrorTests
     {
         using var fixture = new Fixture();
         fixture.WriteConfig("win-x64");
-        var spaced = Path.Combine(fixture.Root, " dir");
-        Directory.CreateDirectory(spaced);
-        File.Copy(
-            Path.Combine(fixture.SourceDirectory, "index.json"),
-            Path.Combine(spaced, "index.json")
-        );
+        foreach (var directoryName in new[] { " dir", "dir" })
+        {
+            var directory = Path.Combine(fixture.Root, directoryName);
+            Directory.CreateDirectory(directory);
+            File.Copy(
+                Path.Combine(fixture.SourceDirectory, "index.json"),
+                Path.Combine(directory, "index.json")
+            );
+        }
         var client = new SeikoClient();
 
         client.SourceAdd(fixture.Root, "spaced", " dir/index.json");
