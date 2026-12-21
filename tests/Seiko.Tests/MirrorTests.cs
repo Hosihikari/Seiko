@@ -1927,14 +1927,9 @@ public sealed class MirrorTests
         Assert.DoesNotContain(server.Requests, request => request.Path == "/catalog.json");
     }
 
-    [Fact]
+    [WindowsFact]
     public void SourceAdd_CleansUpTempConfigWhenReplaceFails()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         using var fixture = new Fixture();
         fixture.WriteConfig("win-x64");
         var configPath = Path.Combine(fixture.Root, "seiko.conf");
