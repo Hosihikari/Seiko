@@ -1262,6 +1262,9 @@ public sealed class MirrorTests
     [InlineData("@team/index.json")]
     [InlineData("pkg#1/index.json")]
     [InlineData("dir/pkg#1/index.json")]
+    [InlineData("pkg@v1.2/index.json")]
+    [InlineData("alice@example.org/index.json")]
+    [InlineData("a@localhost/index.json")]
     public void SourceStatus_PreservesLocalPathAtAndHashCharacters(string configured)
     {
         using var fixture = new Fixture();

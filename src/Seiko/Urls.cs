@@ -110,37 +110,67 @@ internal static class Urls
 
     // Last resort for a URL the parser rejected: drop query, fragment and
     // userinfo textually so credentials are gone even when malformed scheme
-    // separators defeat the URI parser. Any non-empty segment ending at `@`
-    // after a slash, backslash, or whitespace is treated as userinfo; this
-    // rule does not depend on enumerating scheme or slash spellings.
+    // separators defeat the URI parser. The authority starts after any
+    // optional scheme-like prefix and its separator run, so this does not
+    // depend on enumerating individual malformed slash spellings.
     private static string StripTextually(string candidate)
     {
         var cut = candidate.IndexOfAny(['?', '#']);
         var visible = cut < 0 ? candidate : candidate[..cut];
-        var search = 0;
-        while (true)
+        var authorityStart = FindAuthorityStart(visible);
+        var authorityEnd = visible.IndexOfAny(['/', '\\'], authorityStart);
+        if (authorityEnd < 0)
         {
-            var at = visible.IndexOf('@', search);
-            if (at < 0)
-            {
-                return visible;
-            }
-
-            var start = at;
-            while (start > 0 && !IsAuthorityBoundary(visible[start - 1]))
-            {
-                start--;
-            }
-
-            if (start == at)
-            {
-                search = at + 1;
-                continue;
-            }
-
-            visible = visible[..start] + visible[(at + 1)..];
-            search = start;
+            authorityEnd = visible.Length;
         }
+
+        if (authorityEnd > authorityStart)
+        {
+            var authority = visible[authorityStart..authorityEnd];
+            var at = authority.LastIndexOf('@');
+            if (at > 0)
+            {
+                visible =
+                    visible[..authorityStart] + authority[(at + 1)..] + visible[authorityEnd..];
+            }
+        }
+
+        return visible;
+    }
+
+    private static int FindAuthorityStart(string visible)
+    {
+        var index = 0;
+        if (visible.Length > 0 && char.IsAsciiLetter(visible[0]))
+        {
+            while (
+                index < visible.Length
+                && (
+                    char.IsAsciiLetterOrDigit(visible[index])
+                    || visible[index] is '+' or '-' or '.'
+                )
+            )
+            {
+                index++;
+            }
+
+            if (index < visible.Length && visible[index] == ':')
+            {
+                index++;
+            }
+        }
+
+        if (index >= visible.Length || !IsAuthorityBoundary(visible[index]))
+        {
+            return 0;
+        }
+
+        while (index < visible.Length && IsAuthorityBoundary(visible[index]))
+        {
+            index++;
+        }
+
+        return index;
     }
 
     private static bool IsAuthorityBoundary(char value) =>
@@ -149,7 +179,9 @@ internal static class Urls
     // Configured local source addresses can be file URLs, protocol-relative
     // URLs, or ordinary paths. Strip userinfo, query and fragment from URL
     // forms while leaving local paths, including leading spaces and path names
-    // containing `@` or `#`, untouched.
+    // containing `@` or `#`, untouched. A plain path only carries schemeless
+    // userinfo when a colon precedes its `@`; dots and host-like names after
+    // `@` are ordinary directory names.
     public static string RedactAddress(string value)
     {
         var trimmed = value.Trim();
@@ -158,7 +190,7 @@ internal static class Urls
             return redacted;
         }
 
-        if (IsDrivePath(trimmed))
+        if (IsDrivePath(trimmed) || trimmed.StartsWith("\\\\", StringComparison.Ordinal))
         {
             return value;
         }
@@ -167,21 +199,18 @@ internal static class Urls
             trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith("//", StringComparison.Ordinal)
             || TryGetSchemeAndSlashes(trimmed, out _, out _)
-            || trimmed.Contains('?')
         )
         {
             return StripTextually(trimmed);
         }
 
-        var authorityEnd = trimmed.IndexOfAny(['/', '\\']);
-        if (authorityEnd < 0)
+        if (trimmed.Contains('?'))
         {
-            authorityEnd = trimmed.Length;
+            var path = trimmed[..trimmed.IndexOf('?')];
+            return HasSchemelessUserInfo(path) ? StripTextually(trimmed) : path;
         }
 
-        var authority = trimmed[..authorityEnd];
-        var at = authority.LastIndexOf('@');
-        if (at > 0 && IsHostLike(authority[..at], authority[(at + 1)..]))
+        if (HasSchemelessUserInfo(trimmed))
         {
             return StripTextually(trimmed);
         }
@@ -189,14 +218,18 @@ internal static class Urls
         return value;
     }
 
-    // Local paths such as `pkg@v1/index.json` and `@team/index.json` look
-    // superficially like userinfo; only treat the prefix as credentials when
-    // it has URL-like shape.
-    private static bool IsHostLike(string userInfo, string host) =>
-        userInfo.Contains(':')
-        || host.Contains('.')
-        || host.Contains(':')
-        || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase);
+    private static bool HasSchemelessUserInfo(string value)
+    {
+        var authorityEnd = value.IndexOfAny(['/', '\\']);
+        if (authorityEnd < 0)
+        {
+            authorityEnd = value.Length;
+        }
+
+        var authority = value[..authorityEnd];
+        var at = authority.LastIndexOf('@');
+        return at > 0 && authority[..at].Contains(':');
+    }
 
     private static bool IsDrivePath(string value) =>
         value.Length >= 3
