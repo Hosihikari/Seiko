@@ -1599,9 +1599,16 @@ public sealed class MirrorTests
         fixture.WriteConfig("win-x64");
         var configPath = Path.Combine(fixture.Root, "seiko.conf");
         var before = File.ReadAllText(configPath);
-        using (new FileStream(configPath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+        using (
+            new FileStream(
+                configPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite
+            )
+        )
         {
-            Assert.ThrowsAny<Exception>(() =>
+            var error = Record.Exception(() =>
                 new SeikoClient().SourceAdd(
                     fixture.Root,
                     "remote",
@@ -1609,6 +1616,7 @@ public sealed class MirrorTests
                     mirrors: ["https://mirror.example.invalid/index.json?key=SECRET"]
                 )
             );
+            Assert.True(error is IOException or UnauthorizedAccessException);
         }
 
         Assert.Equal(before, File.ReadAllText(configPath));
