@@ -2200,7 +2200,12 @@ public sealed class MirrorTests
         var nestedList = FieldHocon(metaObject!, nestedKey);
         Assert.NotNull(nestedList);
         Assert.True(nestedList!.TryGetArray(out var nestedItems));
-        Assert.Equal(2, nestedItems.Count);
+        Assert.Equal(
+            ["a", "b"],
+            nestedItems
+                .Select(item => item.TryGetString(out var text) ? text ?? "" : "")
+                .ToArray()
+        );
         var deep = FieldHocon(metaObject!, "deep");
         Assert.NotNull(deep);
         Assert.True(deep!.TryGetObject(out var deepObject));
@@ -2331,7 +2336,62 @@ public sealed class MirrorTests
         var tags = FieldHocon(extraObject!, "tags");
         Assert.NotNull(tags);
         Assert.True(tags!.TryGetArray(out var tagItems));
-        Assert.Equal(2, tagItems.Count);
+        Assert.Equal(
+            ["a", "b"],
+            tagItems
+                .Select(item => item.TryGetString(out var text) ? text ?? "" : "")
+                .ToArray()
+        );
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesUneditedDeclarationsAndSubstitutionsVerbatim()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_TEST_PROBE_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "DUMMY-ONLY");
+        try
+        {
+            var configPath = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                configPath,
+                $$"""
+                # top comment
+                schemaVersion = 2
+                base = hello
+                meta = {
+                  # nested comment
+                  url = ${base}
+                  test = ${?{{variable}}}
+                  optional = ${?SK_MISSING}
+                }
+                sources = [{ id = "x", index = "http://127.0.0.1/a" }]
+                rid = "win-x64" # trailing comment
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            Assert.Null(
+                Record.Exception(() => client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y"))
+            );
+
+            var text = File.ReadAllText(configPath);
+            Assert.Contains("# top comment", text);
+            Assert.Contains("# nested comment", text);
+            Assert.Contains("base = hello", text);
+            Assert.Contains("url = ${base}", text);
+            Assert.Contains($"test = ${{?{variable}}}", text);
+            Assert.Contains("optional = ${?SK_MISSING}", text);
+            Assert.Contains("rid = \"win-x64\" # trailing comment", text);
+            Assert.DoesNotContain("DUMMY-ONLY", text);
+            Assert.Contains("sources = [", text);
+            Assert.Equal(["x", "y"], client.ListSources(fixture.Root).Select(s => s.Id).ToArray());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
     }
 
     private static int CountTopLevelFields(string text, string name) =>

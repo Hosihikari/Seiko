@@ -72,8 +72,7 @@ public static class ConfigWriter
             throw new SeikoException($"missing {path}; run `sk init`", "config");
         }
 
-        var text = File.ReadAllText(path)
-            .Replace("\r\n", "\n", StringComparison.Ordinal);
+        var text = File.ReadAllText(path);
         try
         {
             return (text, HoconConfig.Parse(text));
@@ -96,79 +95,145 @@ public static class ConfigWriter
         WriteText(root, output);
     }
 
-    // Re-render from the parsed HOCON model so top-level fields are recognized
-    // regardless of `:`/`=` separators, quoted keys, inline layout, or array
-    // versus object containers. All fields matching an edited section
-    // (case-insensitively) collapse into one generated block.
+    // Replace only the edited top-level declarations in the original source
+    // text. Every other declaration, comment, substitution, environment
+    // reference and layout detail stays byte for byte as the user wrote it.
     private static string RenderEdited(
         string original,
         HoconRoot parsed,
         IReadOnlyList<SectionEdit> edits
     )
     {
-        var editsByName = new Dictionary<string, SectionEdit>(StringComparer.OrdinalIgnoreCase);
+        List<HoconFieldSpan> fields;
+        try
+        {
+            fields = HoconText.TopLevelFields(original);
+        }
+        catch (Exception ex)
+        {
+            throw new SeikoException(
+                $"cannot safely edit seiko.conf ({ex.Message})",
+                "config",
+                ex
+            );
+        }
+
+        var newline = original.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var replacements = new List<(int Start, int End, string Text)>();
+        var appended = new List<string>();
+        var emitted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var edit in edits)
         {
-            editsByName[edit.Name] = edit;
-        }
-
-        var emitted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var output = new List<string>();
-        var prefix = LeadingComments(original);
-        if (prefix.Count > 0)
-        {
-            output.AddRange(prefix);
-            output.Add("");
-        }
-
-        foreach (var pair in parsed.AsEnumerable())
-        {
-            if (editsByName.TryGetValue(pair.Key, out var edit))
+            if (!emitted.Add(edit.Name))
             {
-                if (emitted.Add(edit.Name) && edit.Block is not null)
+                continue;
+            }
+
+            var matches = fields
+                .Where(field =>
+                    string.Equals(field.Key, edit.Name, StringComparison.OrdinalIgnoreCase)
+                )
+                .ToList();
+            if (matches.Count == 0)
+            {
+                if (edit.Block is not null)
                 {
-                    output.AddRange(edit.Block.Split('\n'));
+                    appended.Add(edit.Block.Replace("\n", newline, StringComparison.Ordinal));
                 }
 
                 continue;
             }
 
-            output.Add(HoconConfig.RenderField(pair.Key, pair.Value.Value));
-        }
-
-        foreach (var edit in edits)
-        {
-            if (!emitted.Contains(edit.Name) && edit.Block is not null)
+            if (edit.Block is null)
             {
-                output.AddRange(edit.Block.Split('\n'));
-            }
-        }
-
-        return string.Join("\n", output);
-    }
-
-    private static List<string> LeadingComments(string text)
-    {
-        var lines = text.Split('\n');
-        var prefix = new List<string>();
-        foreach (var line in lines)
-        {
-            var trimmed = line.TrimStart();
-            if (trimmed.Length == 0 || trimmed.StartsWith('#') || trimmed.StartsWith("//"))
-            {
-                prefix.Add(line);
+                replacements.AddRange(matches.Select(field => RemovalSpan(original, field)));
                 continue;
             }
 
-            break;
+            var block = edit.Block.Replace("\n", newline, StringComparison.Ordinal);
+            replacements.Add((matches[0].Start, matches[0].End, block));
+            replacements.AddRange(
+                matches.Skip(1).Select(field => RemovalSpan(original, field))
+            );
         }
 
-        while (prefix.Count > 0 && string.IsNullOrWhiteSpace(prefix[^1]))
+        var output = original;
+        foreach (
+            var replacement in replacements
+                .OrderByDescending(item => item.Start)
+                .ThenByDescending(item => item.End)
+        )
         {
-            prefix.RemoveAt(prefix.Count - 1);
+            if (replacement.Start < 0 || replacement.End > output.Length)
+            {
+                continue;
+            }
+
+            output =
+                output[..replacement.Start] + replacement.Text + output[replacement.End..];
         }
 
-        return prefix;
+        if (appended.Count > 0)
+        {
+            if (output.Length > 0 && !output.EndsWith('\n'))
+            {
+                output += newline;
+            }
+
+            output += string.Join(newline, appended);
+        }
+
+        return output;
+    }
+
+    private static (int Start, int End, string Text) RemovalSpan(
+        string text,
+        HoconFieldSpan field
+    )
+    {
+        var start = field.Start;
+        var end = field.End;
+        var lineStart = start == 0 ? 0 : text.LastIndexOf('\n', start - 1) + 1;
+        var lineEnd = text.IndexOf('\n', end);
+        if (lineEnd < 0)
+        {
+            lineEnd = text.Length;
+        }
+
+        if (
+            text[lineStart..start].Trim().Length == 0
+            && text[end..lineEnd].Trim().Length == 0
+        )
+        {
+            start = lineStart;
+            end = lineEnd < text.Length ? lineEnd + 1 : lineEnd;
+            return (start, end, "");
+        }
+
+        var after = end;
+        while (after < text.Length && text[after] is ' ' or '\t')
+        {
+            after++;
+        }
+
+        if (after < text.Length && text[after] == ',')
+        {
+            end = after + 1;
+            return (start, end, "");
+        }
+
+        var before = start - 1;
+        while (before >= 0 && text[before] is ' ' or '\t')
+        {
+            before--;
+        }
+
+        if (before >= 0 && text[before] == ',')
+        {
+            start = before;
+        }
+
+        return (start, end, "");
     }
 
     private static void EnsureSafeEdit(
@@ -230,6 +295,37 @@ public static class ConfigWriter
             .Select(pair => (pair.Key, HoconConfig.RenderValue(pair.Value)))
             .ToList();
         if (!beforeFields.SequenceEqual(afterFields))
+        {
+            throw UnsafeLayout(editNames[0]);
+        }
+
+        // Comparing raw declarations proves the edit did not rewrite an
+        // unedited field's expression into its current evaluated value.
+        List<HoconFieldSpan> beforeSpans;
+        List<HoconFieldSpan> afterSpans;
+        try
+        {
+            beforeSpans = HoconText.TopLevelFields(original);
+            afterSpans = HoconText.TopLevelFields(edited);
+        }
+        catch (Exception ex)
+        {
+            throw new SeikoException(
+                $"cannot safely edit seiko.conf ({ex.Message})",
+                "config",
+                ex
+            );
+        }
+
+        var beforeRaw = beforeSpans
+            .Where(field => !editNames.Contains(field.Key, StringComparer.OrdinalIgnoreCase))
+            .Select(field => (field.Key, field.Raw(original)))
+            .ToList();
+        var afterRaw = afterSpans
+            .Where(field => !editNames.Contains(field.Key, StringComparer.OrdinalIgnoreCase))
+            .Select(field => (field.Key, field.Raw(edited)))
+            .ToList();
+        if (!beforeRaw.SequenceEqual(afterRaw))
         {
             throw UnsafeLayout(editNames[0]);
         }
