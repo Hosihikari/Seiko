@@ -108,61 +108,43 @@ internal static class Urls
         return candidate[..end];
     }
 
-    // Last resort for a URL the parser rejected: drop userinfo, query and
-    // fragment textually so the credential part is gone even then.
+    // Last resort for a URL the parser rejected: drop query, fragment and
+    // userinfo textually so credentials are gone even when malformed scheme
+    // separators defeat the URI parser. Any non-empty segment ending at `@`
+    // after a slash, backslash, or whitespace is treated as userinfo; this
+    // rule does not depend on enumerating scheme or slash spellings.
     private static string StripTextually(string candidate)
     {
         var cut = candidate.IndexOfAny(['?', '#']);
         var visible = cut < 0 ? candidate : candidate[..cut];
-        // A leading `//` introduces the authority before any later `://`
-        // inside the path, so check it first. Malformed scheme separators such
-        // as `scheme:/` and `scheme:///` still bound the authority after the
-        // scheme's colon and slash run.
-        int authorityStart;
-        if (visible.StartsWith("//", StringComparison.Ordinal))
+        var search = 0;
+        while (true)
         {
-            authorityStart = 0;
-            while (authorityStart < visible.Length && visible[authorityStart] == '/')
+            var at = visible.IndexOf('@', search);
+            if (at < 0)
             {
-                authorityStart++;
+                return visible;
             }
-        }
-        else if (TryGetSchemeAndSlashes(visible, out var colon, out var slashCount))
-        {
-            var slashStart = colon + 1;
-            var skip = string.Equals(
-                visible[..colon],
-                "file",
-                StringComparison.OrdinalIgnoreCase
-            )
-                ? Math.Min(slashCount, 2)
-                : slashCount;
-            authorityStart = slashStart + skip;
-        }
-        else
-        {
-            authorityStart = 0;
-        }
 
-        var authorityEnd = visible.IndexOf('/', authorityStart);
-        if (authorityEnd < 0)
-        {
-            authorityEnd = visible.Length;
-        }
-
-        if (authorityEnd > authorityStart)
-        {
-            var authority = visible[authorityStart..authorityEnd];
-            var at = authority.LastIndexOf('@');
-            if (at >= 0)
+            var start = at;
+            while (start > 0 && !IsAuthorityBoundary(visible[start - 1]))
             {
-                visible =
-                    visible[..authorityStart] + authority[(at + 1)..] + visible[authorityEnd..];
+                start--;
             }
-        }
 
-        return visible;
+            if (start == at)
+            {
+                search = at + 1;
+                continue;
+            }
+
+            visible = visible[..start] + visible[(at + 1)..];
+            search = start;
+        }
     }
+
+    private static bool IsAuthorityBoundary(char value) =>
+        value is '/' or '\\' || char.IsWhiteSpace(value);
 
     // Configured local source addresses can be file URLs, protocol-relative
     // URLs, or ordinary paths. Strip userinfo, query and fragment from URL

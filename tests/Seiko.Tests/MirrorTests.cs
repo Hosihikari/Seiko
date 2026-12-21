@@ -2380,7 +2380,11 @@ public sealed class MirrorTests
     [InlineData("mirror/index.json", "mirror/index.json")]
     [InlineData("http:///index.json", "http:///index.json")]
     [InlineData(
-        "https://user:pass@mirror.example/index.json?q=SECRET#frag",
+        "https://mirror.example/index.json#frag",
+        "https://mirror.example/index.json"
+    )]
+    [InlineData(
+        "https://mirror.example/index.json?q=SECRET#frag",
         "https://mirror.example/index.json"
     )]
     public void Config_RejectsEachInvalidMirrorBoundaryWithRedactedAddress(
@@ -2419,6 +2423,10 @@ public sealed class MirrorTests
     [InlineData("///user:PASS@127.0.0.1/b?key=SEC", "///127.0.0.1/b")]
     [InlineData("https:///user:PASS@127.0.0.1/b?key=SEC", "https:///127.0.0.1/b")]
     [InlineData("https:/user:PASS@127.0.0.1/b", "https:/127.0.0.1/b")]
+    [InlineData("/user:PASS@127.0.0.1/b?key=SEC", "/127.0.0.1/b")]
+    [InlineData("https//user:PASS@127.0.0.1/b?key=SEC", "https//127.0.0.1/b")]
+    [InlineData("https:/\\/user:PASS@127.0.0.1/b?key=SEC", "https:/\\/127.0.0.1/b")]
+    [InlineData("http:/ /user:PASS@127.0.0.1/a?sig=SEC", "http:/ /127.0.0.1/a")]
     public void Config_RedactsMalformedSchemeMirrorAddresses(string mirror, string redacted)
     {
         using var fixture = new Fixture();
@@ -2430,6 +2438,7 @@ public sealed class MirrorTests
         Assert.Contains(redacted, error.Message);
         Assert.DoesNotContain("PASS", error.Message);
         Assert.DoesNotContain("key=SEC", error.Message);
+        Assert.DoesNotContain("sig=SEC", error.Message);
     }
 
     [Theory]
