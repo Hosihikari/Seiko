@@ -2228,6 +2228,14 @@ public sealed class SeikoClient
         // would let the next recovery silently undo this command (ADR-0019).
         Deployer.Recover(root, Path.Combine(root, ".seiko"));
         var config = ConfigLoader.Load(root, requireSources: false);
+        if (string.Equals(id, OriginPaths.SourceId, StringComparison.Ordinal))
+        {
+            throw new SeikoException(
+                $"source id '{OriginPaths.SourceId}' is reserved for local files",
+                "config"
+            );
+        }
+
         if (config.Sources.Any(source => string.Equals(source.Id, id, StringComparison.Ordinal)))
         {
             throw new SeikoException($"source '{id}' already exists", "config");

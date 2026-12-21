@@ -930,6 +930,29 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void SourceAdd_RejectsReservedOriginIdWithoutWriting()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var before = File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf"));
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().SourceAdd(
+                fixture.Root,
+                "origin",
+                "http://127.0.0.1/b",
+                mirrors: ["http://127.0.0.1/c", "http://127.0.0.1/d"]
+            )
+        );
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("origin", error.Message);
+        Assert.Contains("reserved", error.Message);
+        Assert.Equal(before, File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf")));
+        Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
+    }
+
+    [Fact]
     public void SourceAdd_RedactsProtocolRelativeMirrorInValidationError()
     {
         using var fixture = new Fixture();
