@@ -381,6 +381,52 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void SourceStatus_ProbesAllTimedOutLocationsIndependently()
+    {
+        using var fixture = HelloFixture();
+        using var primary = new TestHttpServer(fixture.SourceDirectory)
+        {
+            StallBodyPath = "index.json",
+            StallDelay = TimeSpan.FromSeconds(10),
+        };
+        using var mirror = new TestHttpServer(fixture.SourceDirectory)
+        {
+            StallBodyPath = "index.json",
+            StallDelay = TimeSpan.FromSeconds(10),
+        };
+        var primaryUrl = primary.BaseUrl + "index.json";
+        var mirrorUrl = mirror.BaseUrl + "index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primaryUrl, [mirrorUrl])]);
+        var prior = HttpSource.IdleTimeoutOverride;
+        HttpSource.IdleTimeoutOverride = TimeSpan.FromMilliseconds(500);
+        try
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var status = Assert.Single(
+                new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+            );
+            watch.Stop();
+
+            Assert.False(status.Reachable);
+            Assert.Null(status.Selected);
+            Assert.Equal(2, status.Locations.Count);
+            Assert.All(
+                status.Locations,
+                location =>
+                {
+                    Assert.False(location.Reachable);
+                    Assert.Contains(location.Problems, problem => problem.Contains("timed out"));
+                }
+            );
+            Assert.True(watch.Elapsed >= TimeSpan.FromMilliseconds(800));
+        }
+        finally
+        {
+            HttpSource.IdleTimeoutOverride = prior;
+        }
+    }
+
+    [Fact]
     public void HttpSource_AllLocationsFailAggregatesSanitizedUrlsAndReasons()
     {
         using var fixture = HelloFixture();
