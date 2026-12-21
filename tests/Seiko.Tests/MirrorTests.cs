@@ -441,6 +441,7 @@ public sealed class MirrorTests
         );
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
+        var requestsAfterWarmup = server.Requests.Count;
 
         var info = client.Info(
             fixture.Root,
@@ -457,6 +458,7 @@ public sealed class MirrorTests
 
         Assert.Equal("hello", info.Name);
         Assert.Equal(1, replay.SeiInstalled);
+        Assert.Equal(requestsAfterWarmup, server.Requests.Count);
     }
 
     [Fact]
