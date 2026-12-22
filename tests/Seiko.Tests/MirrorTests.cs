@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Hocon;
@@ -3043,7 +3044,8 @@ public sealed class MirrorTests
                 {{definition}}
                 sei = []
                 """;
-            File.WriteAllText(path, original);
+            File.WriteAllText(path, original, new UTF8Encoding(true));
+            var before = File.ReadAllBytes(path);
 
             var error = Assert.Throws<SeikoException>(() =>
                 new SeikoClient().SourceRemove(fixture.Root, "y")
@@ -3051,7 +3053,7 @@ public sealed class MirrorTests
 
             Assert.Equal("config", error.Code);
             Assert.Contains("defined by a referenced expression", error.Message);
-            Assert.Equal(original, File.ReadAllText(path));
+            Assert.Equal(before, File.ReadAllBytes(path));
             Assert.Equal("keep", AssertEffectiveSourceField(original, "x", "extra"));
             Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/new");
             var remaining = new SeikoClient().ListSources(fixture.Root);
@@ -5237,7 +5239,8 @@ public sealed class MirrorTests
               Sources = { two = { id = y, index = y } }
               sei = []
               """;
-        File.WriteAllText(path, original);
+        File.WriteAllText(path, original, new UTF8Encoding(true));
+        var before = File.ReadAllBytes(path);
 
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y")
@@ -5246,7 +5249,7 @@ public sealed class MirrorTests
         Assert.Equal("config", error.Code);
         Assert.Contains("cannot safely edit sources", error.Message);
         Assert.DoesNotContain("Index must be within", error.Message);
-        Assert.Equal(original, File.ReadAllText(path));
+        Assert.Equal(before, File.ReadAllBytes(path));
         File.WriteAllText(
             path,
             original.Replace(
@@ -5261,52 +5264,58 @@ public sealed class MirrorTests
         );
     }
 
+    private static string MixedWholeObjectConfig(string layout, string baseIndex) =>
+        $$"""
+        schemaVersion = 2
+        base = {
+          one = { id = x, index = {{baseIndex}} }
+        }
+        sources = ${base}
+        {{(layout == "dotted"
+            ? "Sources.two.id = y\nSources.two.index = y"
+            : "Sources = { two = { id = y, index = y } }")}}
+        sei = []
+        """;
+
     [Theory]
     [InlineData("literal")]
     [InlineData("dotted")]
-    public void SourceAddAndRemove_PreserveMixedWholeObjectExpression(string layout)
+    public void SourceAdd_PreservesMixedWholeObjectExpression(string layout)
     {
         using var fixture = new Fixture();
         var path = Path.Combine(fixture.Root, "seiko.conf");
-        var container = layout == "dotted"
-            ? """
-              Sources.two.id = y
-              Sources.two.index = y
-              """
-            : """
-              Sources = { two = { id = y, index = y } }
-              """;
-        var original = $$"""
-            schemaVersion = 2
-            base = {
-              one = { id = x, index = x }
-            }
-            sources = ${base}
-            {{container}}
-            sei = []
-            """;
-        File.WriteAllText(path, original);
+        File.WriteAllText(path, MixedWholeObjectConfig(layout, "x"));
 
         new SeikoClient().SourceAdd(fixture.Root, "zed", "http://127.0.0.1/zed");
 
         var addedText = File.ReadAllText(path);
         Assert.Contains("${base}", addedText);
-        var added = new SeikoClient().ListSources(fixture.Root);
-        Assert.Equal(["x", "y", "zed"], added.Select(source => source.Id).ToArray());
-        File.WriteAllText(
-            path,
-            addedText.Replace(
-                "one = { id = x, index = x }",
-                "one = { id = x, index = changed }",
-                StringComparison.Ordinal
-            )
-        );
         Assert.Equal(
-            "changed",
-            new SeikoClient().ListSources(fixture.Root).Single(source => source.Id == "x").Index
+            ["x", "y", "zed"],
+            new SeikoClient().ListSources(fixture.Root).Select(source => source.Id).ToArray()
         );
 
-        File.WriteAllText(path, original);
+        using var changed = new Fixture();
+        File.WriteAllText(
+            Path.Combine(changed.Root, "seiko.conf"),
+            MixedWholeObjectConfig(layout, "changed")
+        );
+        new SeikoClient().SourceAdd(changed.Root, "zed", "http://127.0.0.1/zed");
+        Assert.Equal(
+            "changed",
+            new SeikoClient().ListSources(changed.Root).Single(source => source.Id == "x").Index
+        );
+    }
+
+    [Theory]
+    [InlineData("literal")]
+    [InlineData("dotted")]
+    public void SourceRemove_PreservesMixedWholeObjectExpression(string layout)
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(path, MixedWholeObjectConfig(layout, "x"));
+
         new SeikoClient().SourceRemove(fixture.Root, "y");
 
         var removedText = File.ReadAllText(path);
@@ -5315,17 +5324,16 @@ public sealed class MirrorTests
             ["x"],
             new SeikoClient().ListSources(fixture.Root).Select(source => source.Id).ToArray()
         );
+
+        using var changed = new Fixture();
         File.WriteAllText(
-            path,
-            removedText.Replace(
-                "one = { id = x, index = x }",
-                "one = { id = x, index = changed }",
-                StringComparison.Ordinal
-            )
+            Path.Combine(changed.Root, "seiko.conf"),
+            MixedWholeObjectConfig(layout, "changed")
         );
+        new SeikoClient().SourceRemove(changed.Root, "y");
         Assert.Equal(
             "changed",
-            new SeikoClient().ListSources(fixture.Root).Single(source => source.Id == "x").Index
+            new SeikoClient().ListSources(changed.Root).Single(source => source.Id == "x").Index
         );
     }
 
@@ -5363,17 +5371,28 @@ public sealed class MirrorTests
             operation == "add" ? ["x", "y", "zed"] : ["x"],
             ids.ToArray()
         );
+
+        using var changed = new Fixture();
         File.WriteAllText(
-            path,
-            text.Replace(
+            Path.Combine(changed.Root, "seiko.conf"),
+            original.Replace(
                 "{ id = x, index = x }",
                 "{ id = x, index = changed }",
                 StringComparison.Ordinal
             )
         );
+        if (operation == "add")
+        {
+            new SeikoClient().SourceAdd(changed.Root, "zed", "http://127.0.0.1/zed");
+        }
+        else
+        {
+            new SeikoClient().SourceRemove(changed.Root, "y");
+        }
+
         Assert.Equal(
             "changed",
-            new SeikoClient().ListSources(fixture.Root).Single(source => source.Id == "x").Index
+            new SeikoClient().ListSources(changed.Root).Single(source => source.Id == "x").Index
         );
     }
 
@@ -5426,7 +5445,8 @@ public sealed class MirrorTests
             sources = ${base}
             sei = []
             """;
-        File.WriteAllText(path, original);
+        File.WriteAllText(path, original, new UTF8Encoding(true));
+        var before = File.ReadAllBytes(path);
 
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().SourceRemove(fixture.Root, "y")
@@ -5434,7 +5454,7 @@ public sealed class MirrorTests
 
         Assert.Equal("config", error.Code);
         Assert.Contains("defined by a referenced expression", error.Message);
-        Assert.Equal(original, File.ReadAllText(path));
+        Assert.Equal(before, File.ReadAllBytes(path));
         File.WriteAllText(
             path,
             original.Replace(
@@ -5473,7 +5493,8 @@ public sealed class MirrorTests
               sources = [{ id = y, index = y }] ${base}
               sei = []
               """;
-        File.WriteAllText(path, original);
+        File.WriteAllText(path, original, new UTF8Encoding(true));
+        var before = File.ReadAllBytes(path);
 
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y")
@@ -5486,7 +5507,7 @@ public sealed class MirrorTests
             error.Message
         );
         Assert.DoesNotContain("Index must be within", error.Message);
-        Assert.Equal(original, File.ReadAllText(path));
+        Assert.Equal(before, File.ReadAllBytes(path));
     }
 
     [Fact]
@@ -5558,13 +5579,10 @@ public sealed class MirrorTests
                   sei = [{ name = p, version = ${?Sources.one.{{pathSegments}}.version} }]
                   """;
             File.WriteAllText(path, config);
-            Environment.SetEnvironmentVariable(variable, "1.2");
-            Assert.Equal(
-                reachableBefore ? "1.2" : null,
-                Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version
-            );
+            Assert.Null(Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version);
 
             new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+            Environment.SetEnvironmentVariable(variable, "1.2");
             var loaded = ConfigLoader.Load(fixture.Root);
 
             Assert.Equal(

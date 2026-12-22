@@ -146,7 +146,9 @@ public static class ConfigWriter
             HoconDocument candidateDocument;
             try
             {
-                candidateDocument = HoconText.ParseDocument(candidate);
+                candidateDocument = HoconText.ParseDocument(
+                    RenderEdited(config, [new SectionEdit("sources", candidate)])
+                );
             }
             catch (Exception ex) when (ex is FormatException or ArgumentException)
             {
@@ -257,9 +259,22 @@ public static class ConfigWriter
                 .ToList();
             if (materialized.Count == sources.Count)
             {
+                var arrayOrderUnmaterialized = new List<HoconRawSourceEntry>();
+                foreach (var entry in map.ArrayEntries.Concat(map.Entries.Values))
+                {
+                    if (
+                        entry.Unmaterialized
+                        && !materialized.Any(item => ReferenceEquals(item, entry))
+                        && !arrayOrderUnmaterialized.Any(item => ReferenceEquals(item, entry))
+                    )
+                    {
+                        arrayOrderUnmaterialized.Add(entry);
+                    }
+                }
+
                 return new AlignedRawSources(
                     materialized.Cast<HoconRawSourceEntry?>().ToList(),
-                    map.ArrayEntries.Where(entry => entry.Unmaterialized).ToList(),
+                    arrayOrderUnmaterialized,
                     true
                 );
             }
@@ -1208,7 +1223,7 @@ public static class ConfigWriter
         {
             throw UnsafeLayout(
                 "sources",
-                $"mixed source expression '{expression.RawText.Trim()}' cannot be preserved safely"
+                "mixed source expression cannot be preserved safely"
             );
         }
 
@@ -1220,6 +1235,7 @@ public static class ConfigWriter
         if (expressionShape)
         {
             var delta = new List<string>();
+            var deltaKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var used = new HashSet<string>(
                 rawMap.Entries.Keys.Concat(expressionKeys),
                 StringComparer.OrdinalIgnoreCase
@@ -1241,6 +1257,7 @@ public static class ConfigWriter
                 )
                 {
                     delta.Add($"{HoconConfig.FormatKey(removedRaw.Key)} = null");
+                    deltaKeys.Add(removedRaw.Key);
                 }
             }
 
@@ -1250,17 +1267,36 @@ public static class ConfigWriter
                 rawById.TryGetValue(source.Id, out var raw);
                 var fromExpression =
                     raw is not null && expressionKeys.Contains(raw.Key);
+                var literal =
+                    raw is not null
+                    && rawMap.LiteralEntries.TryGetValue(raw.Key, out var literalEntry)
+                        ? literalEntry
+                        : null;
                 if (fromExpression)
                 {
                     if (old is not null && SourceCoreEqual(old, source))
                     {
+                        if (literal is not null && deltaKeys.Add(literal.Key))
+                        {
+                            var literalValue = RenderParts(
+                                FilterRetiredFields(literal.Parts),
+                                "    ",
+                                "  "
+                            );
+                            delta.Add(
+                                $"{HoconConfig.FormatKey(literal.Key)} = {literalValue}"
+                            );
+                        }
+
                         continue;
                     }
 
-                    var parts = RenderEntryParts(raw, old, source);
+                    var sourceEntry = literal ?? raw!;
+                    var parts = RenderEntryParts(sourceEntry, old, source);
                     var value = RenderParts(parts, "    ", "  ");
+                    deltaKeys.Add(sourceEntry.Key);
                     delta.Add(
-                        $"{HoconConfig.FormatKey(raw!.Key)} = {value}"
+                        $"{HoconConfig.FormatKey(sourceEntry.Key)} = {value}"
                     );
                     continue;
                 }
@@ -1276,6 +1312,7 @@ public static class ConfigWriter
                     delta.Add(
                         $"{HoconConfig.FormatKey(raw.Key)} = {value}{trailing}"
                     );
+                    deltaKeys.Add(raw.Key);
                     used.Add(raw.Key);
                     if (
                         previousKey is null
@@ -1299,6 +1336,22 @@ public static class ConfigWriter
 
                 var newValue = RenderFieldsObject(NewFields(source), "    ", "  ");
                 delta.Add($"{HoconConfig.FormatKey(key)} = {newValue}");
+                deltaKeys.Add(key);
+            }
+
+            foreach (var entry in rawMap.LiteralEntries.Values)
+            {
+                if (
+                    !entry.Unmaterialized
+                    || entry.FromArray
+                    || !deltaKeys.Add(entry.Key)
+                )
+                {
+                    continue;
+                }
+
+                var value = RenderParts(FilterRetiredFields(entry.Parts), "    ", "  ");
+                delta.Add($"{HoconConfig.FormatKey(entry.Key)} = {value}");
             }
 
             if (delta.Count == 0)
@@ -1310,6 +1363,9 @@ public static class ConfigWriter
         }
 
         var items = new List<string>();
+        var literalObjectEntries = rawMap
+            .LiteralEntries.Values.Where(entry => !entry.FromArray)
+            .ToDictionary(entry => entry.Key, StringComparer.OrdinalIgnoreCase);
         foreach (var oldSource in oldSources)
         {
             if (desiredIds.Contains(oldSource.Id))
@@ -1350,6 +1406,11 @@ public static class ConfigWriter
 
             if (raw is not null && old is not null)
             {
+                if (literalObjectEntries.TryGetValue(raw.Key, out var literalEntry))
+                {
+                    raw = literalEntry;
+                }
+
                 var parts = RenderEntryParts(raw, old, source);
                 var value = RenderParts(parts, "    ", "  ");
                 var trailing =
@@ -1361,6 +1422,17 @@ public static class ConfigWriter
             }
 
             items.Add(RenderFieldsObject(NewFields(source), "    ", "  "));
+        }
+
+        foreach (var entry in literalObjectEntries.Values)
+        {
+            if (!entry.Unmaterialized)
+            {
+                continue;
+            }
+
+            var rawValue = RenderParts(FilterRetiredFields(entry.Parts), "    ", "  ");
+            items.Add(rawValue);
         }
 
         if (items.Count == 0)
@@ -1413,6 +1485,18 @@ public static class ConfigWriter
                 if (emitted.Add(source.Id))
                 {
                     tokens.Add((source, raw));
+                }
+            }
+
+            foreach (var raw in aligned.Unmaterialized)
+            {
+                if (
+                    raw.Unmaterialized
+                    && !rawMap.ArrayEntries.Any(item => ReferenceEquals(item, raw))
+                    && !tokens.Any(token => ReferenceEquals(token.Raw, raw))
+                )
+                {
+                    tokens.Add((null, raw));
                 }
             }
         }
@@ -1926,7 +2010,7 @@ public static class ConfigWriter
                     {
                         throw UnsafeLayout(
                             "sources",
-                            $"whole source expression dependency '{dependency}' was lost"
+                            "whole source expression dependency was lost"
                         );
                     }
                 }
@@ -1945,7 +2029,7 @@ public static class ConfigWriter
                 {
                     throw UnsafeLayout(
                         "sources",
-                        $"whole source expression '{beforeExpression.Trim()}' was lost"
+                        "whole source expression was lost"
                     );
                 }
             }

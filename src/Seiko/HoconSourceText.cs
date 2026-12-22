@@ -64,6 +64,8 @@ internal sealed class HoconRawSourceEntry
     public List<string> LeadingComments { get; } = [];
     public string? TrailingComment { get; set; }
     public bool Unmaterialized { get; set; }
+    public bool FromArray { get; set; }
+    public string? DeclarationSpelling { get; set; }
 }
 
 internal sealed class HoconSourceExpression
@@ -90,6 +92,8 @@ internal sealed class HoconSourceExpression
 internal sealed class HoconRawSourceMap
 {
     public Dictionary<string, HoconRawSourceEntry> Entries { get; } =
+        new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, HoconRawSourceEntry> LiteralEntries { get; } =
         new(StringComparer.OrdinalIgnoreCase);
     public List<string> TrailingComments { get; } = [];
     public bool IsObjectShape { get; set; }
@@ -261,6 +265,35 @@ internal static class HoconSourceText
         var hasOtherContributions = order.Any(spelling =>
             groups[spelling].Value is ObjectContribution or ArrayContribution
         );
+        void RecordLiteral(RawContribution contribution, string spelling)
+        {
+            switch (contribution)
+            {
+                case ObjectContribution obj:
+                    foreach (var definition in obj.Definitions)
+                    {
+                        var entry = ConvertDefinition(definition);
+                        entry.DeclarationSpelling = spelling;
+                        MergeLiteral(map, entry);
+                    }
+
+                    break;
+                case ArrayContribution array:
+                    for (var i = 0; i < array.Items.Count; i++)
+                    {
+                        var entry = new HoconRawSourceEntry(
+                            i.ToString(CultureInfo.InvariantCulture)
+                        );
+                        entry.FromArray = true;
+                        entry.DeclarationSpelling = spelling;
+                        entry.Parts.AddRange(array.Items[i].Parts);
+                        MergeLiteral(map, entry);
+                    }
+
+                    break;
+            }
+        }
+
         void AddContribution(RawContribution contribution, bool trackPhysicalArrayOrder)
         {
             switch (contribution)
@@ -284,10 +317,12 @@ internal static class HoconSourceText
             {
                 case ObjectContribution obj:
                     map.DeclarationObjectShapes[spelling] = true;
+                    RecordLiteral(obj, spelling);
                     AddContribution(obj, trackPhysicalArrayOrder: false);
                     break;
                 case ArrayContribution array:
                     map.DeclarationObjectShapes[spelling] = false;
+                    RecordLiteral(array, spelling);
                     AddContribution(array, trackPhysicalArrayOrder: true);
                     break;
                 case ExpressionContribution expr:
@@ -374,7 +409,7 @@ internal static class HoconSourceText
             entry.Unmaterialized = IsUnresolvedOptionalEntry(entry, document);
         }
 
-        if (map.IsObjectShape && parsed is not null)
+        if (parsed is not null)
         {
             var effectiveKeys = ConfigLoader
                 .ReadRawSources(parsed)
@@ -385,6 +420,17 @@ internal static class HoconSourceText
                 if (
                     !effectiveKeys.Contains(entry.Key)
                     && IsUnresolvedOptionalEntry(entry, document)
+                )
+                {
+                    entry.Unmaterialized = true;
+                }
+            }
+
+            foreach (var entry in map.LiteralEntries.Values)
+            {
+                if (
+                    map.Entries.TryGetValue(entry.Key, out var merged)
+                    && merged.Unmaterialized
                 )
                 {
                     entry.Unmaterialized = true;
@@ -847,7 +893,7 @@ internal static class HoconSourceText
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException)
         {
-            reason = $"cannot parse source expression: {ex.Message}";
+            reason = "cannot parse source expression";
             return false;
         }
 
@@ -959,7 +1005,7 @@ internal static class HoconSourceText
             }
             catch (Exception ex) when (ex is FormatException or ArgumentException)
             {
-                reason = $"source expression override is invalid: {ex.Message}";
+                reason = "source expression override is invalid";
                 return false;
             }
 
@@ -1004,7 +1050,7 @@ internal static class HoconSourceText
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException)
         {
-            reason = $"source expression rewrite is invalid: {ex.Message}";
+            reason = "source expression rewrite is invalid";
             return false;
         }
 
@@ -1036,7 +1082,7 @@ internal static class HoconSourceText
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException)
         {
-            reason = $"cannot parse source expression: {ex.Message}";
+            reason = "cannot parse source expression";
             return false;
         }
 
@@ -1077,7 +1123,7 @@ internal static class HoconSourceText
                 );
             }
 
-            reason = $"source expression '{expression.Trim()}' is not a collection expression";
+            reason = "source expression is not a collection expression";
             return false;
         }
 
@@ -1105,13 +1151,8 @@ internal static class HoconSourceText
                 if (IsOptionalSourceResolvedNonEmpty(sourceDocument, optionalRaw))
                 {
                     reason =
-                        $"trailing optional source expression '{optionalRaw.Trim()}' currently produces sources; cannot append after it safely";
+                        "trailing optional source expression currently produces sources; cannot append after it safely";
                     return false;
-                }
-
-                if (i > trailingOptionalStart && concat.Parts[i] is HoconScalarNode)
-                {
-                    continue;
                 }
             }
 
@@ -1119,8 +1160,7 @@ internal static class HoconSourceText
             {
                 if (ContainsOptionalSubstitution(concat.Parts[i], synthetic))
                 {
-                    reason =
-                        $"cannot append sources across optional expression '{expression.Trim()}' safely";
+                    reason = "cannot append sources across an optional expression safely";
                     return false;
                 }
             }
@@ -1138,7 +1178,7 @@ internal static class HoconSourceText
             if (target is null)
             {
                 reason =
-                    $"trailing optional source expression '{expression.Trim()}' has no literal array to extend";
+                    "trailing optional source expression has no literal array to extend";
                 return false;
             }
 
@@ -1169,8 +1209,7 @@ internal static class HoconSourceText
             {
                 if (ContainsOptionalSubstitution(concat.Parts[i], synthetic))
                 {
-                    reason =
-                        $"cannot append sources across optional expression '{expression.Trim()}' safely";
+                    reason = "cannot append sources across an optional expression safely";
                     return false;
                 }
             }
@@ -1195,11 +1234,11 @@ internal static class HoconSourceText
         )
         {
             reason =
-                $"cannot append sources after trailing collection expression '{trailingScalar.Raw(synthetic).Trim()}' safely";
+                "cannot append sources after a trailing collection expression safely";
             return false;
         }
 
-        reason = $"cannot append sources to collection expression '{expression.Trim()}' safely";
+        reason = "cannot append sources to a collection expression safely";
         return false;
     }
 
@@ -1207,20 +1246,8 @@ internal static class HoconSourceText
         HoconValueNode node,
         string text
     ) =>
-        node switch
-        {
-            HoconScalarNode scalar => IsOptionalSubstitutionRaw(scalar.Raw(text)),
-            HoconObjectNode obj => obj.Members.Any(member =>
-                ContainsOptionalSubstitution(member.Value, text)
-            ),
-            HoconArrayNode array => array.Items.Any(item =>
-                ContainsOptionalSubstitution(item.Value, text)
-            ),
-            HoconConcatNode concat => concat.Parts.Any(part =>
-                ContainsOptionalSubstitution(part, text)
-            ),
-            _ => false,
-        };
+        node is HoconScalarNode scalar
+        && IsOptionalSubstitutionRaw(scalar.Raw(text));
 
     private static bool IsOptionalSourceResolvedNonEmpty(
         HoconDocument? sourceDocument,
@@ -1295,7 +1322,7 @@ internal static class HoconSourceText
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException)
         {
-            reason = $"source expression rewrite is invalid: {ex.Message}";
+            reason = "source expression rewrite is invalid";
             return false;
         }
     }
@@ -2093,6 +2120,22 @@ internal static class HoconSourceText
         if (!map.Entries.TryGetValue(entry.Key, out var existing))
         {
             map.Entries[entry.Key] = entry;
+            return;
+        }
+
+        existing.Parts.AddRange(entry.Parts);
+        existing.LeadingComments.AddRange(entry.LeadingComments);
+        existing.TrailingComment = entry.TrailingComment ?? existing.TrailingComment;
+    }
+
+    private static void MergeLiteral(
+        HoconRawSourceMap map,
+        HoconRawSourceEntry entry
+    )
+    {
+        if (!map.LiteralEntries.TryGetValue(entry.Key, out var existing))
+        {
+            map.LiteralEntries[entry.Key] = entry;
             return;
         }
 
