@@ -30,7 +30,10 @@ public sealed class UrlRedactionTests
             "source 'x' index http://demo:PASS@example.invalid/a.json?a=1 done"
         );
 
-        Assert.Equal("source 'x' index http://example.invalid/a.json", result);
+        Assert.Equal(
+            "source 'x' index http://example.invalid/a.json done",
+            result
+        );
     }
 
     [Fact]
@@ -48,7 +51,7 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "error https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL done",
-        "error https://127.0.0.1/my%20folder/pkg@v1/index.json"
+        "error https://127.0.0.1/my%20folder/pkg@v1/index.json done"
     )]
     [InlineData(
         "failed 'https:/user:PASS WORD@127.0.0.1/a?sig=SEC' (bad)",
@@ -141,6 +144,34 @@ public sealed class UrlRedactionTests
             "https:/user:PASS/a:b/@127.0.0.1/q",
             "https:/127.0.0.1/q"
         },
+        {
+            "https://127.0.0.1/p@a /q:a@v/r?key=SECRET",
+            "https://127.0.0.1/p@a%20/q:a@v/r"
+        },
+        {
+            "https:/user:PASS?extra@127.0.0.1/a",
+            "https:/127.0.0.1/a"
+        },
+        {
+            "user:PASS#WORD@127.0.0.1/a",
+            "127.0.0.1/a"
+        },
+        {
+            "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC",
+            "/prefix/127.0.0.1/path"
+        },
+        {
+            "/user:PASS/WORD@127.0.0.1/a",
+            "/127.0.0.1/a"
+        },
+        {
+            "C:/user:PASS/a/b@127.0.0.1/path?sig=SEC",
+            "C:/127.0.0.1/path"
+        },
+        {
+            "https://127.0.0.1/a https://127.0.0.1/b",
+            "https://127.0.0.1/a%20https://127.0.0.1/b"
+        },
     };
 
     [Theory]
@@ -162,6 +193,13 @@ public sealed class UrlRedactionTests
     public void RedactValue_RedactsStructuredHttpAddress(string input, string expected)
     {
         Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Theory]
+    [MemberData(nameof(StructuredAddressRedactions))]
+    public void RedactText_RedactsStructuredHttpAddress(string input, string expected)
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
     }
 
     [Theory]
@@ -189,12 +227,47 @@ public sealed class UrlRedactionTests
         "failed 'https:/user:PASS/a:b/c@127.0.0.1/q'",
         "failed 'https:/127.0.0.1/q'"
     )]
+    [InlineData(
+        "error https://127.0.0.1/a?sig=FIRST; SECRETTAIL",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?sig=FIRST, SECRETTAIL",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error 'https://127.0.0.1/a?sig=FIRST' SECRETTAIL'",
+        "error 'https://127.0.0.1/a'"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=FIRST^SECRETTAIL",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "failed user:PASS WORD THREE@127.0.0.1/a?sig=SEC",
+        "failed 127.0.0.1/a"
+    )]
+    [InlineData(
+        "failed //user:PASS WORD THREE@127.0.0.1/a?sig=SEC",
+        "failed //127.0.0.1/a"
+    )]
+    [InlineData("Note: @alice", "Note: @alice")]
+    [InlineData("error: pkg@v1.2", "error: pkg@v1.2")]
+    [InlineData("failed: @team/pkg", "failed: @team/pkg")]
     public void RedactText_RedactsEmbeddedQueryAndCredentialBoundaries(
         string input,
         string expected
     )
     {
         Assert.Equal(expected, Urls.RedactText(input));
+    }
+
+    [Theory]
+    [InlineData("C:dir@localhost//a b")]
+    [InlineData("foo//a@v1.2/#pkg")]
+    public void RedactValue_PreservesValidLocalPaths(string path)
+    {
+        Assert.Equal(path, Urls.RedactValue(path));
     }
 
     [Theory]
