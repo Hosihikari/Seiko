@@ -4699,6 +4699,51 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void SourceAdd_PreservesMixedShapeContainerFutureReferences()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_MIXED_SHAPE_REF_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, null);
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                sources = [
+                  { id = x, index = x }
+                ]
+                Sources = {
+                  two = {
+                    id = y
+                    index = y
+                    version = ${?{{variable}}}
+                  }
+                }
+                sei = [{ name = p, version = ${?Sources.two.version} }]
+                """
+            );
+
+            Environment.SetEnvironmentVariable(variable, "1.2");
+            Assert.Equal("1.2", Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version);
+            Environment.SetEnvironmentVariable(variable, null);
+
+            new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+            Environment.SetEnvironmentVariable(variable, "1.2");
+            var config = ConfigLoader.Load(fixture.Root);
+
+            Assert.Equal(["x", "y", "added"], config.Sources.Select(source => source.Id).ToArray());
+            Assert.Equal("1.2", Assert.Single(config.Sei).Version);
+            Assert.Contains("Sources = {", File.ReadAllText(path));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
     public void SourceAdd_ReportsReasonWhenTopLevelFieldChanges()
     {
         using var fixture = new Fixture();

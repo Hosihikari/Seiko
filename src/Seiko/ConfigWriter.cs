@@ -76,6 +76,12 @@ public static class ConfigWriter
         }
 
         var declarationSpelling = ChooseDeclarationSpelling(doc, rawMap);
+        var objectShape = rawMap.DeclarationObjectShapes.TryGetValue(
+            declarationSpelling,
+            out var spellingShape
+        )
+            ? spellingShape
+            : rawMap.IsObjectShape;
         var block = BuildSourcesBlock(
             sources,
             oldConfig.Sources,
@@ -84,7 +90,8 @@ public static class ConfigWriter
             oldKeyById,
             rawMap,
             declarationSpelling,
-            oldAligned
+            oldAligned,
+            objectShape
         );
         SectionEdit[] edits = [new("sources", block)];
         WriteConfig(
@@ -108,7 +115,8 @@ public static class ConfigWriter
                     HoconSourceText.Read(afterDoc, afterRoot),
                     oldById,
                     sources,
-                    declarationSpelling
+                    declarationSpelling,
+                    objectShape
                 );
             }
         );
@@ -922,7 +930,8 @@ public static class ConfigWriter
         IReadOnlyDictionary<string, string> oldKeyById,
         HoconRawSourceMap rawMap,
         string declarationName,
-        AlignedRawSources aligned
+        AlignedRawSources aligned,
+        bool objectShape
     )
     {
         var declaration = HoconConfig.FormatKey(declarationName);
@@ -937,7 +946,8 @@ public static class ConfigWriter
                 oldSources,
                 oldById,
                 rawMap,
-                declaration
+                declaration,
+                objectShape
             )
             is { } whole
         )
@@ -945,7 +955,7 @@ public static class ConfigWriter
             return whole;
         }
 
-        if (rawMap.IsObjectShape)
+        if (objectShape)
         {
             return BuildObjectSourcesBlock(
                 sources,
@@ -973,7 +983,8 @@ public static class ConfigWriter
         IReadOnlyList<SourceConfig> oldSources,
         IReadOnlyDictionary<string, SourceConfig> oldById,
         HoconRawSourceMap rawMap,
-        string declaration
+        string declaration,
+        bool objectShape
     )
     {
         if (rawMap.WholeExpression is not { } expression)
@@ -1020,7 +1031,7 @@ public static class ConfigWriter
             return $"{declaration} = {expression}";
         }
 
-        if (rawMap.IsObjectShape)
+        if (objectShape)
         {
             var used = new HashSet<string>(
                 rawMap.WholeObjectKeys,
@@ -1536,7 +1547,8 @@ public static class ConfigWriter
         HoconRawSourceMap afterMap,
         IReadOnlyDictionary<string, SourceConfig> oldById,
         IReadOnlyList<SourceConfig> desired,
-        string declarationSpelling
+        string declarationSpelling,
+        bool objectShape
     )
     {
         var beforeAligned = AlignRawSources(beforeMap, beforeConfig.Sources, beforeRaw);
@@ -1575,9 +1587,12 @@ public static class ConfigWriter
 
         if (beforeMap.WholeExpression is null && afterMap.WholeExpression is null)
         {
-            if (beforeMap.IsObjectShape != afterMap.IsObjectShape)
+            if (afterMap.IsObjectShape != objectShape)
             {
-                throw UnsafeLayout("sources", "source container shape changed");
+                throw UnsafeLayout(
+                    "sources",
+                    $"source container shape changed (expected {(objectShape ? "object" : "array")})"
+                );
             }
         }
 

@@ -74,6 +74,8 @@ internal sealed class HoconRawSourceMap
     public bool IsObjectShape { get; set; }
     public string DeclarationSpelling { get; set; } = "sources";
     public List<string> DeclarationSpellings { get; } = [];
+    public Dictionary<string, bool> DeclarationObjectShapes { get; } =
+        new(StringComparer.Ordinal);
     public string? WholeExpression { get; set; }
     public List<string> WholeObjectKeys { get; } = [];
     public List<HoconRawSourceEntry> ArrayEntries { get; } = [];
@@ -229,9 +231,9 @@ internal static class HoconSourceText
         var hasOtherContributions = order.Any(spelling =>
             groups[spelling].Value is ObjectContribution or ArrayContribution
         );
-        foreach (var spelling in order)
+        void AddContribution(RawContribution contribution, bool trackPhysicalArrayOrder)
         {
-            switch (groups[spelling].Value)
+            switch (contribution)
             {
                 case ObjectContribution obj:
                     hasObject = true;
@@ -240,8 +242,23 @@ internal static class HoconSourceText
                     break;
                 case ArrayContribution array:
                     hasArray = true;
-                    AddArrayEntries(map, array.Items, trackPhysicalOrder: true);
+                    AddArrayEntries(map, array.Items, trackPhysicalArrayOrder);
                     map.TrailingComments.AddRange(array.TrailingComments);
+                    break;
+            }
+        }
+
+        foreach (var spelling in order)
+        {
+            switch (groups[spelling].Value)
+            {
+                case ObjectContribution obj:
+                    map.DeclarationObjectShapes[spelling] = true;
+                    AddContribution(obj, trackPhysicalArrayOrder: false);
+                    break;
+                case ArrayContribution array:
+                    map.DeclarationObjectShapes[spelling] = false;
+                    AddContribution(array, trackPhysicalArrayOrder: true);
                     break;
                 case ExpressionContribution expr:
                     if (!hasOtherContributions && expressionCount == 1)
@@ -257,19 +274,16 @@ internal static class HoconSourceText
                         )
                     )
                     {
-                        switch (resolved)
+                        if (resolved is ObjectContribution)
                         {
-                            case ObjectContribution obj:
-                                hasObject = true;
-                                AddObjectEntries(map, obj.Definitions);
-                                map.TrailingComments.AddRange(obj.TrailingComments);
-                                break;
-                            case ArrayContribution array:
-                                hasArray = true;
-                                AddArrayEntries(map, array.Items);
-                                map.TrailingComments.AddRange(array.TrailingComments);
-                                break;
+                            map.DeclarationObjectShapes[spelling] = true;
                         }
+                        else if (resolved is ArrayContribution)
+                        {
+                            map.DeclarationObjectShapes[spelling] = false;
+                        }
+
+                        AddContribution(resolved, trackPhysicalArrayOrder: false);
                     }
 
                     break;
