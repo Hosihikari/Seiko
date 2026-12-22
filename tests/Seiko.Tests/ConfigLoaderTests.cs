@@ -300,6 +300,22 @@ public sealed class ConfigLoaderTests
         "1 = b\n  \"01\" = a",
         "\"01\" = { rid = linux }\n  1 = { rid = win }"
     )]
+    [InlineData(
+        "\"x::2\" = b\n  \"x:2\" = a",
+        "\"x:2\" = { rid = linux }\n  \"x::2\" = { rid = win }"
+    )]
+    [InlineData(
+        "\"x:\" = b\n  x = a",
+        "x = { rid = linux }\n  \"x:\" = { rid = win }"
+    )]
+    [InlineData(
+        "\"0\" = b\n  \"-1\" = a",
+        "\"-1\" = { rid = linux }\n  \"0\" = { rid = win }"
+    )]
+    [InlineData(
+        "\"1a\" = b\n  \"10\" = a",
+        "\"10\" = { rid = linux }\n  \"1a\" = { rid = win }"
+    )]
     public void Load_PairsOriginEquivalentSortKeysByKeyIdentity(
         string paths,
         string selectors
