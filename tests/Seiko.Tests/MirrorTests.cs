@@ -2968,6 +2968,50 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void SourceAddTwiceThenRemove_PreservesWholeSourceSubstitutionExpressions()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_REMOVE_WHOLE_ADDED_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/x?key=FAKE");
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                src = [{
+                  id = x
+                  index = ${?{{variable}}}
+                  extra = keep
+                }]
+                sources = ${src}
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y");
+            client.SourceAdd(fixture.Root, "z", "http://127.0.0.1/z");
+            client.SourceRemove(fixture.Root, "z");
+            client.SourceRemove(fixture.Root, "y");
+
+            var text = File.ReadAllText(path);
+            Assert.Contains($"index = ${{?{variable}}}", text);
+            Assert.Contains("extra = keep", text);
+            Assert.DoesNotContain("FAKE", text);
+            Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/new");
+            var remaining = Assert.Single(client.ListSources(fixture.Root));
+            Assert.Equal("x", remaining.Id);
+            Assert.Equal("http://127.0.0.1/new", remaining.Index);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
     public void SourceRemove_PreservesSourceItemSubstitutionExpressions()
     {
         using var fixture = new Fixture();
