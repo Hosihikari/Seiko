@@ -24,16 +24,30 @@ public static class ConfigLoader
             throw new SeikoException($"missing {path}; run `sk init` or pass --root", "config");
         }
 
+        return LoadText(File.ReadAllText(path), path, requireSources);
+    }
+
+    internal static SeikoConfig LoadText(string text, string path, bool requireSources = true)
+    {
         HoconRoot rawRoot;
         try
         {
-            rawRoot = HoconConfig.Parse(File.ReadAllText(path));
+            rawRoot = HoconConfig.Parse(text);
         }
         catch (Exception ex)
         {
             throw new SeikoException($"{path}: {ex.Message}", "config", ex);
         }
 
+        return LoadParsed(rawRoot, path, requireSources);
+    }
+
+    internal static SeikoConfig LoadParsed(
+        HoconRoot rawRoot,
+        string path,
+        bool requireSources = true
+    )
+    {
         ValidateTopLevelAliases(rawRoot, path);
 
         var schemaText = HoconConfig.ReadScalar(
@@ -135,10 +149,13 @@ public static class ConfigLoader
     {
         private readonly HoconFields _fields;
 
-        public RawSource(HoconFields fields)
+        public RawSource(string key, HoconFields fields)
         {
+            Key = key;
             _fields = fields;
         }
+
+        public string Key { get; }
 
         public IReadOnlyList<KeyValuePair<string, HoconValue>> Fields => _fields.Items;
 
@@ -340,7 +357,7 @@ public static class ConfigLoader
     // entry so identity, mirrors and token hosts can never drift apart.
     internal static List<RawSource> ReadRawSources(HoconRoot root) =>
         ReadSection(root, "sources")
-            .Select(entry => new RawSource(entry.Fields))
+            .Select(entry => new RawSource(entry.Key, entry.Fields))
             .ToList();
 
     private static SeikoException InvalidMirrors(string path, string id) =>

@@ -139,6 +139,125 @@ sei = []
     }
 
     [Fact]
+    public void WriteRid_PreservesCrLfLineEndingsWhenAppending()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            string.Join(
+                "\r\n",
+                [
+                    "schemaVersion = 2",
+                    "sources = [{ id = \"local\", index = \"source/index.json\" }]",
+                    "sei = []",
+                    "",
+                ]
+            )
+        );
+
+        ConfigWriter.WriteRid(fixture.Root, "linux-x64");
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("rid = \"linux-x64\"\r\n", text);
+        Assert.DoesNotContain("\n", text.Replace("\r\n", "", StringComparison.Ordinal));
+        Assert.Equal("linux-x64", ConfigLoader.Load(fixture.Root).Rid);
+    }
+
+    [Fact]
+    public void WriteRid_PreservesMissingTrailingNewline()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            "schemaVersion = 2\nsources = [{ id = \"local\", index = \"source/index.json\" }]\nsei = []"
+        );
+
+        ConfigWriter.WriteRid(fixture.Root, "linux-x64");
+
+        var text = File.ReadAllText(path);
+        Assert.False(text.EndsWith('\n'));
+        Assert.Equal("linux-x64", ConfigLoader.Load(fixture.Root).Rid);
+    }
+
+    [Fact]
+    public void WriteRid_PreservesUtf8Bom()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var text =
+            "schemaVersion = 2\nsources = [{ id = \"local\", index = \"source/index.json\" }]\nsei = []\n";
+        var utf8 = System.Text.Encoding.UTF8.GetBytes(text);
+        File.WriteAllBytes(path, [0xEF, 0xBB, 0xBF, .. utf8]);
+
+        ConfigWriter.WriteRid(fixture.Root, "linux-x64");
+
+        var bytes = File.ReadAllBytes(path);
+        Assert.True(bytes.Length >= 3);
+        Assert.Equal(0xEF, bytes[0]);
+        Assert.Equal(0xBB, bytes[1]);
+        Assert.Equal(0xBF, bytes[2]);
+        Assert.Equal("linux-x64", ConfigLoader.Load(fixture.Root).Rid);
+    }
+
+    [Fact]
+    public void WriteRid_PreservesSlashCommentAfterValue()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            "schemaVersion = 2\nsources = [{ id = \"local\", index = \"source/index.json\" }]\nrid=win//comment\nsei = []\n"
+        );
+
+        ConfigWriter.WriteRid(fixture.Root, "linux-x64");
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("//comment", text);
+        Assert.Equal("linux-x64", ConfigLoader.Load(fixture.Root).Rid);
+    }
+
+    [Fact]
+    public void WriteSources_PreservesCommentsAroundEntries()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = [
+              # before x
+              {
+                # id comment
+                id = "x" # after id
+                index = "http://127.0.0.1/a"
+              } # after x
+              # before end
+            ]
+            sei = []
+            """
+        );
+
+        ConfigWriter.WriteSources(
+            fixture.Root,
+            [
+                new SourceConfig { Id = "x", Index = "http://127.0.0.1/a" },
+                new SourceConfig { Id = "y", Index = "http://127.0.0.1/y" },
+            ]
+        );
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("# before x", text);
+        Assert.Contains("# id comment", text);
+        Assert.Contains("# after id", text);
+        Assert.Contains("# after x", text);
+        Assert.Contains("# before end", text);
+        Assert.Equal(["x", "y"], ConfigLoader.Load(fixture.Root).Sources.Select(s => s.Id));
+    }
+
+    [Fact]
     public void SourceAndConfigCommands_RoundTrip()
     {
         using var fixture = new Fixture();

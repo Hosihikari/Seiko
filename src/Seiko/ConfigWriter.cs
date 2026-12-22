@@ -18,6 +18,10 @@ public static class ConfigWriter
         "priority",
     };
 
+    private sealed record ConfigText(string Path, string Original, HoconRoot Parsed, bool HasBom);
+
+    private sealed record SectionEdit(string Name, string? Block);
+
     public static void WriteSpecs(string root, string section, IReadOnlyList<SeiSpec> specs) =>
         WriteDeclarations(root, section, specs, []);
 
@@ -35,43 +39,91 @@ public static class ConfigWriter
             throw new SeikoException($"unsupported config section: {section}", "config");
         }
 
-        var (original, parsed) = ReadConfig(root);
+        var config = ReadConfig(root);
         SectionEdit[] edits =
         [
             new(section, string.Join("\n", BuildSpecsBlock(section, specs))),
             new("origin", string.Join("\n", BuildOriginBlock(origins))),
         ];
-        WriteConfig(root, original, parsed, edits);
+        WriteConfig(
+            config,
+            edits,
+            after =>
+            {
+                if (!SpecsEqual(specs, after.Sei))
+                {
+                    throw UnsafeLayout(section);
+                }
+
+                if (!OriginsEqual(origins, after.Origin))
+                {
+                    throw UnsafeLayout("origin");
+                }
+            }
+        );
     }
 
     public static void WriteSources(string root, IReadOnlyList<SourceConfig> sources)
     {
-        var (original, parsed) = ReadConfig(root);
-        var extras = ReadSourceExtras(parsed);
-        var rawEntries = ReadRawSourceEntries(original);
+        var config = ReadConfig(root);
+        var doc = ParseDocument(config.Original);
+        var rawMap = HoconSourceText.Read(doc);
+        var oldConfig = ConfigLoader.LoadParsed(config.Parsed, config.Path, requireSources: false);
+        var oldRawSources = ConfigLoader.ReadRawSources(config.Parsed);
+        var oldById = new Dictionary<string, SourceConfig>(StringComparer.Ordinal);
+        var rawById = new Dictionary<string, HoconRawSourceEntry?>(StringComparer.Ordinal);
+        for (var i = 0; i < oldConfig.Sources.Count && i < oldRawSources.Count; i++)
+        {
+            var oldSource = oldConfig.Sources[i];
+            oldById[oldSource.Id] = oldSource;
+            rawById[oldSource.Id] = rawMap.Entries.GetValueOrDefault(oldRawSources[i].Key);
+        }
+
         SectionEdit[] edits =
         [
             new(
                 "sources",
-                string.Join("\n", BuildSourcesBlock(sources, extras, rawEntries))
+                string.Join(
+                    "\n",
+                    BuildSourcesBlock(sources, oldById, rawById, rawMap.TrailingComments)
+                )
             ),
         ];
-        WriteConfig(root, original, parsed, edits);
+        WriteConfig(
+            config,
+            edits,
+            after =>
+            {
+                if (!SourcesEqual(sources, after.Sources))
+                {
+                    throw UnsafeLayout("sources");
+                }
+            }
+        );
     }
 
     public static void WriteRid(string root, string? rid)
     {
-        var (original, parsed) = ReadConfig(root);
+        var config = ReadConfig(root);
         var block = string.IsNullOrWhiteSpace(rid)
             ? null
             : $"rid = {HoconConfig.Quote(rid)}";
+        var expected = string.IsNullOrWhiteSpace(rid) ? null : rid;
         SectionEdit[] edits = [new("rid", block)];
-        WriteConfig(root, original, parsed, edits);
+        WriteConfig(
+            config,
+            edits,
+            after =>
+            {
+                if (!string.Equals(after.Rid, expected, StringComparison.Ordinal))
+                {
+                    throw UnsafeLayout("rid");
+                }
+            }
+        );
     }
 
-    private sealed record SectionEdit(string Name, string? Block);
-
-    private static (string Original, HoconRoot Parsed) ReadConfig(string root)
+    private static ConfigText ReadConfig(string root)
     {
         var path = Path.Combine(root, "seiko.conf");
         if (!File.Exists(path))
@@ -79,10 +131,13 @@ public static class ConfigWriter
             throw new SeikoException($"missing {path}; run `sk init`", "config");
         }
 
+        var bytes = File.ReadAllBytes(path);
+        var hasBom =
+            bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
         var text = File.ReadAllText(path);
         try
         {
-            return (text, HoconConfig.Parse(text));
+            return new ConfigText(path, text, HoconConfig.Parse(text), hasBom);
         }
         catch (Exception ex)
         {
@@ -90,30 +145,11 @@ public static class ConfigWriter
         }
     }
 
-    private static void WriteConfig(
-        string root,
-        string original,
-        HoconRoot parsed,
-        IReadOnlyList<SectionEdit> edits
-    )
+    private static HoconDocument ParseDocument(string original)
     {
-        var output = RenderEdited(original, edits);
-        EnsureSafeEdit(original, output, edits);
-        WriteText(root, output);
-    }
-
-    // Replace only the edited top-level declarations in the original source
-    // text. Every other declaration, comment, substitution, environment
-    // reference and layout detail stays byte for byte as the user wrote it.
-    private static string RenderEdited(
-        string original,
-        IReadOnlyList<SectionEdit> edits
-    )
-    {
-        List<HoconFieldSpan> fields;
         try
         {
-            fields = HoconText.TopLevelFields(original);
+            return HoconText.ParseDocument(original);
         }
         catch (Exception ex)
         {
@@ -123,7 +159,28 @@ public static class ConfigWriter
                 ex
             );
         }
+    }
 
+    private static void WriteConfig(
+        ConfigText config,
+        IReadOnlyList<SectionEdit> edits,
+        Action<SeikoConfig> verify
+    )
+    {
+        var output = RenderEdited(config.Original, edits);
+        EnsureSafeEdit(config, output, edits, verify);
+        WriteText(config.Path, output, config.HasBom);
+    }
+
+    // Replace only the edited top-level declarations in the original source
+    // text. Every other declaration, comment, substitution, environment
+    // reference and layout detail stays as the user wrote it.
+    private static string RenderEdited(
+        string original,
+        IReadOnlyList<SectionEdit> edits
+    )
+    {
+        var document = ParseDocument(original);
         var newline = original.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         var replacements = new List<(int Start, int End, string Text)>();
         var appended = new List<string>();
@@ -135,9 +192,13 @@ public static class ConfigWriter
                 continue;
             }
 
-            var matches = fields
-                .Where(field =>
-                    string.Equals(field.Key, edit.Name, StringComparison.OrdinalIgnoreCase)
+            var matches = document
+                .Members.Where(member =>
+                    string.Equals(
+                        member.Key.Segments[0],
+                        edit.Name,
+                        StringComparison.OrdinalIgnoreCase
+                    )
                 )
                 .ToList();
             if (matches.Count == 0)
@@ -145,7 +206,8 @@ public static class ConfigWriter
                 if (edit.Block is not null)
                 {
                     appended.Add(
-                        NormalizeNewlines(edit.Block).Replace("\n", newline, StringComparison.Ordinal)
+                        NormalizeNewlines(edit.Block)
+                            .Replace("\n", newline, StringComparison.Ordinal)
                     );
                 }
 
@@ -154,15 +216,19 @@ public static class ConfigWriter
 
             if (edit.Block is null)
             {
-                replacements.AddRange(matches.Select(field => RemovalSpan(original, field)));
+                replacements.AddRange(
+                    matches.Select(member => RemovalSpan(original, member.Key.Start, member.Value.End))
+                );
                 continue;
             }
 
             var block = NormalizeNewlines(edit.Block)
                 .Replace("\n", newline, StringComparison.Ordinal);
-            replacements.Add((matches[0].Start, matches[0].End, block));
+            replacements.Add((matches[0].Key.Start, matches[0].Value.End, block));
             replacements.AddRange(
-                matches.Skip(1).Select(field => RemovalSpan(original, field))
+                matches
+                    .Skip(1)
+                    .Select(member => RemovalSpan(original, member.Key.Start, member.Value.End))
             );
         }
 
@@ -184,12 +250,33 @@ public static class ConfigWriter
 
         if (appended.Count > 0)
         {
-            if (output.Length > 0 && !output.EndsWith('\n'))
+            var joined = string.Join(newline, appended);
+            if (document.RootBraced)
             {
-                output += newline;
+                var before = output[..document.RootClose];
+                var lead =
+                    before.Length > 0 && !before.EndsWith('\n') ? newline : "";
+                output =
+                    before
+                    + lead
+                    + joined
+                    + newline
+                    + output[document.RootClose..];
             }
+            else
+            {
+                var hadTrailingNewline = output.Length > 0 && output.EndsWith('\n');
+                if (output.Length > 0 && !hadTrailingNewline)
+                {
+                    output += newline;
+                }
 
-            output += string.Join(newline, appended);
+                output += joined;
+                if (hadTrailingNewline)
+                {
+                    output += newline;
+                }
+            }
         }
 
         return output;
@@ -197,11 +284,10 @@ public static class ConfigWriter
 
     private static (int Start, int End, string Text) RemovalSpan(
         string text,
-        HoconFieldSpan field
+        int start,
+        int end
     )
     {
-        var start = field.Start;
-        var end = field.End;
         var lineStart = start == 0 ? 0 : text.LastIndexOf('\n', start - 1) + 1;
         var lineEnd = text.IndexOf('\n', end);
         if (lineEnd < 0)
@@ -246,16 +332,15 @@ public static class ConfigWriter
     }
 
     private static void EnsureSafeEdit(
-        string original,
+        ConfigText config,
         string edited,
-        IReadOnlyList<SectionEdit> edits
+        IReadOnlyList<SectionEdit> edits,
+        Action<SeikoConfig> verify
     )
     {
-        HoconRoot before;
         HoconRoot after;
         try
         {
-            before = HoconConfig.Parse(original);
             after = HoconConfig.Parse(edited);
         }
         catch (Exception ex)
@@ -267,28 +352,18 @@ public static class ConfigWriter
             );
         }
 
+        var beforeDoc = ParseDocument(config.Original);
+        var afterDoc = ParseDocument(edited);
         var editNames = edits.Select(edit => edit.Name).ToList();
-        List<HoconFieldSpan> beforeSpans;
-        List<HoconFieldSpan> afterSpans;
-        try
-        {
-            beforeSpans = HoconText.TopLevelFields(original);
-            afterSpans = HoconText.TopLevelFields(edited);
-        }
-        catch (Exception ex)
-        {
-            throw new SeikoException(
-                $"cannot safely edit seiko.conf ({ex.Message})",
-                "config",
-                ex
-            );
-        }
-
         foreach (var edit in edits)
         {
-            var actual = afterSpans
-                .Where(field =>
-                    string.Equals(field.Key, edit.Name, StringComparison.OrdinalIgnoreCase)
+            var actual = afterDoc
+                .Members.Where(member =>
+                    string.Equals(
+                        member.Key.Segments[0],
+                        edit.Name,
+                        StringComparison.OrdinalIgnoreCase
+                    )
                 )
                 .ToList();
             if (edit.Block is null)
@@ -304,7 +379,7 @@ public static class ConfigWriter
             if (
                 actual.Count != 1
                 || !string.Equals(
-                    NormalizeNewlines(actual[0].Raw(edited)),
+                    NormalizeNewlines(DeclarationRaw(edited, actual[0])),
                     NormalizeNewlines(edit.Block),
                     StringComparison.Ordinal
                 )
@@ -314,62 +389,67 @@ public static class ConfigWriter
             }
         }
 
-        var beforeFields = TopLevelExcept(before, editNames)
-            .Select(pair => (pair.Key, HoconConfig.RenderValue(pair.Value)))
+        // Every unedited declaration must still have exactly the same raw
+        // source. Its evaluated value may legitimately follow an edited field
+        // (for example `meta = ${rid}` when `rid` changes).
+        var beforeRaw = beforeDoc
+            .Members.Where(member =>
+                !editNames.Contains(
+                    member.Key.Segments[0],
+                    StringComparer.OrdinalIgnoreCase
+                )
+            )
+            .Select(member => DeclarationRaw(config.Original, member))
             .ToList();
-        var afterFields = TopLevelExcept(after, editNames)
-            .Select(pair => (pair.Key, HoconConfig.RenderValue(pair.Value)))
-            .ToList();
-        if (!beforeFields.SequenceEqual(afterFields))
-        {
-            throw UnsafeLayout(editNames[0]);
-        }
-
-        // Comparing raw declarations proves the edit did not rewrite an
-        // unedited field's expression into its current evaluated value.
-        var beforeRaw = beforeSpans
-            .Where(field => !editNames.Contains(field.Key, StringComparer.OrdinalIgnoreCase))
-            .Select(field => (field.Key, field.Raw(original)))
-            .ToList();
-        var afterRaw = afterSpans
-            .Where(field => !editNames.Contains(field.Key, StringComparer.OrdinalIgnoreCase))
-            .Select(field => (field.Key, field.Raw(edited)))
+        var afterRaw = afterDoc
+            .Members.Where(member =>
+                !editNames.Contains(
+                    member.Key.Segments[0],
+                    StringComparer.OrdinalIgnoreCase
+                )
+            )
+            .Select(member => DeclarationRaw(edited, member))
             .ToList();
         if (!beforeRaw.SequenceEqual(afterRaw))
         {
             throw UnsafeLayout(editNames[0]);
         }
+
+        SeikoConfig reloaded;
+        try
+        {
+            reloaded = ConfigLoader.LoadParsed(after, config.Path, requireSources: false);
+        }
+        catch (Exception ex)
+        {
+            throw new SeikoException(
+                $"cannot safely edit {editNames[0]} in seiko.conf ({ex.Message})",
+                "config",
+                ex
+            );
+        }
+
+        verify(reloaded);
     }
+
+    private static string DeclarationRaw(string text, HoconMember member) =>
+        text[member.Key.Start..member.Value.End];
 
     private static string NormalizeNewlines(string text) =>
         text.Replace("\r\n", "\n", StringComparison.Ordinal);
 
-    private static IEnumerable<(string Key, HoconValue Value)> TopLevelExcept(
-        HoconRoot root,
-        IReadOnlyList<string> names
-    ) =>
-        root.AsEnumerable()
-            .Where(pair => !names.Contains(pair.Key, StringComparer.OrdinalIgnoreCase))
-            .Select(pair => (pair.Key, pair.Value.Value));
-
     private static SeikoException UnsafeLayout(string key) =>
         new($"cannot safely edit {key} in seiko.conf", "config");
 
-    private static void WriteText(string root, string output)
+    private static void WriteText(string path, string output, bool hasBom)
     {
-        var path = Path.Combine(root, "seiko.conf");
-        if (!output.EndsWith('\n'))
-        {
-            output += "\n";
-        }
-
         var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
             File.WriteAllText(
                 temp,
                 output,
-                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: hasBom)
             );
             File.Move(temp, path, overwrite: true);
         }
@@ -383,6 +463,171 @@ public static class ConfigWriter
 
             throw;
         }
+    }
+
+    private static bool SourcesEqual(
+        IReadOnlyList<SourceConfig> expected,
+        IReadOnlyList<SourceConfig> actual
+    )
+    {
+        if (expected.Count != actual.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < expected.Count; i++)
+        {
+            var left = NormalizeSource(expected[i]);
+            var right = NormalizeSource(actual[i]);
+            if (
+                !string.Equals(left.Id, right.Id, StringComparison.Ordinal)
+                || !string.Equals(left.Index, right.Index, StringComparison.Ordinal)
+                || !StringListsEqual(left.Mirrors, right.Mirrors)
+                || !StringListsEqual(left.TokenHosts, right.TokenHosts)
+            )
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static SourceConfig NormalizeSource(SourceConfig source)
+    {
+        var index =
+            SourceUrls.IsHttp(source.Index) ? source.Index.Trim() : source.Index;
+        var mirrors =
+            source.Mirrors is { Count: > 0 }
+                ? source.Mirrors.Select(mirror => mirror.Trim()).ToList()
+                : null;
+        var hosts = new List<string>();
+        foreach (var host in source.TokenHosts ?? [])
+        {
+            var trimmed = host.Trim();
+            if (
+                trimmed.Length > 0
+                && !hosts.Contains(trimmed, StringComparer.OrdinalIgnoreCase)
+            )
+            {
+                hosts.Add(trimmed);
+            }
+        }
+
+        return new SourceConfig
+        {
+            Id = source.Id,
+            Index = index,
+            Mirrors = mirrors,
+            TokenHosts = hosts.Count > 0 ? hosts : null,
+        };
+    }
+
+    private static bool StringListsEqual(List<string>? left, List<string>? right)
+    {
+        if (left is null || left.Count == 0)
+        {
+            return right is null || right.Count == 0;
+        }
+
+        if (right is null || left.Count != right.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < left.Count; i++)
+        {
+            if (!string.Equals(left[i], right[i], StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool SpecsEqual(IReadOnlyList<SeiSpec> expected, List<SeiSpec> actual)
+    {
+        if (expected.Count != actual.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < expected.Count; i++)
+        {
+            if (
+                !string.Equals(expected[i].Name, actual[i].Name, StringComparison.Ordinal)
+                || !string.Equals(
+                    expected[i].Version,
+                    actual[i].Version,
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool OriginsEqual(
+        IReadOnlyList<OriginSpec> expected,
+        List<OriginSpec> actual
+    )
+    {
+        if (expected.Count != actual.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < expected.Count; i++)
+        {
+            var left = expected[i];
+            var right = actual[i];
+            if (
+                !string.Equals(left.Name, right.Name, StringComparison.Ordinal)
+                || !left.Paths.SequenceEqual(right.Paths, StringComparer.Ordinal)
+                || left.Selectors.Count != right.Selectors.Count
+            )
+            {
+                return false;
+            }
+
+            for (var j = 0; j < left.Selectors.Count; j++)
+            {
+                var leftSelector = left.Selectors[j];
+                var rightSelector = right.Selectors[j];
+                if (
+                    !string.Equals(leftSelector.Rid, rightSelector.Rid, StringComparison.Ordinal)
+                    || leftSelector.Prerequisites.Count != rightSelector.Prerequisites.Count
+                )
+                {
+                    return false;
+                }
+
+                for (var k = 0; k < leftSelector.Prerequisites.Count; k++)
+                {
+                    if (
+                        !string.Equals(
+                            leftSelector.Prerequisites[k].Name,
+                            rightSelector.Prerequisites[k].Name,
+                            StringComparison.Ordinal
+                        )
+                        || !string.Equals(
+                            leftSelector.Prerequisites[k].Version,
+                            rightSelector.Prerequisites[k].Version,
+                            StringComparison.Ordinal
+                        )
+                    )
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
     }
 
     private static List<string> BuildOriginBlock(IReadOnlyList<OriginSpec> origins)
@@ -455,100 +700,11 @@ public static class ConfigWriter
         return lines;
     }
 
-    private static Dictionary<string, List<KeyValuePair<string, HoconValue>>> ReadSourceExtras(
-        HoconRoot parsed
-    )
-    {
-        var extras = new Dictionary<string, List<KeyValuePair<string, HoconValue>>>(
-            StringComparer.Ordinal
-        );
-        foreach (var rawSource in ConfigLoader.ReadRawSources(parsed))
-        {
-            var id = rawSource.String("id");
-            if (string.IsNullOrEmpty(id) || extras.ContainsKey(id))
-            {
-                continue;
-            }
-
-            extras[id] = rawSource
-                .Fields.Where(field => !s_sourceFieldNames.Contains(field.Key))
-                .ToList();
-        }
-
-        return extras;
-    }
-
-    private static Dictionary<string, string> ReadRawSourceEntries(string original)
-    {
-        var entries = new Dictionary<string, string>(StringComparer.Ordinal);
-        var ambiguous = new HashSet<string>(StringComparer.Ordinal);
-        try
-        {
-            var fields = HoconText.TopLevelFields(original);
-            foreach (
-                var field in fields.Where(field =>
-                    string.Equals(field.Key, "sources", StringComparison.OrdinalIgnoreCase)
-                )
-            )
-            {
-                foreach (var raw in HoconText.ArrayObjectItems(original, field.ValueStart))
-                {
-                    string? id;
-                    bool hasRetiredPriority;
-                    try
-                    {
-                        var rawFields = HoconText.TopLevelFields(raw);
-                        var idField = rawFields.FirstOrDefault(item =>
-                            string.Equals(item.Key, "id", StringComparison.OrdinalIgnoreCase)
-                        );
-                        hasRetiredPriority = rawFields.Any(item =>
-                            string.Equals(
-                                item.Key,
-                                "priority",
-                                StringComparison.OrdinalIgnoreCase
-                            )
-                        );
-                        if (idField.Key is null)
-                        {
-                            continue;
-                        }
-
-                        var idText = raw[idField.ValueStart..idField.End];
-                        var evaluated = HoconConfig.Parse("id = " + idText);
-                        id = HoconConfig.ReadScalar(
-                            HoconConfig.FindTopLevel(evaluated, "id")
-                        );
-                    }
-                    catch (Exception)
-                    {
-                        continue;
-                    }
-
-                    if (string.IsNullOrEmpty(id) || hasRetiredPriority || ambiguous.Contains(id))
-                    {
-                        continue;
-                    }
-
-                    if (!entries.TryAdd(id, raw))
-                    {
-                        entries.Remove(id);
-                        ambiguous.Add(id);
-                    }
-                }
-            }
-        }
-        catch (Exception)
-        {
-            return [];
-        }
-
-        return entries;
-    }
-
     private static List<string> BuildSourcesBlock(
         IReadOnlyList<SourceConfig> sources,
-        IReadOnlyDictionary<string, List<KeyValuePair<string, HoconValue>>> extras,
-        IReadOnlyDictionary<string, string> rawEntries
+        IReadOnlyDictionary<string, SourceConfig> oldSources,
+        IReadOnlyDictionary<string, HoconRawSourceEntry?> rawById,
+        IReadOnlyList<string> trailingComments
     )
     {
         if (sources.Count == 0)
@@ -559,46 +715,137 @@ public static class ConfigWriter
         var lines = new List<string> { "sources = [" };
         foreach (var source in sources)
         {
-            if (rawEntries.TryGetValue(source.Id, out var raw))
+            oldSources.TryGetValue(source.Id, out var old);
+            rawById.TryGetValue(source.Id, out var raw);
+            if (raw is not null)
             {
-                lines.Add($"  {raw},");
-                continue;
+                foreach (var comment in raw.LeadingComments)
+                {
+                    lines.Add($"  {comment.Trim()}");
+                }
             }
 
-            var parts = new List<string>
+            var fields = new List<(
+                string Text,
+                List<string> Leading,
+                string? Trailing
+            )>();
+            void AddField(string text, HoconRawField? sourceField) =>
+                fields.Add(
+                    (
+                        text,
+                        sourceField?.LeadingComments ?? [],
+                        sourceField?.TrailingComment
+                    )
+                );
+
+            var rawId = raw?.Find("id");
+            AddField(
+                $"id = {(old is not null && rawId is not null ? HoconSourceText.RenderValue(rawId.Value) : HoconConfig.Quote(source.Id))}",
+                rawId
+            );
+
+            var rawIndex = raw?.Find("index");
+            var reuseIndex =
+                old is not null
+                && rawIndex is not null
+                && string.Equals(old.Index, source.Index, StringComparison.Ordinal);
+            AddField(
+                $"index = {(reuseIndex ? HoconSourceText.RenderValue(rawIndex!.Value) : HoconConfig.Quote(source.Index))}",
+                rawIndex
+            );
+
+            if (source.Mirrors is { Count: > 0 })
             {
-                $"id = \"{HoconConfig.Escape(source.Id)}\"",
-                $"index = \"{HoconConfig.Escape(source.Index)}\"",
-            };
-            AddStringList(parts, "mirrors", source.Mirrors);
-            AddStringList(parts, "tokenHosts", source.TokenHosts);
-            if (extras.TryGetValue(source.Id, out var extraFields))
+                var rawMirrors = raw?.Find("mirrors");
+                var reuseMirrors =
+                    old is not null
+                    && rawMirrors is not null
+                    && StringListsEqual(old.Mirrors, source.Mirrors);
+                AddField(
+                    reuseMirrors
+                        ? $"mirrors = {HoconSourceText.RenderValue(rawMirrors!.Value)}"
+                        : $"{FormatStringList("mirrors", source.Mirrors)}",
+                    rawMirrors
+                );
+            }
+
+            if (source.TokenHosts is { Count: > 0 })
             {
-                foreach (var field in extraFields)
+                var rawHosts = raw?.Find("tokenHosts");
+                var reuseHosts =
+                    old is not null
+                    && rawHosts is not null
+                    && StringListsEqual(old.TokenHosts, source.TokenHosts);
+                AddField(
+                    reuseHosts
+                        ? $"tokenHosts = {HoconSourceText.RenderValue(rawHosts!.Value)}"
+                        : $"{FormatStringList("tokenHosts", source.TokenHosts)}",
+                    rawHosts
+                );
+            }
+
+            if (raw is not null)
+            {
+                foreach (var field in raw.Fields)
                 {
-                    parts.Add(
-                        $"{HoconConfig.FormatKey(field.Key)} = {HoconConfig.RenderValue(field.Value)}"
+                    if (s_sourceFieldNames.Contains(field.Key))
+                    {
+                        continue;
+                    }
+
+                    AddField(
+                        $"{HoconConfig.FormatKey(field.Key)} = {HoconSourceText.RenderValue(field.Value)}",
+                        field
                     );
                 }
             }
 
-            lines.Add($"  {{ {string.Join(", ", parts)} }},");
+            var trailing =
+                raw?.TrailingComment is { } commentText ? $" {commentText.Trim()}" : "";
+            var multiline = fields.Any(field =>
+                field.Leading.Count > 0
+                || field.Trailing is not null
+                || field.Text.Contains('\n', StringComparison.Ordinal)
+            );
+            if (!multiline)
+            {
+                lines.Add(
+                    $"  {{ {string.Join(", ", fields.Select(field => field.Text))} }},{trailing}"
+                );
+            }
+            else
+            {
+                lines.Add("  {");
+                for (var i = 0; i < fields.Count; i++)
+                {
+                    var field = fields[i];
+                    foreach (var comment in field.Leading)
+                    {
+                        lines.Add($"    {comment.Trim()}");
+                    }
+
+                    var comma = i + 1 < fields.Count ? "," : "";
+                    var fieldTrailing =
+                        field.Trailing is { } trailingText
+                            ? $" {trailingText.Trim()}"
+                            : "";
+                    lines.Add($"    {field.Text}{comma}{fieldTrailing}");
+                }
+
+                lines.Add($"  }},{trailing}");
+            }
+        }
+
+        foreach (var comment in trailingComments)
+        {
+            lines.Insert(lines.Count - 1, $"  {comment.Trim()}");
         }
 
         lines.Add("]");
         return lines;
     }
 
-    private static void AddStringList(
-        List<string> parts,
-        string key,
-        IReadOnlyList<string>? values
-    )
-    {
-        if (values is { Count: > 0 })
-        {
-            var items = values.Select(HoconConfig.Quote);
-            parts.Add($"{key} = [{string.Join(", ", items)}]");
-        }
-    }
+    private static string FormatStringList(string key, IReadOnlyList<string> values) =>
+        $"{key} = [{string.Join(", ", values.Select(HoconConfig.Quote))}]";
 }
