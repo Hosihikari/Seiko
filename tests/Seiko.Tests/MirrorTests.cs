@@ -3943,6 +3943,22 @@ public sealed class MirrorTests
         "C:/user:PASS/a/b@127.0.0.1/path?sig=SEC",
         "C:/127.0.0.1/path"
     )]
+    [InlineData(
+        "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET",
+        "https:/127.0.0.1/a"
+    )]
+    [InlineData("//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a")]
+    [InlineData(
+        "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET",
+        "https:/127.0.0.1/a"
+    )]
+    [InlineData("U:PASS@127.0.0.1/path", "127.0.0.1/path")]
+    [InlineData("c:pkg@v1/index.json", "c:pkg@v1/index.json")]
+    [InlineData("C:pkg@v1.2/index.json", "C:pkg@v1.2/index.json")]
+    [InlineData(
+        "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
+        "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
+    )]
     public void Mcp_AuditRedactsMalformedCredentialIndexArguments(
         string index,
         string expected
@@ -3973,6 +3989,7 @@ public sealed class MirrorTests
         var auditText = File.ReadAllText(audit);
         Assert.DoesNotContain("PASS", auditText);
         Assert.DoesNotContain("WORD", auditText);
+        Assert.DoesNotContain("ACCESSKEY", auditText);
         Assert.DoesNotContain("sig=SEC", auditText);
     }
 
@@ -4045,6 +4062,50 @@ public sealed class MirrorTests
         "see https://127.0.0.1/a failed: timeout",
         "see https://127.0.0.1/a failed: timeout"
     )]
+    [InlineData(
+        "error https://127.0.0.1/a?token=123 SECRET",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?sig=first moreSecret",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?token=xx secret tail",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?token=xx secret done",
+        "error https://127.0.0.1/a done"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a beta.v1 c/d?sig=SECRET",
+        "error https://127.0.0.1/a%20beta.v1%20c/d"
+    )]
+    [InlineData(
+        "error https:/user:PASS a.b word@127.0.0.1/x",
+        "error https:/127.0.0.1/x"
+    )]
+    [InlineData(
+        "error https://user:PASS a.b word@127.0.0.1/x",
+        "error https://127.0.0.1/x"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?key=abc done",
+        "error https://127.0.0.1/a done"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc HTTP 503",
+        "error https://127.0.0.1/a HTTP 503"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc status: timeout",
+        "error https://127.0.0.1/a status: timeout"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc DONE",
+        "error https://127.0.0.1/a DONE"
+    )]
     public void Mcp_AuditRedactsSourceRemoveIdFreeText(
         string id,
         string expected
@@ -4078,6 +4139,8 @@ public sealed class MirrorTests
         Assert.DoesNotContain("FIRST", auditText);
         Assert.DoesNotContain("SECRETTAIL", auditText);
         Assert.DoesNotContain("sig=SEC", auditText);
+        Assert.DoesNotContain("SECRET", auditText);
+        Assert.DoesNotContain("moreSecret", auditText);
     }
 
     [Theory]
@@ -4085,6 +4148,18 @@ public sealed class MirrorTests
     [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
     [InlineData("\\\\user:PASS@127.0.0.1\\a?sig=SEC", "\\\\127.0.0.1\\a")]
     [InlineData("u:PASS@127.0.0.1/a", "127.0.0.1/a")]
+    [InlineData(
+        "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET",
+        "https:/127.0.0.1/a"
+    )]
+    [InlineData("//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a")]
+    [InlineData(
+        "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET",
+        "https:/127.0.0.1/a"
+    )]
+    [InlineData("U:PASS@127.0.0.1/path", "127.0.0.1/path")]
+    [InlineData("c:pkg@v1/index.json", "c:pkg@v1/index.json")]
+    [InlineData("C:pkg@v1.2/index.json", "C:pkg@v1.2/index.json")]
     public void Config_RedactsDriveLikeMirrorErrors(string mirror, string expected)
     {
         using var fixture = new Fixture();
@@ -4105,6 +4180,18 @@ public sealed class MirrorTests
     [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
     [InlineData("\\\\user:PASS@127.0.0.1\\a?sig=SEC", "\\\\127.0.0.1\\a")]
     [InlineData("u:PASS@127.0.0.1/a", "127.0.0.1/a")]
+    [InlineData(
+        "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET",
+        "https:/127.0.0.1/a"
+    )]
+    [InlineData("//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a")]
+    [InlineData(
+        "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET",
+        "https:/127.0.0.1/a"
+    )]
+    [InlineData("U:PASS@127.0.0.1/path", "127.0.0.1/path")]
+    [InlineData("c:pkg@v1/index.json", "c:pkg@v1/index.json")]
+    [InlineData("C:pkg@v1.2/index.json", "C:pkg@v1.2/index.json")]
     public void Mcp_AuditRedactsDriveLikeMirrorArguments(string mirror, string expected)
     {
         using var fixture = new Fixture();
@@ -4129,8 +4216,6 @@ public sealed class MirrorTests
             }
         );
 
-        Assert.True(result["isError"]!.GetValue<bool>());
-        Assert.Contains(expected, ToolText(result));
         var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
         Assert.Equal(
             expected,
@@ -4138,8 +4223,11 @@ public sealed class MirrorTests
         );
         var auditText = File.ReadAllText(audit);
         Assert.DoesNotContain("PASS", auditText);
+        Assert.DoesNotContain("ACCESSKEY", auditText);
         Assert.DoesNotContain("sig=SEC", auditText);
         Assert.DoesNotContain("key=SEC", auditText);
+        Assert.True(result["isError"]!.GetValue<bool>());
+        Assert.Contains(expected, ToolText(result));
     }
 
     [Theory]
@@ -4323,6 +4411,30 @@ public sealed class MirrorTests
                 "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
                 "https://127.0.0.1/a%20https://127.0.0.1/b"
             },
+            {
+                "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET",
+                "https:/127.0.0.1/a"
+            },
+            { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
+            {
+                "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET",
+                "https:/127.0.0.1/a"
+            },
+            { "U:PASS@127.0.0.1/path", "127.0.0.1/path" },
+            { "c:pkg@v1/index.json", "c:pkg@v1/index.json" },
+            { "C:pkg@v1.2/index.json", "C:pkg@v1.2/index.json" },
+            {
+                "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
+                "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
+            },
+            {
+                "https://127.0.0.1/redirect/http://localhost:80",
+                "https://127.0.0.1/redirect/http://localhost:80"
+            },
+            {
+                "https://127.0.0.1/redirect/http://localhost/",
+                "https://127.0.0.1/redirect/http://localhost/"
+            },
         };
 
     [Theory]
@@ -4381,6 +4493,7 @@ public sealed class MirrorTests
         );
         Assert.DoesNotContain("PASS", problems);
         Assert.DoesNotContain("WORD", problems);
+        Assert.DoesNotContain("ACCESSKEY", problems);
         Assert.DoesNotContain("SECRET", problems);
         Assert.DoesNotContain("sig=SEC", problems);
         Assert.DoesNotContain("key=SEC", problems);
@@ -4403,6 +4516,7 @@ public sealed class MirrorTests
         var outputs = string.Join("\n", [cliList.Stdout, cliList.Stderr]);
         Assert.DoesNotContain("PASS", outputs);
         Assert.DoesNotContain("WORD", outputs);
+        Assert.DoesNotContain("ACCESSKEY", outputs);
         Assert.DoesNotContain("SECRET", outputs);
         Assert.DoesNotContain("sig=SEC", outputs);
         Assert.DoesNotContain("key=SEC", outputs);
@@ -4428,6 +4542,7 @@ public sealed class MirrorTests
         var outputs = string.Join("\n", [cliStatus.Stdout, cliStatus.Stderr]);
         Assert.DoesNotContain("PASS", outputs);
         Assert.DoesNotContain("WORD", outputs);
+        Assert.DoesNotContain("ACCESSKEY", outputs);
         Assert.DoesNotContain("SECRET", outputs);
         Assert.DoesNotContain("sig=SEC", outputs);
         Assert.DoesNotContain("key=SEC", outputs);
@@ -4456,6 +4571,7 @@ public sealed class MirrorTests
         var output = ToolText(mcpList);
         Assert.DoesNotContain("PASS", output);
         Assert.DoesNotContain("WORD", output);
+        Assert.DoesNotContain("ACCESSKEY", output);
         Assert.DoesNotContain("SECRET", output);
         Assert.DoesNotContain("sig=SEC", output);
         Assert.DoesNotContain("key=SEC", output);
@@ -4487,6 +4603,7 @@ public sealed class MirrorTests
         var output = ToolText(mcpStatus);
         Assert.DoesNotContain("PASS", output);
         Assert.DoesNotContain("WORD", output);
+        Assert.DoesNotContain("ACCESSKEY", output);
         Assert.DoesNotContain("SECRET", output);
         Assert.DoesNotContain("sig=SEC", output);
         Assert.DoesNotContain("key=SEC", output);
@@ -4511,18 +4628,19 @@ public sealed class MirrorTests
             "source_list",
             new JsonObject { ["root"] = fixture.Root }
         );
+        var auditText = File.ReadAllText(audit);
+        Assert.DoesNotContain("PASS", auditText);
+        Assert.DoesNotContain("WORD", auditText);
+        Assert.DoesNotContain("ACCESSKEY", auditText);
+        Assert.DoesNotContain("SECRET", auditText);
+        Assert.DoesNotContain("sig=SEC", auditText);
+        Assert.DoesNotContain("key=SEC", auditText);
         Assert.False(mcpList["isError"]!.GetValue<bool>());
         Assert.Equal(
             expected,
             JsonNode.Parse(ToolText(mcpList))!.AsArray().Single()!["index"]!
                 .GetValue<string>()
         );
-        var auditText = File.ReadAllText(audit);
-        Assert.DoesNotContain("PASS", auditText);
-        Assert.DoesNotContain("WORD", auditText);
-        Assert.DoesNotContain("SECRET", auditText);
-        Assert.DoesNotContain("sig=SEC", auditText);
-        Assert.DoesNotContain("key=SEC", auditText);
     }
 
     public static TheoryData<string, string> TokenHostCases =>
@@ -4541,6 +4659,16 @@ public sealed class MirrorTests
                 "\\\\127.0.0.1\\a"
             },
             { "u:PASS@127.0.0.1/a", "127.0.0.1/a" },
+            {
+                "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET",
+                "https:/127.0.0.1/a"
+            },
+            { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
+            {
+                "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET",
+                "https:/127.0.0.1/a"
+            },
+            { "U:PASS@127.0.0.1/path", "127.0.0.1/path" },
         };
 
     [Theory]
@@ -4568,6 +4696,7 @@ public sealed class MirrorTests
         Assert.Contains(expected, error.Message);
         Assert.DoesNotContain("PASS", error.Message);
         Assert.DoesNotContain("WORD", error.Message);
+        Assert.DoesNotContain("ACCESSKEY", error.Message);
         Assert.DoesNotContain("SECRET", error.Message);
     }
 
@@ -4599,6 +4728,7 @@ public sealed class MirrorTests
         Assert.Contains(expected, cli.Stderr);
         Assert.DoesNotContain("PASS", cli.Stderr);
         Assert.DoesNotContain("WORD", cli.Stderr);
+        Assert.DoesNotContain("ACCESSKEY", cli.Stderr);
         Assert.DoesNotContain("SECRET", cli.Stderr);
     }
 
@@ -4633,6 +4763,7 @@ public sealed class MirrorTests
         Assert.Contains(expected, text);
         Assert.DoesNotContain("PASS", text);
         Assert.DoesNotContain("WORD", text);
+        Assert.DoesNotContain("ACCESSKEY", text);
         Assert.DoesNotContain("SECRET", text);
     }
 
@@ -4672,6 +4803,7 @@ public sealed class MirrorTests
         var auditText = File.ReadAllText(audit);
         Assert.DoesNotContain("PASS", auditText);
         Assert.DoesNotContain("WORD", auditText);
+        Assert.DoesNotContain("ACCESSKEY", auditText);
         Assert.DoesNotContain("SECRET", auditText);
     }
 

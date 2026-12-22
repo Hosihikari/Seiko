@@ -178,6 +178,31 @@ public sealed class UrlRedactionTests
             "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
             "https://127.0.0.1/a%20https://127.0.0.1/b"
         },
+        {
+            "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET",
+            "https:/127.0.0.1/a"
+        },
+        { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
+        {
+            "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET",
+            "https:/127.0.0.1/a"
+        },
+        { "U:PASS@127.0.0.1/path", "127.0.0.1/path" },
+        { "c:pkg@v1/index.json", "c:pkg@v1/index.json" },
+        { "C:pkg@v1.2/index.json", "C:pkg@v1.2/index.json" },
+        { "C:dir@localhost//a b", "C:dir@localhost//a b" },
+        {
+            "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
+            "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
+        },
+        {
+            "https://127.0.0.1/redirect/http://localhost:80",
+            "https://127.0.0.1/redirect/http://localhost:80"
+        },
+        {
+            "https://127.0.0.1/redirect/http://localhost/",
+            "https://127.0.0.1/redirect/http://localhost/"
+        },
     };
 
     [Theory]
@@ -322,6 +347,106 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
+    [InlineData(
+        "error https://127.0.0.1/a?token=123 SECRET",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?sig=first moreSecret",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?token=xx secret tail",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?token=xx secret done",
+        "error https://127.0.0.1/a done"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a beta.v1 c/d?sig=SECRET",
+        "error https://127.0.0.1/a%20beta.v1%20c/d"
+    )]
+    [InlineData(
+        "error https:/user:PASS a.b word@127.0.0.1/x",
+        "error https:/127.0.0.1/x"
+    )]
+    [InlineData(
+        "error https://user:PASS a.b word@127.0.0.1/x",
+        "error https://127.0.0.1/x"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?token=123; SECRET",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?key=abc done",
+        "error https://127.0.0.1/a done"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc HTTP 503",
+        "error https://127.0.0.1/a HTTP 503"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc status: timeout",
+        "error https://127.0.0.1/a status: timeout"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc done now",
+        "error https://127.0.0.1/a done now"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc done.",
+        "error https://127.0.0.1/a done."
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc DONE",
+        "error https://127.0.0.1/a DONE"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?sig=first HTTP 404",
+        "error https://127.0.0.1/a HTTP 404"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?token=abc Failed to open",
+        "error https://127.0.0.1/a Failed to open"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc 503",
+        "error https://127.0.0.1/a 503"
+    )]
+    [InlineData(
+        "error C:pkg@v1.2/index.json",
+        "error C:pkg@v1.2/index.json"
+    )]
+    [InlineData(
+        "error c:pkg@v1/index.json",
+        "error c:pkg@v1/index.json"
+    )]
+    public void RedactText_RemovesLexicalSecretsAndKeepsDiagnostics(
+        string input,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
+    }
+
+    [Fact]
+    public void RedactText_HandlesDeepNestedHttpMarkersLinearly()
+    {
+        var text =
+            "https://127.0.0.1/"
+            + string.Concat(Enumerable.Repeat("http://a/", 8000))
+            + "z";
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = Urls.RedactText(text);
+
+        Assert.Equal(text, result);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2));
+    }
+
+    [Theory]
     [InlineData("C:dir@localhost//a b")]
     [InlineData("foo//a@v1.2/#pkg")]
     public void RedactValue_PreservesValidLocalPaths(string path)
@@ -332,8 +457,8 @@ public sealed class UrlRedactionTests
     [Theory]
     [InlineData("\\\\127.0.0.1\\a?sig=SECRET", "\\\\127.0.0.1\\a")]
     [InlineData("u:PASS@127.0.0.1/a?sig=SECRET", "127.0.0.1/a")]
-    [InlineData("C:dir@localhost//a b", "localhost//a b")]
-    public void RedactUrlAddress_TreatsValueAsUrlWithoutLocalExemption(
+    [InlineData("C:dir@localhost//a b", "C:dir@localhost//a b")]
+    public void RedactUrlAddress_UsesUnifiedStructuredClassification(
         string input,
         string expected
     )

@@ -23,7 +23,7 @@ internal static class SourceStatusProbe
                 var outcome = offline
                     ? ProbeOffline(uri, storePath)
                     : ProbeOnline(source, uri, proxy, session, storePath);
-                locations.Add(ToLocation(Urls.Redact(uri), outcome));
+                locations.Add(ToLocation(Urls.RedactAddress(uri.OriginalString), outcome));
             }
         }
         else
