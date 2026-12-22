@@ -1,58 +1,9 @@
-using System.Net;
 using System.Text;
 
 namespace Seiko;
 
 public static class Urls
 {
-    private static readonly HashSet<string> s_diagnosticWords = new(
-        StringComparer.OrdinalIgnoreCase
-    )
-    {
-        "aborted",
-        "canceled",
-        "cancelled",
-        "closed",
-        "complete",
-        "completed",
-        "connected",
-        "connecting",
-        "denied",
-        "done",
-        "end",
-        "error",
-        "fail",
-        "failed",
-        "failure",
-        "fatal",
-        "fetching",
-        "finished",
-        "found",
-        "invalid",
-        "loading",
-        "ok",
-        "open",
-        "opening",
-        "parsing",
-        "reading",
-        "refused",
-        "reset",
-        "retry",
-        "retrying",
-        "starting",
-        "status",
-        "stopped",
-        "stopping",
-        "success",
-        "succeeded",
-        "timeout",
-        "unavailable",
-        "unreachable",
-        "warn",
-        "warning",
-        "writing",
-    };
-
     public static bool TryGetHttp(string? value, out Uri? uri)
     {
         if (
@@ -69,9 +20,10 @@ public static class Urls
         return false;
     }
 
-    // Free text is scanned once, left to right. URL candidates are rewrites of
-    // syntactic URI components; prose credentials use the same structural
-    // redactor as structured fields so every exit classifies them identically.
+    // Free text is scanned once, left to right. A URL token is processed to its
+    // whitespace-delimited boundary; the scan then resumes after it so later
+    // URLs and scheme-less credentials in the same line are still redacted.
+    // Prose credentials use the same structural redactor as structured fields.
     public static string RedactText(string text)
     {
         if (string.IsNullOrEmpty(text))
@@ -100,180 +52,348 @@ public static class Urls
             {
                 var end = FindQuotedUrlEnd(text, urlStart, text[urlStart - 1]);
                 var quotedCandidate = text[urlStart..end];
-                builder.Append(RedactSingleHttpAddress(quotedCandidate));
+                builder.Append(RedactHttpCandidate(quotedCandidate));
                 cursor = end;
                 continue;
             }
 
-            var lineEnd = FindLineEnd(text, urlStart);
-            var (candidateEnd, suffixStart) = SplitProseCandidateEnd(
-                text,
-                urlStart,
-                lineEnd
-            );
+            var candidateEnd = FindProseUrlEnd(text, urlStart);
             var candidate = text[urlStart..candidateEnd];
-            var trailing = text[candidateEnd..suffixStart];
-            var suffix = text[suffixStart..lineEnd];
             var trimmedCandidate = TrimTrailing(candidate, out var punctuation);
             builder.Append(RedactHttpCandidate(trimmedCandidate));
             builder.Append(punctuation);
-            builder.Append(trailing);
-            builder.Append(suffix);
-            cursor = lineEnd;
+            cursor = candidateEnd;
         }
 
         return builder.ToString();
     }
 
-    private static int FindLineEnd(string text, int start)
+    private static int FindProseUrlEnd(string text, int urlStart)
     {
-        var index = start;
-        while (index < text.Length && text[index] is not ('\r' or '\n'))
+        var end = urlStart;
+        while (end < text.Length && IsUrlChar(text[end]))
         {
-            index++;
+            end++;
         }
 
-        return index;
-    }
-
-    private static (int CandidateEnd, int SuffixStart) SplitProseCandidateEnd(
-        string text,
-        int urlStart,
-        int lineEnd
-    )
-    {
-        var position = urlStart;
-        while (position < lineEnd && !char.IsWhiteSpace(text[position]))
+        if (end == urlStart)
         {
-            position++;
+            return urlStart + 1;
         }
 
-        while (position < lineEnd)
+        var query = text.AsSpan(urlStart, end - urlStart).IndexOfAny('?', '#') >= 0;
+        var position = end;
+        while (position < text.Length)
         {
-            var whitespaceStart = position;
-            while (position < lineEnd && char.IsWhiteSpace(text[position]))
+            var tokenStart = position;
+            while (tokenStart < text.Length && text[tokenStart] is ' ' or '\t')
             {
-                position++;
+                tokenStart++;
             }
 
-            if (position >= lineEnd)
+            if (tokenStart >= text.Length || text[tokenStart] is '\r' or '\n')
             {
                 break;
             }
 
-            var tokenStart = position;
-            while (position < lineEnd && !char.IsWhiteSpace(text[position]))
+            var tokenEnd = tokenStart;
+            while (tokenEnd < text.Length && text[tokenEnd] is not (' ' or '\t' or '\r' or '\n'))
             {
-                position++;
+                tokenEnd++;
             }
 
-            if (
-                IsDiagnosticStartToken(
-                    text,
-                    tokenStart,
-                    position,
-                    lineEnd
-                )
-            )
+            if (IsHttpMarkerAt(text, tokenStart))
             {
-                var candidateEnd = whitespaceStart;
-                while (
-                    candidateEnd > urlStart
-                    && char.IsWhiteSpace(text[candidateEnd - 1])
-                )
+                if (query)
                 {
-                    candidateEnd--;
+                    end = tokenEnd;
+                    position = tokenEnd;
+                    continue;
+                }
+            }
+
+            if (query)
+            {
+                if (IsQueryTailContinuation(text, tokenStart, tokenEnd))
+                {
+                    end = tokenEnd;
+                    position = tokenEnd;
+                    continue;
                 }
 
-                return (candidateEnd, whitespaceStart);
+                if (
+                    TryExtendPathCandidate(
+                        text,
+                        position,
+                        out var extendedEnd,
+                        out _,
+                        rejectCredentialLike: true
+                    )
+                    && extendedEnd > tokenEnd
+                )
+                {
+                    end = extendedEnd;
+                    position = extendedEnd;
+                    continue;
+                }
+
+                break;
+            }
+
+            if (!TryExtendPathCandidate(text, position, out var includeEnd, out var hasQuery))
+            {
+                break;
+            }
+
+            end = includeEnd;
+            position = includeEnd;
+            if (hasQuery)
+            {
+                query = true;
             }
         }
 
-        var end = lineEnd;
-        while (end > urlStart && char.IsWhiteSpace(text[end - 1]))
-        {
-            end--;
-        }
-
-        return (end, lineEnd);
+        return end;
     }
 
-    private static bool IsDiagnosticStartToken(
+    private static bool TryExtendPathCandidate(
         string text,
-        int tokenStart,
-        int tokenEnd,
-        int lineEnd
+        int from,
+        out int includeEnd,
+        out bool hasQuery,
+        bool rejectCredentialLike = false
     )
     {
-        var token = text[tokenStart..tokenEnd];
-        if (token.EndsWith(':'))
+        includeEnd = from;
+        hasQuery = false;
+        var position = from;
+        while (position < text.Length)
         {
-            return true;
+            var tokenStart = position;
+            while (tokenStart < text.Length && text[tokenStart] is ' ' or '\t')
+            {
+                tokenStart++;
+            }
+
+            if (tokenStart >= text.Length || text[tokenStart] is '\r' or '\n')
+            {
+                return false;
+            }
+
+            var tokenEnd = tokenStart;
+            while (tokenEnd < text.Length && text[tokenEnd] is not (' ' or '\t' or '\r' or '\n'))
+            {
+                tokenEnd++;
+            }
+
+            var token = text.AsSpan(tokenStart, tokenEnd - tokenStart);
+            if (IsHttpMarkerAt(text, tokenStart))
+            {
+                if (position != from)
+                {
+                    return false;
+                }
+
+                includeEnd = tokenEnd;
+                hasQuery = token.IndexOfAny('?', '#') >= 0;
+                return true;
+            }
+
+            if (IsUrlStructuralToken(token))
+            {
+                if (
+                    rejectCredentialLike
+                    && (token.IndexOf('@') >= 0 || token.IndexOf(':') >= 0)
+                )
+                {
+                    return false;
+                }
+
+                includeEnd = tokenEnd;
+                hasQuery = token.IndexOfAny('?', '#') >= 0;
+                return true;
+            }
+
+            if (!IsPathWordToken(token))
+            {
+                return false;
+            }
+
+            position = tokenEnd;
         }
 
-        var normalized = token.TrimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}');
-        if (normalized.Length == 0)
+        return false;
+    }
+
+    private static bool IsPathWordToken(ReadOnlySpan<char> token)
+    {
+        if (token.Length == 0)
         {
             return false;
         }
 
-        var allDigits = true;
-        foreach (var value in normalized)
+        foreach (var value in token)
         {
-            if (!char.IsAsciiDigit(value))
+            if (!char.IsLetterOrDigit(value) && value is not ('_' or '-' or '.'))
             {
-                allDigits = false;
-                break;
+                return false;
             }
         }
 
-        if (allDigits)
-        {
-            return true;
-        }
+        return true;
+    }
 
+    private static bool IsUrlStructuralToken(ReadOnlySpan<char> token)
+    {
         if (
-            string.Equals(normalized, "http", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(normalized, "https", StringComparison.OrdinalIgnoreCase)
+            token.IndexOfAny(['/', '\\', '?', '#', '@', '=', '%', '{', '}', '|']) >= 0
         )
         {
-            var next = tokenEnd;
-            while (next < lineEnd && char.IsWhiteSpace(text[next]))
-            {
-                next++;
-            }
-
-            if (next >= lineEnd)
-            {
-                return false;
-            }
-
-            var numberEnd = next;
-            while (numberEnd < lineEnd && !char.IsWhiteSpace(text[numberEnd]))
-            {
-                numberEnd++;
-            }
-
-            var number = text[next..numberEnd]
-                .TrimEnd('.', ',', ';', ')', ']', '}');
-            if (number.Length == 0)
-            {
-                return false;
-            }
-
-            foreach (var value in number)
-            {
-                if (!char.IsAsciiDigit(value))
-                {
-                    return false;
-                }
-            }
-
             return true;
         }
 
-        return s_diagnosticWords.Contains(normalized);
+        var colon = token.IndexOf(':');
+        return colon > 0 && colon < token.Length - 1;
     }
+
+    private static bool IsQueryTailContinuation(string text, int tokenStart, int tokenEnd)
+    {
+        var token = text.AsSpan(tokenStart, tokenEnd - tokenStart);
+        if (IsHttpStatusToken(text, tokenStart, tokenEnd, token))
+        {
+            return false;
+        }
+
+        var length = token.Length;
+        while (
+            length > 0
+            && token[length - 1] is '.' or ',' or ';' or ':' or '!' or '?' or ')' or ']' or '}'
+        )
+        {
+            length--;
+        }
+
+        if (length == 0)
+        {
+            return false;
+        }
+
+        var hasUpper = false;
+        var hasLower = false;
+        var firstUpper = char.IsAsciiLetterUpper(token[0]);
+        var restLower = true;
+        for (var index = 0; index < length; index++)
+        {
+            var value = token[index];
+            if (char.IsAsciiDigit(value))
+            {
+                return true;
+            }
+
+            if (
+                value is '/'
+                    or '\\'
+                    or '?'
+                    or '#'
+                    or '@'
+                    or '='
+                    or '%'
+                    or '{'
+                    or '}'
+                    or '|'
+                    or '^'
+                    or '\''
+                    or '"'
+                    or ':'
+                    or ';'
+                    or ','
+            )
+            {
+                return true;
+            }
+
+            if (char.IsAsciiLetterUpper(value))
+            {
+                hasUpper = true;
+                if (index > 0)
+                {
+                    restLower = false;
+                }
+            }
+            else if (char.IsAsciiLetterLower(value))
+            {
+                hasLower = true;
+            }
+            else if (!char.IsLetter(value))
+            {
+                return true;
+            }
+        }
+
+        if (!hasUpper)
+        {
+            return false;
+        }
+
+        return !(firstUpper && restLower && hasLower);
+    }
+
+    private static bool IsHttpStatusToken(
+        string text,
+        int tokenStart,
+        int tokenEnd,
+        ReadOnlySpan<char> token
+    )
+    {
+        if (
+            !string.Equals(token.ToString(), "http", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(token.ToString(), "https", StringComparison.OrdinalIgnoreCase)
+        )
+        {
+            return false;
+        }
+
+        var next = tokenEnd;
+        while (next < text.Length && text[next] is ' ' or '\t')
+        {
+            next++;
+        }
+
+        if (next >= text.Length || text[next] is '\r' or '\n')
+        {
+            return false;
+        }
+
+        var numberEnd = next;
+        while (numberEnd < text.Length && text[numberEnd] is not (' ' or '\t' or '\r' or '\n'))
+        {
+            numberEnd++;
+        }
+
+        var length = numberEnd - next;
+        while (length > 0 && text[next + length - 1] is '.' or ',' or ';' or ')' or ']' or '}')
+        {
+            length--;
+        }
+
+        if (length == 0)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < length; index++)
+        {
+            if (!char.IsAsciiDigit(text[next + index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsUrlChar(char value) =>
+        !char.IsWhiteSpace(value) && !char.IsControl(value) && value is not ('<' or '>');
 
     private static int FindNextHttp(string text, int start)
     {
@@ -336,98 +456,113 @@ public static class Urls
 
     private static int FindQuotedUrlEnd(string text, int start, char quote)
     {
-        var newline = text.IndexOfAny(['\r', '\n'], start);
-        var lineEnd = newline < 0 ? text.Length : newline;
         var index = start;
         var fallback = -1;
-        while (index < lineEnd)
+        while (index < text.Length)
         {
-            var found = text.IndexOf(quote, index, lineEnd - index);
-            if (found < 0)
+            var value = text[index];
+            if (value is '\r' or '\n')
             {
-                return fallback >= start ? fallback : lineEnd;
+                return fallback >= start ? fallback : index;
+            }
+
+            if (value != quote)
+            {
+                index++;
+                continue;
             }
 
             if (fallback < 0)
             {
-                fallback = found;
+                fallback = index;
             }
 
-            var after = found + 1;
-            if (after >= lineEnd)
+            var after = index + 1;
+            if (after >= text.Length || text[after] is '\r' or '\n')
             {
-                return found;
+                return index;
             }
 
             var nextChar = text[after];
             if (char.IsWhiteSpace(nextChar))
             {
                 var next = after;
-                while (next < lineEnd && char.IsWhiteSpace(text[next]))
+                while (
+                    next < text.Length
+                    && text[next] is not ('\r' or '\n')
+                    && char.IsWhiteSpace(text[next])
+                )
                 {
                     next++;
                 }
 
-                if (next >= lineEnd)
+                if (next >= text.Length || text[next] is '\r' or '\n')
                 {
-                    return found;
+                    return index;
                 }
 
-                var closing = FindQuotedClosingQuote(text, next, lineEnd, quote);
-                return closing >= 0 ? closing : found;
+                var closing = FindQuotedClosingQuote(text, next, quote);
+                return closing >= 0 ? closing : index;
             }
 
             if (nextChar is '.' or ',' or ';' or ':' or ')' or ']' or '}')
             {
                 var probe = after;
                 while (
-                    probe < lineEnd
+                    probe < text.Length
+                    && text[probe] is not ('\r' or '\n')
                     && text[probe] is '.' or ',' or ';' or ':' or ')' or ']' or '}'
                 )
                 {
                     probe++;
                 }
 
-                if (probe >= lineEnd || char.IsWhiteSpace(text[probe]))
+                if (
+                    probe >= text.Length
+                    || text[probe] is '\r' or '\n'
+                    || char.IsWhiteSpace(text[probe])
+                )
                 {
-                    return found;
+                    return index;
                 }
             }
 
             index = after;
         }
 
-        return fallback >= start ? fallback : lineEnd;
+        return fallback >= start ? fallback : text.Length;
     }
 
-    private static int FindQuotedClosingQuote(
-        string text,
-        int start,
-        int lineEnd,
-        char quote
-    )
+    private static int FindQuotedClosingQuote(string text, int start, char quote)
     {
-        var quotePos = text.IndexOf(quote, start, lineEnd - start);
-        if (quotePos < 0)
+        for (var index = start; index < text.Length; index++)
         {
-            return -1;
-        }
-
-        for (var index = start; index < quotePos; index++)
-        {
-            if (text[index] is '(' or ')' or '[' or ']' or '{' or '}')
+            var value = text[index];
+            if (value is '\r' or '\n')
             {
                 return -1;
             }
+
+            if (value is '(' or ')' or '[' or ']' or '{' or '}')
+            {
+                return -1;
+            }
+
+            if (value != quote)
+            {
+                continue;
+            }
+
+            var after = index + 1;
+            if (after < text.Length && !char.IsWhiteSpace(text[after]) && text[after] != quote)
+            {
+                return -1;
+            }
+
+            return index;
         }
 
-        var after = quotePos + 1;
-        if (after < lineEnd && !char.IsWhiteSpace(text[after]) && text[after] != quote)
-        {
-            return -1;
-        }
-
-        return quotePos;
+        return -1;
     }
 
     private static string TrimTrailing(string candidate, out string trimmed)
@@ -462,21 +597,32 @@ public static class Urls
 
     private static string RedactHttpCandidate(string candidate)
     {
-        if (HasSeparatedAddress(candidate))
+        var trimmed = candidate.Trim();
+        if (trimmed.Length == 0)
         {
-            return RedactSeparatedAddresses(candidate);
+            return candidate;
         }
 
-        var parts = SplitEmbeddedHttpAddresses(candidate);
-        if (parts.Count <= 1)
+        if (HasSeparatedAddress(trimmed))
         {
-            return RedactSingleHttpAddress(candidate);
+            return RedactSeparatedAddresses(trimmed);
         }
 
-        return string.Join(
-            "%20",
-            parts.Select(part => RedactSingleHttpAddress(part.Trim()))
-        );
+        if (TryStrictHttp(trimmed, out var uri))
+        {
+            return Redact(uri!);
+        }
+
+        if (
+            trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+            && Uri.TryCreate(trimmed, UriKind.Absolute, out var fileUri)
+            && fileUri.IsFile
+        )
+        {
+            return Redact(fileUri);
+        }
+
+        return StripMalformedAddress(trimmed);
     }
 
     private static string RedactSeparatedAddresses(string value)
@@ -598,72 +744,8 @@ public static class Urls
 
     private static bool IsSeparator(char value) => value is '/' or '\\';
 
-    private static List<string> SplitEmbeddedHttpAddresses(string value)
-    {
-        var parts = new List<string>();
-        var start = 0;
-        for (var index = 1; index < value.Length; index++)
-        {
-            if (!IsHttpMarkerAt(value, index) || !char.IsWhiteSpace(value[index - 1]))
-            {
-                continue;
-            }
-
-            var boundary = index - 1;
-            while (boundary > start && char.IsWhiteSpace(value[boundary - 1]))
-            {
-                boundary--;
-            }
-
-            var current = value[start..boundary];
-            if (current.IndexOfAny(['?', '#']) >= 0)
-            {
-                if (parts.Count == 0)
-                {
-                    return [value];
-                }
-
-                parts.Add(value[start..]);
-                return parts;
-            }
-
-            parts.Add(current);
-            start = index;
-        }
-
-        if (parts.Count == 0)
-        {
-            return [value];
-        }
-
-        parts.Add(value[start..]);
-        return parts;
-    }
-
-    private static string RedactSingleHttpAddress(string candidate)
-    {
-        var trimmed = candidate.Trim();
-        if (trimmed.Length == 0)
-        {
-            return candidate;
-        }
-
-        if (TryStrictHttp(trimmed, out var uri))
-        {
-            return Redact(uri!);
-        }
-
-        if (
-            trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
-            && Uri.TryCreate(trimmed, UriKind.Absolute, out var fileUri)
-            && fileUri.IsFile
-        )
-        {
-            return Redact(fileUri);
-        }
-
-        return StripMalformedAddress(trimmed);
-    }
+    private static string RedactSingleHttpAddress(string candidate) =>
+        RedactHttpCandidate(candidate);
 
     private static string RedactProse(string text)
     {
@@ -796,16 +878,16 @@ public static class Urls
 
         if (IsDrivePath(token))
         {
+            if (IsDriveRelative(token) && !LooksLikeDriveRelativeCredential(token))
+            {
+                var relativeColon = token.IndexOf(':', 2);
+                return relativeColon > 0 && relativeColon < token.Length - 1
+                    ? relativeColon
+                    : -1;
+            }
+
             if (IsDriveRelative(token))
             {
-                if (!LooksLikeDriveUserInfo(token))
-                {
-                    var relativeColon = token.IndexOf(':', 2);
-                    return relativeColon > 0 && relativeColon < token.Length - 1
-                        ? relativeColon
-                        : -1;
-                }
-
                 return 1;
             }
 
@@ -1034,7 +1116,7 @@ public static class Urls
     private static bool IsDriveRelative(string value) =>
         IsDrivePath(value) && value.Length > 2 && value[2] is not ('/' or '\\');
 
-    private static bool LooksLikeDriveUserInfo(string value)
+    private static bool LooksLikeDriveRelativeCredential(string value)
     {
         if (!IsDriveRelative(value))
         {
@@ -1053,116 +1135,31 @@ public static class Urls
             return false;
         }
 
-        var authorityStart = at + 1;
-        var authorityEnd = value.IndexOfAny(
-            ['/', '\\', '?', '#'],
-            authorityStart
-        );
-        if (authorityEnd < 0)
+        var hasUpper = false;
+        var hasLower = false;
+        for (var index = 2; index < at; index++)
         {
-            authorityEnd = value.Length;
+            if (char.IsAsciiLetterUpper(value[index]))
+            {
+                hasUpper = true;
+            }
+            else if (char.IsAsciiLetterLower(value[index]))
+            {
+                hasLower = true;
+            }
         }
 
-        if (authorityEnd <= authorityStart)
-        {
-            return false;
-        }
-
-        var authority = value[authorityStart..authorityEnd];
-        if (
-            string.Equals(authority, "localhost", StringComparison.OrdinalIgnoreCase)
-            && authorityEnd + 1 < value.Length
-            && value[authorityEnd] == '/'
-            && value[authorityEnd + 1] == '/'
-        )
-        {
-            return false;
-        }
-
-        return IsHostLikeAuthority(authority);
-    }
-
-    private static bool IsHostLikeAuthority(string authority)
-    {
-        if (IPAddress.TryParse(authority, out _))
+        if (hasUpper && !hasLower)
         {
             return true;
         }
 
-        if (authority.StartsWith("[", StringComparison.Ordinal))
-        {
-            var close = authority.IndexOf(']');
-            if (
-                close > 1
-                && IPAddress.TryParse(authority[1..close], out _)
-            )
-            {
-                return true;
-            }
-        }
-
-        var colon = authority.LastIndexOf(':');
-        if (colon > 0 && colon < authority.Length - 1)
-        {
-            var port = authority[(colon + 1)..];
-            var allDigits = true;
-            foreach (var value in port)
-            {
-                if (!char.IsAsciiDigit(value))
-                {
-                    allDigits = false;
-                    break;
-                }
-            }
-
-            if (allDigits && IsHostLikeAuthority(authority[..colon]))
-            {
-                return true;
-            }
-        }
-
-        if (string.Equals(authority, "localhost", StringComparison.OrdinalIgnoreCase))
+        if (value.IndexOfAny(['?', '#'], at + 1) >= 0)
         {
             return true;
         }
 
-        if (!authority.Contains('.', StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        var labels = authority.Split('.');
-        if (labels.Length < 2)
-        {
-            return false;
-        }
-
-        foreach (var label in labels)
-        {
-            if (label.Length == 0)
-            {
-                return false;
-            }
-
-            foreach (var value in label)
-            {
-                if (!char.IsAsciiLetterOrDigit(value) && value != '-')
-                {
-                    return false;
-                }
-            }
-        }
-
-        var lastLabel = labels[^1];
-        foreach (var value in lastLabel)
-        {
-            if (char.IsAsciiLetter(value))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return at + 1 < value.Length && char.IsAsciiDigit(value[at + 1]);
     }
 
     private static bool IsLocalPathValue(string value)
@@ -1188,7 +1185,7 @@ public static class Urls
 
         if (IsDrivePath(value))
         {
-            return !IsDriveRelative(value) || !LooksLikeDriveUserInfo(value);
+            return !LooksLikeDriveRelativeCredential(value);
         }
 
         if (value.StartsWith('/'))
@@ -1236,13 +1233,16 @@ public static class Urls
         return false;
     }
 
-    // One classification and one redaction path for every structured field:
-    // addresses, mirrors, token hosts, validation errors and audit arguments.
-    public static string RedactAddress(string value) => RedactStructuredAddress(value);
+    // Address fields are the primary source location, which may be a local
+    // drive-relative path; URL-only fields (mirrors, token hosts) never get
+    // that exemption, so credentials there are always stripped.
+    public static string RedactAddress(string value) =>
+        RedactStructuredAddress(value, allowLocalPath: true);
 
-    public static string RedactUrlAddress(string value) => RedactStructuredAddress(value);
+    public static string RedactUrlAddress(string value) =>
+        RedactStructuredAddress(value, allowLocalPath: false);
 
-    private static string RedactStructuredAddress(string value)
+    private static string RedactStructuredAddress(string value, bool allowLocalPath = true)
     {
         var trimmed = value.Trim();
         if (trimmed.Length == 0)
@@ -1264,7 +1264,7 @@ public static class Urls
             return Redact(fileUri);
         }
 
-        if (IsLocalPathValue(trimmed))
+        if (allowLocalPath && IsLocalPathValue(trimmed))
         {
             if (LocalHasCredentialColon(trimmed))
             {
@@ -1297,7 +1297,7 @@ public static class Urls
             || trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
         )
         {
-            return RedactStructuredAddress(text);
+            return RedactStructuredAddress(text, allowLocalPath: true);
         }
 
         return RedactText(text);
@@ -1347,7 +1347,9 @@ public static class Urls
     }
 
     // Logs and errors may be persisted or handed to MCP callers. Drop userinfo,
-    // query, and fragment from the parsed URI; its path is never parsed again.
+    // query, and fragment from the parsed URI; its path keeps its exact text
+    // (case, ports and whitespace-encoded segments), except that credentials
+    // from an HTTP address embedded in the path are stripped.
     public static string Redact(Uri uri)
     {
         var builder = new UriBuilder(uri)
@@ -1357,6 +1359,88 @@ public static class Urls
             Query = string.Empty,
             Fragment = string.Empty,
         };
-        return builder.Uri.GetLeftPart(UriPartial.Path);
+        return RedactPathUserInfo(builder.Uri.GetLeftPart(UriPartial.Path));
+    }
+
+    private static string RedactPathUserInfo(string value)
+    {
+        var schemeSeparator = value.IndexOf("://", StringComparison.Ordinal);
+        if (schemeSeparator < 0)
+        {
+            return value;
+        }
+
+        var pathStart = value.IndexOf('/', schemeSeparator + 3);
+        if (pathStart < 0)
+        {
+            return value;
+        }
+
+        var builder = new StringBuilder(value.Length);
+        builder.Append(value, 0, pathStart);
+        var cursor = pathStart;
+        var scan = pathStart;
+        while (scan < value.Length)
+        {
+            var marker = FindNextHttp(value, scan);
+            if (marker < 0)
+            {
+                break;
+            }
+
+            var authorityStart = HttpAuthorityStart(value, marker);
+            if (authorityStart < 0 || authorityStart > value.Length)
+            {
+                scan = marker + 4;
+                continue;
+            }
+
+            var authorityEnd = value.IndexOfAny(['/', '?', '#'], authorityStart);
+            if (authorityEnd < 0)
+            {
+                authorityEnd = value.Length;
+            }
+
+            var at = LastIndexOfChar(value, '@', authorityEnd - 1, authorityStart);
+            if (at >= authorityStart)
+            {
+                builder.Append(value, cursor, authorityStart - cursor);
+                cursor = at + 1;
+                scan = cursor;
+            }
+            else
+            {
+                scan = marker + 4;
+            }
+        }
+
+        if (cursor < value.Length)
+        {
+            builder.Append(value, cursor, value.Length - cursor);
+        }
+
+        return builder.ToString();
+    }
+
+    private static int HttpAuthorityStart(string value, int marker)
+    {
+        var cursor = marker + 4;
+        if (cursor < value.Length && char.ToLowerInvariant(value[cursor]) == 's')
+        {
+            cursor++;
+        }
+
+        if (cursor >= value.Length || value[cursor] != ':')
+        {
+            return -1;
+        }
+
+        cursor++;
+        while (cursor < value.Length && value[cursor] is ('/' or '\\'))
+        {
+            cursor++;
+        }
+
+        return cursor;
     }
 }

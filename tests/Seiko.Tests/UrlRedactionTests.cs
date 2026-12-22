@@ -188,9 +188,6 @@ public sealed class UrlRedactionTests
             "https:/127.0.0.1/a"
         },
         { "U:PASS@127.0.0.1/path", "127.0.0.1/path" },
-        { "c:pkg@v1/index.json", "c:pkg@v1/index.json" },
-        { "C:pkg@v1.2/index.json", "C:pkg@v1.2/index.json" },
-        { "C:dir@localhost//a b", "C:dir@localhost//a b" },
         {
             "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
             "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
@@ -202,6 +199,30 @@ public sealed class UrlRedactionTests
         {
             "https://127.0.0.1/redirect/http://localhost/",
             "https://127.0.0.1/redirect/http://localhost/"
+        },
+        {
+            "https://127.0.0.1/pkg http://AbCd:80/a",
+            "https://127.0.0.1/pkg%20http://AbCd:80/a"
+        },
+        {
+            "https://127.0.0.1/p  https://EXAMPLE.invalid:443/path",
+            "https://127.0.0.1/p%20%20https://EXAMPLE.invalid:443/path"
+        },
+        {
+            "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
+            "https://127.0.0.1/p%20https://127.0.0.1/b"
+        },
+        {
+            "https://127.0.0.1/a failed b/c?sig=SECRET",
+            "https://127.0.0.1/a%20failed%20b/c"
+        },
+        {
+            "https:/user:PASS failed WORD@127.0.0.1/x",
+            "https:/127.0.0.1/x"
+        },
+        {
+            "https://127.0.0.1/p 123 a?sig=SECRET",
+            "https://127.0.0.1/p%20123%20a"
         },
     };
 
@@ -312,7 +333,7 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "error https://127.0.0.1/a?token=xx lowercase",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a lowercase"
     )]
     [InlineData(
         "error https://127.0.0.1/a?token=xx Failed to open",
@@ -348,6 +369,14 @@ public sealed class UrlRedactionTests
 
     [Theory]
     [InlineData(
+        "error https://127.0.0.1/a?token=xx secret done",
+        "error https://127.0.0.1/a secret done"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?token=xx secret tail",
+        "error https://127.0.0.1/a secret tail"
+    )]
+    [InlineData(
         "error https://127.0.0.1/a?token=123 SECRET",
         "error https://127.0.0.1/a"
     )]
@@ -356,12 +385,36 @@ public sealed class UrlRedactionTests
         "error https://127.0.0.1/a"
     )]
     [InlineData(
-        "error https://127.0.0.1/a?token=xx secret tail",
+        "error https://127.0.0.1/a?token=abc 123456",
         "error https://127.0.0.1/a"
     )]
     [InlineData(
-        "error https://127.0.0.1/a?token=xx secret done",
-        "error https://127.0.0.1/a done"
+        "error https://127.0.0.1/a?x=abc request timed out",
+        "error https://127.0.0.1/a request timed out"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?sig=abc connection lost",
+        "error https://127.0.0.1/a connection lost"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a missing file",
+        "error https://127.0.0.1/a missing file"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a failed https://user:PASS@127.0.0.1/b?sig=SECRET",
+        "error https://127.0.0.1/a failed https://127.0.0.1/b"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc retry https://user:PASS@127.0.0.1/b?sig=SECRET",
+        "error https://127.0.0.1/a retry https://127.0.0.1/b"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc error user:PASS@127.0.0.1",
+        "error https://127.0.0.1/a error 127.0.0.1"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?token=xx Failed to open",
+        "error https://127.0.0.1/a Failed to open"
     )]
     [InlineData(
         "error https://127.0.0.1/a beta.v1 c/d?sig=SECRET",
@@ -401,7 +454,7 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "error https://127.0.0.1/a?x=abc DONE",
-        "error https://127.0.0.1/a DONE"
+        "error https://127.0.0.1/a"
     )]
     [InlineData(
         "error https://127.0.0.1/a?sig=first HTTP 404",
@@ -413,7 +466,7 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "error https://127.0.0.1/a?x=abc 503",
-        "error https://127.0.0.1/a 503"
+        "error https://127.0.0.1/a"
     )]
     [InlineData(
         "error C:pkg@v1.2/index.json",
@@ -448,17 +501,32 @@ public sealed class UrlRedactionTests
 
     [Theory]
     [InlineData("C:dir@localhost//a b")]
+    [InlineData("C:Dir@localhost/path")]
+    [InlineData("c:pkg@v1/index.json")]
+    [InlineData("C:pkg@v1/index.json")]
+    [InlineData("C:pkg@v1.2/index.json")]
+    [InlineData("c:pkg@foo.bar/path")]
+    [InlineData("c:pkg@localhost/path")]
     [InlineData("foo//a@v1.2/#pkg")]
     public void RedactValue_PreservesValidLocalPaths(string path)
     {
         Assert.Equal(path, Urls.RedactValue(path));
+        Assert.Equal(path, Urls.RedactAddress(path));
+        Assert.Equal(path, Urls.RedactText(path));
     }
 
     [Theory]
     [InlineData("\\\\127.0.0.1\\a?sig=SECRET", "\\\\127.0.0.1\\a")]
     [InlineData("u:PASS@127.0.0.1/a?sig=SECRET", "127.0.0.1/a")]
-    [InlineData("C:dir@localhost//a b", "C:dir@localhost//a b")]
-    public void RedactUrlAddress_UsesUnifiedStructuredClassification(
+    [InlineData("u:PASS@intranet/a", "intranet/a")]
+    [InlineData("u:PASS@localhost//a", "localhost//a")]
+    [InlineData("C:dir@localhost//a b", "localhost//a b")]
+    [InlineData("C:Dir@localhost/path", "localhost/path")]
+    [InlineData("c:pkg@v1/index.json", "v1/index.json")]
+    [InlineData("C:pkg@v1.2/index.json", "v1.2/index.json")]
+    [InlineData("c:pkg@foo.bar/path", "foo.bar/path")]
+    [InlineData("c:pkg@localhost/path", "localhost/path")]
+    public void RedactUrlAddress_TreatsValueAsUrlWithoutLocalExemption(
         string input,
         string expected
     )
@@ -471,6 +539,19 @@ public sealed class UrlRedactionTests
     {
         Assert.Equal("C:dir@localhost//a b", Urls.RedactAddress("C:dir@localhost//a b"));
         Assert.Equal("C:pkg@v1/index.json", Urls.RedactAddress("C:pkg@v1/index.json"));
+    }
+
+    [Theory]
+    [InlineData("error u:PASS@intranet/a", "error intranet/a")]
+    [InlineData("error u:PASS@localhost//a", "error localhost//a")]
+    [InlineData("error c:pkg@foo.bar/path", "error c:pkg@foo.bar/path")]
+    [InlineData("error c:pkg@localhost/path", "error c:pkg@localhost/path")]
+    public void RedactText_RedactsDriveShapeCredentialsWithoutHostHeuristics(
+        string input,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
     }
 
     [Theory]
@@ -507,4 +588,44 @@ public sealed class UrlRedactionTests
         Assert.Equal(expected, Urls.RedactValue(input));
     }
 
+
+    [Fact]
+    public void RedactUrlAddress_HandlesRepeatedPortColonsLinearly()
+    {
+        var input = "U:PASS@localhost" + string.Concat(Enumerable.Repeat(":1", 4000)) + "/a";
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = Urls.RedactUrlAddress(input);
+
+        Assert.Equal("localhost" + string.Concat(Enumerable.Repeat(":1", 4000)) + "/a", result);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public void Redact_Uri_PreservesEmbeddedPathAndStripsEmbeddedUserInfo()
+    {
+        Assert.Equal(
+            "https://127.0.0.1/pkg%20http://AbCd:80/a",
+            Urls.Redact(new Uri("https://127.0.0.1/pkg http://AbCd:80/a?sig=SECRET"))
+        );
+        Assert.Equal(
+            "https://127.0.0.1/p%20https://127.0.0.1/b",
+            Urls.Redact(new Uri("https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b"))
+        );
+    }
+
+    [Fact]
+    public void RedactText_HandlesManyQuotedUrlsLinearly()
+    {
+        var text = string.Concat(
+            Enumerable.Repeat("'https://user:PASS@127.0.0.1/a?sig=SECRET' ", 2000)
+        );
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = Urls.RedactText(text);
+
+        Assert.DoesNotContain("PASS", result);
+        Assert.DoesNotContain("sig=SECRET", result);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2));
+    }
 }
