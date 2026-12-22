@@ -27,12 +27,7 @@ public static class Urls
         var builder = new System.Text.StringBuilder();
         while (true)
         {
-            var http = text.IndexOf("http://", start, StringComparison.OrdinalIgnoreCase);
-            var https = text.IndexOf("https://", start, StringComparison.OrdinalIgnoreCase);
-            var index =
-                http < 0 ? https
-                : https < 0 ? http
-                : Math.Min(http, https);
+            var index = FindNextHttp(text, start);
             if (index < 0)
             {
                 AppendProse(builder, text.AsSpan(start));
@@ -41,9 +36,23 @@ public static class Urls
 
             AppendProse(builder, text.AsSpan(start, index - start));
             var end = index;
-            while (end < text.Length && IsUriChar(text[end]))
+            var quoted = index > 0 && text[index - 1] is '\'' or '"';
+            if (quoted)
             {
-                end++;
+                var quote = text[index - 1];
+                while (end < text.Length && text[end] != quote && text[end] is not ('\r' or '\n'))
+                {
+                    end++;
+                }
+            }
+            else
+            {
+                while (end < text.Length && IsUriChar(text[end]))
+                {
+                    end++;
+                }
+
+                end = ExtendUrlSpan(text, index, end);
             }
 
             var candidate = TrimTrailing(text[index..end], out var trimmed);
@@ -51,6 +60,81 @@ public static class Urls
             builder.Append(trimmed);
             start = end;
         }
+    }
+
+    private static int FindNextHttp(string text, int start)
+    {
+        var best = -1;
+        foreach (var marker in (string[])["http://", "https://", "http:/", "https:/", "http//", "https//"])
+        {
+            var found = text.IndexOf(marker, start, StringComparison.OrdinalIgnoreCase);
+            if (found >= 0 && (best < 0 || found < best))
+            {
+                best = found;
+            }
+        }
+
+        return best;
+    }
+
+    // A valid address may contain spaces in its path or query. Extend an
+    // unquoted span across whitespace only when the next token looks like
+    // address text, or follows a space already accepted into a query/fragment.
+    // Plain prose after an ordinary URL stays outside the span.
+    private static int ExtendUrlSpan(string text, int start, int end)
+    {
+        var spanEnd = end;
+        var continued = false;
+        while (spanEnd < text.Length && text[spanEnd] is ' ' or '\t')
+        {
+            var tokenStart = spanEnd;
+            while (tokenStart < text.Length && text[tokenStart] is ' ' or '\t')
+            {
+                tokenStart++;
+            }
+
+            if (tokenStart == spanEnd || tokenStart >= text.Length)
+            {
+                break;
+            }
+
+            var tokenEnd = tokenStart;
+            while (tokenEnd < text.Length && IsUriChar(text[tokenEnd]))
+            {
+                tokenEnd++;
+            }
+
+            var token = text.AsSpan(tokenStart, tokenEnd - tokenStart);
+            var inQueryOrFragment = text.AsSpan(start, spanEnd - start).ContainsAny('?', '#');
+            if (
+                token.Length == 0
+                || (
+                    !LooksLikeUrlContinuation(token)
+                    && !(continued && inQueryOrFragment)
+                )
+            )
+            {
+                break;
+            }
+
+            spanEnd = tokenEnd;
+            continued = true;
+        }
+
+        return spanEnd;
+    }
+
+    private static bool LooksLikeUrlContinuation(ReadOnlySpan<char> token)
+    {
+        foreach (var value in token)
+        {
+            if ("/\\?#@=%{}|".Contains(value, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void AppendProse(System.Text.StringBuilder builder, ReadOnlySpan<char> text)

@@ -42,6 +42,35 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
+    [InlineData(
+        "error 'https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL' (bad)",
+        "error 'https://127.0.0.1/my%20folder/pkg@v1/index.json' (bad)"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL done",
+        "error https://127.0.0.1/my%20folder/pkg@v1/index.json"
+    )]
+    [InlineData(
+        "failed 'https:/user:PASS WORD@127.0.0.1/a?sig=SEC' (bad)",
+        "failed 'https:/127.0.0.1/a' (bad)"
+    )]
+    [InlineData(
+        "failed 'https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC' (bad)",
+        "failed 'https:/127.0.0.1/a' (bad)"
+    )]
+    [InlineData(
+        "failed 'https:/user:PASS/@127.0.0.1/a?sig=SEC' (bad)",
+        "failed 'https:/127.0.0.1/a' (bad)"
+    )]
+    public void RedactText_RedactsEmbeddedSpacePathsAndMalformedCredentials(
+        string input,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
+    }
+
+    [Theory]
     [InlineData("http://demo:PASS,SECRET@127.0.0.1/index.json?token=QUERY")]
     [InlineData("http://demo:PASS@[::1]:8080/index.json?token=QUERY")]
     public void TryGetHttp_RedactsTheWholeUri(string url)
