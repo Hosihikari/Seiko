@@ -702,7 +702,7 @@ public sealed class DownloadTests
             )
         );
 
-        Assert.NotNull(error);
+        Assert.IsType<IOException>(error);
         Assert.Equal(1, handler.ArtifactGets);
         Assert.Equal(1, session.HttpSlots.CurrentCount);
         Assert.All(handler.Responses, response => Assert.True(response.Disposed));
