@@ -258,7 +258,7 @@ sei = []
     }
 
     [Fact]
-    public void WriteSpecs_ReplacesAndAppendsInsideRootBracedObjectAtChangedLengths()
+    public void WriteSpecs_AppendsInsideRootBracedObjectWithChangedLength()
     {
         using var fixture = new Fixture();
         var path = Path.Combine(fixture.Root, "seiko.conf");
@@ -278,7 +278,13 @@ sei = []
         Assert.Equal("hello", spec.Name);
         Assert.Equal("[1.0.0]", spec.Version);
         Assert.Empty(added.Origin);
+    }
 
+    [Fact]
+    public void WriteSpecs_ReplacesInsideRootBracedObjectWithShortenedLength()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
         File.WriteAllText(
             path,
             """
