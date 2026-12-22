@@ -442,14 +442,19 @@ public sealed class SeikoMcpServer
 
     // Arguments can carry URLs (proxy, source index) with userinfo or signed
     // query strings; redact them before they reach a persisted log.
-    private static JsonNode RedactUrls(JsonNode? node)
+    private static JsonNode RedactUrls(JsonNode? node, bool urlOnly = false)
     {
         switch (node)
         {
             case JsonObject obj:
                 foreach (var pair in obj.ToList())
                 {
-                    var redacted = RedactUrls(pair.Value);
+                    // `mirrors` only ever accepts URLs; a drive-letter spelling
+                    // must not be mistaken for a local path in the audit log.
+                    var childUrlOnly =
+                        urlOnly
+                        || string.Equals(pair.Key, "mirrors", StringComparison.OrdinalIgnoreCase);
+                    var redacted = RedactUrls(pair.Value, childUrlOnly);
                     if (!ReferenceEquals(redacted, pair.Value))
                     {
                         // Re-assigning a node that still belongs to this
@@ -462,7 +467,7 @@ public sealed class SeikoMcpServer
             case JsonArray array:
                 for (var i = 0; i < array.Count; i++)
                 {
-                    var redacted = RedactUrls(array[i]);
+                    var redacted = RedactUrls(array[i], urlOnly);
                     if (!ReferenceEquals(redacted, array[i]))
                     {
                         array[i] = redacted;
@@ -474,7 +479,9 @@ public sealed class SeikoMcpServer
                 // A structured argument that is exactly an address is redacted
                 // through the same address path as validation and status, so
                 // malformed scheme-less and slash-mangled URLs are covered.
-                return JsonValue.Create(Urls.RedactValue(text))!;
+                return JsonValue.Create(
+                    urlOnly ? Urls.RedactUrlAddress(text) : Urls.RedactValue(text)
+                )!;
             default:
                 return node ?? JsonValue.Create((string?)null)!;
         }
@@ -717,7 +724,7 @@ public sealed class SeikoMcpServer
             mirrors = [];
             foreach (var mirror in source.Mirrors)
             {
-                mirrors.Add((JsonNode)Urls.RedactAddress(mirror));
+                mirrors.Add((JsonNode)Urls.RedactUrlAddress(mirror));
             }
         }
 

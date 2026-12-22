@@ -18,11 +18,9 @@ public static class Urls
         return false;
     }
 
-    // Text that already contains URLs: redact every http(s) URL in place.
-    // A URL is scanned to the end of its RFC 3986 character run, because
-    // commas, semicolons and brackets are legal inside userinfo, queries and
-    // IPv6 hosts. If the run does not parse, it is still stripped textually so
-    // a malformed URL cannot persist credentials.
+    // Text that already contains addresses: redact every http(s) URL in place,
+    // then any remaining whitespace-delimited token that carries userinfo so a
+    // malformed address next to a normal URL cannot keep its credentials.
     public static string RedactText(string text)
     {
         var start = 0;
@@ -37,11 +35,11 @@ public static class Urls
                 : Math.Min(http, https);
             if (index < 0)
             {
-                builder.Append(text, start, text.Length - start);
+                AppendProse(builder, text.AsSpan(start));
                 return builder.ToString();
             }
 
-            builder.Append(text, start, index - start);
+            AppendProse(builder, text.AsSpan(start, index - start));
             var end = index;
             while (end < text.Length && IsUriChar(text[end]))
             {
@@ -49,14 +47,34 @@ public static class Urls
             }
 
             var candidate = TrimTrailing(text[index..end], out var trimmed);
-            builder.Append(
-                Uri.TryCreate(candidate, UriKind.Absolute, out var uri)
-                && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-                    ? Redact(uri)
-                    : StripTextually(candidate)
-            );
+            builder.Append(RedactAddress(candidate));
             builder.Append(trimmed);
             start = end;
+        }
+    }
+
+    private static void AppendProse(System.Text.StringBuilder builder, ReadOnlySpan<char> text)
+    {
+        var index = 0;
+        while (index < text.Length)
+        {
+            if (char.IsWhiteSpace(text[index]))
+            {
+                builder.Append(text[index]);
+                index++;
+                continue;
+            }
+
+            var start = index;
+            while (index < text.Length && !char.IsWhiteSpace(text[index]))
+            {
+                index++;
+            }
+
+            var token = text[start..index].ToString();
+            builder.Append(
+                token.Contains('@', StringComparison.Ordinal) ? RedactAddress(token) : token
+            );
         }
     }
 
@@ -110,10 +128,10 @@ public static class Urls
 
     // Last resort for an address the parser rejected: drop query, fragment and
     // userinfo textually so credentials are gone even when malformed scheme
-    // separators defeat the URI parser. Every non-empty segment before `@`
-    // after a path boundary is treated as userinfo; the rule is independent
-    // of scheme or slash spellings and does not stop at whitespace inside a
-    // credential.
+    // separators defeat the URI parser. The segment before `@` and any
+    // credential-shaped segment before it are treated as userinfo; the rule is
+    // independent of scheme or slash spellings and does not stop at whitespace
+    // inside a credential.
     private static string StripTextually(string candidate)
     {
         var cut = candidate.IndexOfAny(['?', '#']);
@@ -139,9 +157,56 @@ public static class Urls
                 continue;
             }
 
+            // Credentials such as `user:PASS` can contain another separator
+            // (`https:/user:PASS/WORD@host`): fold in preceding colon-bearing
+            // segments, but stop at the scheme or drive prefix.
+            while (start > 0)
+            {
+                var separator = start - 1;
+                var previousEnd = separator;
+                var previousStart = previousEnd;
+                while (previousStart > 0 && visible[previousStart - 1] is not ('/' or '\\'))
+                {
+                    previousStart--;
+                }
+
+                if (previousStart == previousEnd)
+                {
+                    break;
+                }
+
+                var previous = visible[previousStart..previousEnd];
+                if (
+                    !previous.Contains(':', StringComparison.Ordinal)
+                    || IsPrefixAtStart(visible, previousStart, previousEnd)
+                )
+                {
+                    break;
+                }
+
+                start = previousStart;
+            }
+
             visible = visible[..start] + visible[(at + 1)..];
             search = start;
         }
+    }
+
+    private static bool IsPrefixAtStart(string visible, int start, int end)
+    {
+        if (start != 0 || end == 0)
+        {
+            return false;
+        }
+
+        var segment = visible.AsSpan(0, end);
+        if (segment[^1] != ':')
+        {
+            return false;
+        }
+
+        var prefix = segment[..^1];
+        return (prefix.Length == 1 && char.IsAsciiLetter(prefix[0])) || IsScheme(prefix);
     }
 
     // One classification and one redaction path for every address output:
@@ -170,33 +235,48 @@ public static class Urls
 
         if (IsLocalPath(trimmed))
         {
-            if (IsDrivePath(trimmed) || trimmed.StartsWith("\\\\", StringComparison.Ordinal))
+            if (trimmed.StartsWith("\\\\", StringComparison.Ordinal))
             {
                 return value;
             }
 
-            if (trimmed.Contains('?'))
+            if (trimmed.Contains('?', StringComparison.Ordinal))
             {
                 var path = trimmed[..trimmed.IndexOf('?')];
-                return HasSchemelessUserInfo(path) ? StripTextually(trimmed) : path;
+                var driveRelative = IsDriveRelative(path);
+                if (
+                    HasSchemelessUserInfo(path, driveRelative)
+                    || (driveRelative && HasSegmentUserInfo(path, ignoreDrive: true))
+                )
+                {
+                    return StripTextually(trimmed);
+                }
+
+                return path;
             }
 
-            return HasSchemelessUserInfo(trimmed) ? StripTextually(trimmed) : value;
+            var ignoreDrive = IsDriveRelative(trimmed);
+            return HasSchemelessUserInfo(trimmed, ignoreDrive)
+                ? StripTextually(trimmed)
+                : value;
         }
 
         return StripTextually(trimmed);
     }
 
     // Values that are not necessarily a single URL (MCP arguments and JSON
-    // results) take the same path: first redact ordinary http(s) URLs in
-    // place, otherwise treat the whole value as one address so a malformed
-    // schemeless or slash-mangled URL cannot retain credentials.
+    // results): an argument that is exactly one URL is redacted as a URI first,
+    // including query tails containing spaces or other text separators; mixed
+    // text redacts every address it contains.
     public static string RedactValue(string text)
     {
-        var redacted = RedactText(text);
-        return string.Equals(redacted, text, StringComparison.Ordinal)
-            ? RedactAddress(text)
-            : redacted;
+        var trimmed = text.Trim();
+        if (IsSingleHttpAddress(trimmed) || !trimmed.Any(char.IsWhiteSpace))
+        {
+            return RedactAddress(text);
+        }
+
+        return RedactText(text);
     }
 
     private static bool IsLocalPath(string value)
@@ -211,21 +291,8 @@ public static class Urls
             return false;
         }
 
-        return !LooksLikeSchemeAddress(value);
-    }
-
-    private static bool LooksLikeSchemeAddress(string value)
-    {
         var colon = value.IndexOf(':');
-        if (colon > 0 && IsScheme(value.AsSpan(0, colon)))
-        {
-            return true;
-        }
-
-        // Malformed scheme separators such as `https//host`: the scheme token
-        // is still followed by two slashes even though the colon is missing.
-        var slash = value.IndexOf("//", StringComparison.Ordinal);
-        return slash > 0 && IsScheme(value.AsSpan(0, slash));
+        return colon <= 0 || !IsScheme(value.AsSpan(0, colon));
     }
 
     private static bool IsScheme(ReadOnlySpan<char> value)
@@ -246,10 +313,10 @@ public static class Urls
         return true;
     }
 
-    private static bool HasSchemelessUserInfo(string value)
+    private static bool HasSchemelessUserInfo(string value, bool ignoreDrivePrefix)
     {
-        var segmentStart = 0;
-        for (var i = 0; i <= value.Length; i++)
+        var segmentStart = ignoreDrivePrefix && IsDriveRelative(value) ? 2 : 0;
+        for (var i = segmentStart; i <= value.Length; i++)
         {
             if (i < value.Length && value[i] is not ('/' or '\\'))
             {
@@ -269,55 +336,81 @@ public static class Urls
         return false;
     }
 
-    private static bool IsDrivePath(string value)
+    private static bool HasSegmentUserInfo(string value, bool ignoreDrive)
     {
-        if (value.Length < 2 || !char.IsAsciiLetter(value[0]) || value[1] != ':')
+        var segmentStart = ignoreDrive && IsDriveRelative(value) ? 2 : 0;
+        for (var i = segmentStart; i <= value.Length; i++)
         {
-            return false;
+            if (i < value.Length && value[i] is not ('/' or '\\'))
+            {
+                continue;
+            }
+
+            var segment = value.AsSpan(segmentStart, i - segmentStart);
+            var at = segment.LastIndexOf('@');
+            if (at > 0)
+            {
+                return true;
+            }
+
+            segmentStart = i + 1;
         }
 
-        if (value.Length == 2 || value[2] is '\\' or '/')
-        {
-            return true;
-        }
-
-        // Windows drive-relative paths such as `C:pkg@v1/index.json` are legal
-        // local paths; only an actual drive letter can introduce one.
-        if (!OperatingSystem.IsWindows())
-        {
-            return false;
-        }
-
-        try
-        {
-            var letter = char.ToUpperInvariant(value[0]);
-            return System.IO.DriveInfo
-                .GetDrives()
-                .Any(drive =>
-                    drive.Name.Length > 0
-                    && char.ToUpperInvariant(drive.Name[0]) == letter
-                );
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
+        return false;
     }
+
+    private static bool IsDrivePath(string value) =>
+        value.Length >= 2 && char.IsAsciiLetter(value[0]) && value[1] == ':';
+
+    private static bool IsDriveRelative(string value) =>
+        IsDrivePath(value) && value.Length > 2 && value[2] is not ('/' or '\\');
 
     // Validation errors describe arbitrary configured addresses, even when
     // the input is not a syntactically valid URL at all. They use the same
     // address redaction as every other visible output.
-    public static string RedactUrlAddress(string value) => RedactAddress(value);
+    public static string RedactUrlAddress(string value)
+    {
+        var trimmed = value.Trim();
+        if (TryRedactHttp(trimmed, out var redacted))
+        {
+            return redacted;
+        }
+
+        if (
+            trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+            && Uri.TryCreate(trimmed, UriKind.Absolute, out var fileUri)
+            && fileUri.IsFile
+        )
+        {
+            return Redact(fileUri);
+        }
+
+        return StripTextually(trimmed);
+    }
+
+    private static bool IsSingleHttpAddress(string value) =>
+        (
+            value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+        )
+        && !value[..FirstQueryOrFragment(value)].Any(char.IsWhiteSpace)
+        && Uri.TryCreate(value, UriKind.Absolute, out var uri)
+        && !string.IsNullOrWhiteSpace(uri.Host);
+
+    private static int FirstQueryOrFragment(string value)
+    {
+        var query = value.IndexOf('?');
+        var fragment = value.IndexOf('#');
+        return query < 0 ? fragment < 0 ? value.Length : fragment
+            : fragment < 0 ? query
+            : Math.Min(query, fragment);
+    }
 
     private static bool TryRedactHttp(string value, out string redacted)
     {
         if (
-            (
-                value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-            )
+            IsSingleHttpAddress(value)
             && Uri.TryCreate(value, UriKind.Absolute, out var uri)
-            && !string.IsNullOrEmpty(uri.Host)
         )
         {
             redacted = Redact(uri);

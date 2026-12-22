@@ -1412,7 +1412,7 @@ static void PrintSources(string command, IReadOnlyList<SourceConfig> sources, bo
         .Select(source => new SourceItem(
             source.Id,
             Urls.RedactAddress(source.Index),
-            source.Mirrors?.Select(Urls.RedactAddress).ToList(),
+            source.Mirrors?.Select(Urls.RedactUrlAddress).ToList(),
             source.TokenHosts
         ))
         .ToList();

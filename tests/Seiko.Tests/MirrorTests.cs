@@ -2466,6 +2466,205 @@ public sealed class MirrorTests
         }
     }
 
+
+    [Fact]
+    public void Mcp_AuditRedactsStructuredQueryTailsAndMixedAddresses()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            auditLog: audit
+        );
+        (string Index, string Expected)[] cases =
+        [
+            ("https://127.0.0.1/a?q=FIRST SECRETTAIL", "https://127.0.0.1/a"),
+            ("https://127.0.0.1/a?q=FIRST|SECRETTAIL", "https://127.0.0.1/a"),
+            ("https://127.0.0.1/a?x=PREFIX{SECRETTAIL}", "https://127.0.0.1/a"),
+            (
+                "https://user:PASS@127.0.0.1/a /user:SECRET@127.0.0.1/b?key=TOKEN",
+                "https://127.0.0.1/a /127.0.0.1/b"
+            ),
+        ];
+        for (var i = 0; i < cases.Length; i++)
+        {
+            CallTool(
+                server,
+                "source_add",
+                new JsonObject
+                {
+                    ["root"] = fixture.Root,
+                    ["id"] = "query" + i,
+                    ["index"] = cases[i].Index,
+                }
+            );
+            var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+            var redacted = entry["arguments"]!["index"]!.GetValue<string>();
+            Assert.Equal(cases[i].Expected, redacted);
+            Assert.DoesNotContain("PASS", redacted);
+            Assert.DoesNotContain("SECRETTAIL", redacted);
+            Assert.DoesNotContain("SECRET", redacted);
+            Assert.DoesNotContain("TOKEN", redacted);
+        }
+
+        CallTool(
+            server,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "badmirror",
+                ["index"] = "https://127.0.0.1/a",
+                ["mirrors"] = new JsonArray(
+                    "https://127.0.0.1/b?q=FIRST|SECRETTAIL"
+                ),
+            }
+        );
+        var mirrorEntry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(
+            "https://127.0.0.1/b",
+            mirrorEntry["arguments"]!["mirrors"]![0]!.GetValue<string>()
+        );
+    }
+
+    [Theory]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
+    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
+    public void Config_RedactsDriveLikeMirrorsAndAuditArguments(string mirror, string expected)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a", [mirror])]);
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("invalid mirror", error.Message);
+        Assert.Contains(expected, error.Message);
+        Assert.DoesNotContain("PASS", error.Message);
+        Assert.DoesNotContain("sig=SEC", error.Message);
+        Assert.DoesNotContain("key=SEC", error.Message);
+
+        fixture.WriteConfig("win-x64");
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            auditLog: audit
+        );
+        var result = CallTool(
+            server,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "bad",
+                ["index"] = "https://127.0.0.1/a",
+                ["mirrors"] = new JsonArray(mirror),
+            }
+        );
+        Assert.True(result["isError"]!.GetValue<bool>());
+        Assert.Contains(expected, ToolText(result));
+        var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(
+            expected,
+            entry["arguments"]!["mirrors"]![0]!.GetValue<string>()
+        );
+        var auditText = File.ReadAllText(audit);
+        Assert.DoesNotContain("PASS", auditText);
+        Assert.DoesNotContain("sig=SEC", auditText);
+        Assert.DoesNotContain("key=SEC", auditText);
+    }
+
+    [Theory]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
+    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
+    public void SourceStatusCliAndMcp_RedactDriveLikePrimaryAddress(
+        string index,
+        string expected
+    )
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index)]);
+        var client = new SeikoClient();
+
+        var status = Assert.Single(
+            client.SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+        var location = Assert.Single(status.Locations);
+        Assert.Equal(expected, location.Url);
+        var problems = string.Join(
+            "\n",
+            status.Problems.Concat(location.Problems)
+        );
+        Assert.DoesNotContain("PASS", problems);
+        Assert.DoesNotContain("sig=SEC", problems);
+        Assert.DoesNotContain("key=SEC", problems);
+
+        var listed = Assert.Single(client.ListSources(fixture.Root));
+        Assert.Equal(expected, Urls.RedactAddress(listed.Index));
+
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var cli = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, cli.ExitCode);
+        Assert.Equal(
+            expected,
+            JsonNode.Parse(cli.Stdout)!["data"]![0]!["index"]!.GetValue<string>()
+        );
+        Assert.DoesNotContain("PASS", cli.Stdout);
+        Assert.DoesNotContain("sig=SEC", cli.Stdout);
+        Assert.DoesNotContain("key=SEC", cli.Stdout);
+
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: false,
+            auditLog: audit
+        );
+        var result = CallTool(server, "source_list", new JsonObject { ["root"] = fixture.Root });
+        Assert.False(result["isError"]!.GetValue<bool>());
+        var listedByMcp = JsonNode.Parse(ToolText(result))!.AsArray().Single()!;
+        Assert.Equal(expected, listedByMcp["index"]!.GetValue<string>());
+        Assert.DoesNotContain("PASS", File.ReadAllText(audit));
+        Assert.DoesNotContain("sig=SEC", File.ReadAllText(audit));
+        Assert.DoesNotContain("key=SEC", File.ReadAllText(audit));
+    }
+
+    [Theory]
+    [InlineData("pkg//foo@bar/index.json")]
+    [InlineData("pkg//foo#bar/index.json")]
+    public void SourceStatus_PreservesLocalPathWithRepeatedSeparators(string configured)
+    {
+        using var fixture = new Fixture();
+        var indexPath = Path.Combine(
+            fixture.Root,
+            configured.Replace("//", Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+        );
+        Directory.CreateDirectory(Path.GetDirectoryName(indexPath)!);
+        File.WriteAllText(indexPath, "{\"schemaVersion\":2,\"sei\":[]}");
+        WriteSourcesConfig(fixture, [SourceBlock("src", configured)]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(configured, status.Selected);
+        Assert.Equal(configured, Assert.Single(status.Locations).Url);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var cli = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(
+            configured,
+            JsonNode.Parse(cli.Stdout)!["data"]![0]!["index"]!.GetValue<string>()
+        );
+    }
+
+
     private static int CountTopLevelFields(string text, string name) =>
         ParseHocon(text)
             .AsEnumerable()
@@ -2628,6 +2827,7 @@ public sealed class MirrorTests
     [InlineData("https//user:PASS@127.0.0.1/b?key=SEC", "https//127.0.0.1/b")]
     [InlineData("https:/\\/user:PASS@127.0.0.1/b?key=SEC", "https:/\\/127.0.0.1/b")]
     [InlineData("http:/ /user:PASS@127.0.0.1/a?sig=SEC", "http:/ /127.0.0.1/a")]
+    [InlineData("https:/user:PASS/WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a")]
     [InlineData("/prefix/user:PASS@127.0.0.1/b?key=SEC", "/prefix/127.0.0.1/b")]
     public void Config_RedactsMalformedSchemeMirrorAddresses(string mirror, string redacted)
     {
