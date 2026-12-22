@@ -80,7 +80,8 @@ public static class ConfigWriter
             oldById,
             rawById,
             oldKeyById,
-            rawMap
+            rawMap,
+            rawMap.DeclarationSpelling
         );
         SectionEdit[] edits = [new("sources", block)];
         WriteConfig(
@@ -282,16 +283,42 @@ public static class ConfigWriter
             }
         }
 
-        var output = original;
+        var normalized = new List<(int Start, int End, string Text)>();
         foreach (
             var replacement in replacements
+                .OrderBy(item => item.Start)
+                .ThenBy(item => item.End)
+        )
+        {
+            if (
+                replacement.Text.Length == 0
+                && normalized.Count > 0
+                && normalized[^1].Text.Length == 0
+                && replacement.Start <= normalized[^1].End
+            )
+            {
+                var last = normalized[^1];
+                normalized[^1] = (
+                    last.Start,
+                    Math.Max(last.End, replacement.End),
+                    ""
+                );
+                continue;
+            }
+
+            normalized.Add(replacement);
+        }
+
+        var output = original;
+        foreach (
+            var replacement in normalized
                 .OrderByDescending(item => item.Start)
                 .ThenByDescending(item => item.End)
         )
         {
             if (replacement.Start < 0 || replacement.End > output.Length)
             {
-                continue;
+                throw UnsafeLayout("sources");
             }
 
             output =
@@ -732,12 +759,14 @@ public static class ConfigWriter
         IReadOnlyDictionary<string, SourceConfig> oldById,
         IReadOnlyDictionary<string, HoconRawSourceEntry?> rawById,
         IReadOnlyDictionary<string, string> oldKeyById,
-        HoconRawSourceMap rawMap
+        HoconRawSourceMap rawMap,
+        string declarationName
     )
     {
+        var declaration = HoconConfig.FormatKey(declarationName);
         if (sources.Count == 0)
         {
-            return "sources = []";
+            return $"{declaration} = []";
         }
 
         if (
@@ -745,7 +774,8 @@ public static class ConfigWriter
                 sources,
                 oldSources,
                 oldById,
-                rawMap
+                rawMap,
+                declaration
             )
             is { } whole
         )
@@ -759,7 +789,9 @@ public static class ConfigWriter
                 sources,
                 oldById,
                 rawById,
-                oldKeyById
+                oldKeyById,
+                rawMap.TrailingComments,
+                declaration
             );
         }
 
@@ -767,7 +799,8 @@ public static class ConfigWriter
             sources,
             oldById,
             rawById,
-            rawMap.TrailingComments
+            rawMap.TrailingComments,
+            declaration
         );
     }
 
@@ -775,7 +808,8 @@ public static class ConfigWriter
         IReadOnlyList<SourceConfig> sources,
         IReadOnlyList<SourceConfig> oldSources,
         IReadOnlyDictionary<string, SourceConfig> oldById,
-        HoconRawSourceMap rawMap
+        HoconRawSourceMap rawMap,
+        string declaration
     )
     {
         if (rawMap.WholeExpression is not { } expression)
@@ -819,7 +853,7 @@ public static class ConfigWriter
         var added = sources.Where(source => !oldById.ContainsKey(source.Id)).ToList();
         if (added.Count == 0)
         {
-            return $"sources = {expression}";
+            return $"{declaration} = {expression}";
         }
 
         if (rawMap.IsObjectShape)
@@ -828,32 +862,37 @@ public static class ConfigWriter
                 rawMap.WholeObjectKeys,
                 StringComparer.OrdinalIgnoreCase
             );
+            var previousKey = rawMap.WholeObjectKeys
+                .OrderBy(key => key, Comparer<string>.Create(HoconConfig.CompareKeys))
+                .LastOrDefault();
             var entries = new List<string>();
             foreach (var source in added)
             {
-                var key = UniqueObjectKey(source.Id, used);
+                var key = UniqueObjectKey(source.Id, used, previousKey);
+                previousKey = key;
                 entries.Add(
                     $"{HoconConfig.FormatKey(key)} = {RenderFieldsObject(NewFields(source), "    ", "  ")}"
                 );
             }
 
-            return $"sources = {expression} {{ {string.Join(", ", entries)} }}";
+            return $"{declaration} = {expression} {{ {string.Join(", ", entries)} }}";
         }
 
         var items = added
             .Select(source => RenderFieldsObject(NewFields(source), "    ", "  "))
             .ToList();
-        return $"sources = {expression} [{string.Join(", ", items)}]";
+        return $"{declaration} = {expression} [{string.Join(", ", items)}]";
     }
 
     private static string BuildArraySourcesBlock(
         IReadOnlyList<SourceConfig> sources,
         IReadOnlyDictionary<string, SourceConfig> oldById,
         IReadOnlyDictionary<string, HoconRawSourceEntry?> rawById,
-        IReadOnlyList<string> trailingComments
+        IReadOnlyList<string> trailingComments,
+        string declaration
     )
     {
-        var lines = new List<string> { "sources = [" };
+        var lines = new List<string> { $"{declaration} = [" };
         foreach (var source in sources)
         {
             oldById.TryGetValue(source.Id, out var old);
@@ -888,7 +927,9 @@ public static class ConfigWriter
         IReadOnlyList<SourceConfig> sources,
         IReadOnlyDictionary<string, SourceConfig> oldById,
         IReadOnlyDictionary<string, HoconRawSourceEntry?> rawById,
-        IReadOnlyDictionary<string, string> oldKeyById
+        IReadOnlyDictionary<string, string> oldKeyById,
+        IReadOnlyList<string> trailingComments,
+        string declaration
     )
     {
         var keys = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -912,15 +953,18 @@ public static class ConfigWriter
             }
         }
 
+        string? previousKey = null;
         foreach (var source in sources)
         {
             if (!keys.ContainsKey(source.Id))
             {
-                keys[source.Id] = UniqueObjectKey(source.Id, used);
+                keys[source.Id] = UniqueObjectKey(source.Id, used, previousKey);
             }
+
+            previousKey = keys[source.Id];
         }
 
-        var lines = new List<string> { "sources = {" };
+        var lines = new List<string> { $"{declaration} = {{" };
         for (var i = 0; i < sources.Count; i++)
         {
             var source = sources[i];
@@ -946,21 +990,37 @@ public static class ConfigWriter
             );
         }
 
+        foreach (var comment in trailingComments)
+        {
+            lines.Add($"  {comment.Trim()}");
+        }
+
         lines.Add("}");
         return string.Join("\n", lines);
     }
 
-    private static string UniqueObjectKey(string id, HashSet<string> used)
+    private static string UniqueObjectKey(
+        string id,
+        HashSet<string> used,
+        string? previousKey
+    )
     {
         var stem = string.IsNullOrEmpty(id) ? "source" : id;
         var candidate = stem;
-        var suffix = 2;
-        while (!used.Add(candidate))
+        var suffix = "";
+        while (
+            used.Contains(candidate)
+            || (
+                previousKey is not null
+                && HoconConfig.CompareKeys(candidate, previousKey) < 0
+            )
+        )
         {
-            candidate = $"{stem}_{suffix}";
-            suffix++;
+            suffix += "~";
+            candidate = previousKey is null ? suffix + stem : previousKey + suffix + stem;
         }
 
+        used.Add(candidate);
         return candidate;
     }
 
@@ -1277,67 +1337,61 @@ public static class ConfigWriter
                 continue;
             }
 
-            if (beforeMap.WholeExpression is null)
-            {
-                var beforeKey = oldKeyById[old.Id];
-                var afterKey = afterKeyById[source.Id];
-                if (
-                    beforeMap.Entries.TryGetValue(beforeKey, out var beforeEntry)
-                    && afterMap.Entries.TryGetValue(afterKey, out var afterEntry)
-                )
-                {
-                    if (
-                        beforeMap.IsObjectShape
-                        && !string.Equals(beforeEntry.Key, afterEntry.Key, StringComparison.Ordinal)
-                    )
-                    {
-                        throw UnsafeLayout("sources");
-                    }
-
-                    if (
-                        !string.Equals(
-                            RawEntrySyntax(beforeEntry),
-                            RawEntrySyntax(afterEntry),
-                            StringComparison.Ordinal
-                        )
-                    )
-                    {
-                        throw UnsafeLayout("sources");
-                    }
-                }
-            }
-        }
-
-        if (beforeConfig.Sources.All(oldSource =>
-            desired.Any(source => string.Equals(source.Id, oldSource.Id, StringComparison.Ordinal))
-        ))
-        {
-            var beforeTop = beforeRoot
-                .AsEnumerable()
-                .Where(pair =>
-                    !string.Equals(pair.Key, "sources", StringComparison.OrdinalIgnoreCase)
-                )
-                .ToList();
-            var afterTop = afterRoot
-                .AsEnumerable()
-                .Where(pair =>
-                    !string.Equals(pair.Key, "sources", StringComparison.OrdinalIgnoreCase)
-                )
-                .ToList();
-            if (beforeTop.Count != afterTop.Count)
+            var beforeKey = oldKeyById[old.Id];
+            var afterKey = afterKeyById[source.Id];
+            if (
+                !beforeMap.Entries.TryGetValue(beforeKey, out var beforeEntry)
+                || !afterMap.Entries.TryGetValue(afterKey, out var afterEntry)
+            )
             {
                 throw UnsafeLayout("sources");
             }
 
-            for (var i = 0; i < beforeTop.Count; i++)
+            if (
+                beforeMap.IsObjectShape
+                && !string.Equals(beforeEntry.Key, afterEntry.Key, StringComparison.Ordinal)
+            )
             {
-                if (
-                    !string.Equals(beforeTop[i].Key, afterTop[i].Key, StringComparison.Ordinal)
-                    || !HoconValuesEqual(beforeTop[i].Value.Value, afterTop[i].Value.Value)
+                throw UnsafeLayout("sources");
+            }
+
+            if (
+                !string.Equals(
+                    RawEntrySyntax(beforeEntry),
+                    RawEntrySyntax(afterEntry),
+                    StringComparison.Ordinal
                 )
-                {
-                    throw UnsafeLayout("sources");
-                }
+            )
+            {
+                throw UnsafeLayout("sources");
+            }
+        }
+
+        var beforeTop = beforeRoot
+            .AsEnumerable()
+            .Where(pair =>
+                !string.Equals(pair.Key, "sources", StringComparison.OrdinalIgnoreCase)
+            )
+            .ToList();
+        var afterTop = afterRoot
+            .AsEnumerable()
+            .Where(pair =>
+                !string.Equals(pair.Key, "sources", StringComparison.OrdinalIgnoreCase)
+            )
+            .ToList();
+        if (beforeTop.Count != afterTop.Count)
+        {
+            throw UnsafeLayout("sources");
+        }
+
+        for (var i = 0; i < beforeTop.Count; i++)
+        {
+            if (
+                !string.Equals(beforeTop[i].Key, afterTop[i].Key, StringComparison.Ordinal)
+                || !HoconValuesEqual(beforeTop[i].Value.Value, afterTop[i].Value.Value)
+            )
+            {
+                throw UnsafeLayout("sources");
             }
         }
     }

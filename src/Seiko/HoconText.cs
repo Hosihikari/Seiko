@@ -103,13 +103,20 @@ internal sealed class HoconScalarNode : HoconValueNode
 
 internal sealed class HoconObjectNode : HoconValueNode
 {
-    public HoconObjectNode(int start, int end, List<HoconMember> members)
+    public HoconObjectNode(
+        int start,
+        int end,
+        List<HoconMember> members,
+        List<string> trailingComments
+    )
         : base(start, end)
     {
         Members = members;
+        TrailingComments = trailingComments;
     }
 
     public List<HoconMember> Members { get; }
+    public List<string> TrailingComments { get; }
 }
 
 internal sealed class HoconArrayNode : HoconValueNode
@@ -305,11 +312,6 @@ internal static class HoconText
                         char.IsWhiteSpace(current)
                         || current is '.' or '=' or ':' or '{' or '}' or '[' or ']' or ','
                             or '#'
-                        || (
-                            current == '+'
-                            && index + 1 < text.Length
-                            && text[index + 1] == '='
-                        )
                         || IsLineComment(text, index)
                     )
                     {
@@ -454,7 +456,7 @@ internal static class HoconText
         }
 
         index++;
-        return new HoconObjectNode(start, index, members);
+        return new HoconObjectNode(start, index, members, trailing);
     }
 
     private static HoconArrayNode ParseArray(string text, ref int index)
