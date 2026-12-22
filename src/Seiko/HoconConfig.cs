@@ -90,10 +90,9 @@ internal static class HoconConfig
         return false;
     }
 
-    // Mirrors the configuration view's key ordering: segment by `:`, numeric
-    // segments compare numerically and sort before text segments, and text
-    // segments compare case-insensitively. The ordinal tie-break makes the
-    // comparer a total order even for spellings that differ only by case.
+    // Mirrors the configuration view's key ordering for empty segments and
+    // hierarchical prefixes, with numeric segments sorted before text segments
+    // so mixed keys such as `2`, `10`, `1a` have one deterministic order.
     public static int CompareKeys(string? x, string? y)
     {
         if (ReferenceEquals(x, y))
@@ -111,23 +110,21 @@ internal static class HoconConfig
             return 1;
         }
 
-        var xParts = x.Split(':');
-        var yParts = y.Split(':');
-        for (var i = 0; i < Math.Max(xParts.Length, yParts.Length); i++)
+        var xParts = x.Split(':', StringSplitOptions.RemoveEmptyEntries);
+        var yParts = y.Split(':', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < Math.Min(xParts.Length, yParts.Length); i++)
         {
-            var xSegment = i < xParts.Length ? xParts[i] : null;
-            var ySegment = i < yParts.Length ? yParts[i] : null;
-            var result = CompareSegments(xSegment, ySegment);
+            var result = CompareSegments(xParts[i], yParts[i]);
             if (result != 0)
             {
                 return result;
             }
         }
 
-        return string.CompareOrdinal(x, y);
+        return xParts.Length.CompareTo(yParts.Length);
     }
 
-    private static int CompareSegments(string? x, string? y)
+    private static int CompareSegments(string x, string y)
     {
         var xIsNumber = int.TryParse(
             x,

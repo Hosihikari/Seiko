@@ -207,6 +207,39 @@ public sealed class ConfigLoaderTests
     }
 
     [Fact]
+    public void CompareKeys_MatchesConfigurationViewOrderingEdges()
+    {
+        Assert.True(HoconConfig.CompareKeys("x", "x:1") < 0);
+        Assert.True(HoconConfig.CompareKeys("x", "x:a") < 0);
+        Assert.Equal(0, HoconConfig.CompareKeys("1", "01"));
+        Assert.Equal(0, HoconConfig.CompareKeys("x::2", "x:2"));
+        Assert.Equal(0, HoconConfig.CompareKeys("x:", "x"));
+        Assert.True(HoconConfig.CompareKeys("0", "-1") > 0);
+    }
+
+    [Fact]
+    public void Load_OrdersHierarchicalSourceKeysLikeConfigurationView()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = {
+              "x:a" = { id = "kxa", index = "x" }
+              "x:1" = { id = "kx1", index = "x" }
+              "x" = { id = "kx", index = "x" }
+            }
+            sei = []
+            """
+        );
+
+        var sources = ConfigLoader.Load(fixture.Root).Sources;
+
+        Assert.Equal(["kx", "kx1", "kxa"], sources.Select(source => source.Id).ToArray());
+    }
+
+    [Fact]
     public void Load_RejectsDuplicateSourceIds()
     {
         using var fixture = new Fixture();
