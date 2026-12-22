@@ -247,10 +247,18 @@ public static class ConfigLoader
             return entry;
         }
 
+        static bool IsNullValue(HoconValue candidate) =>
+            candidate.Children.Any(child => child is HoconNull);
+
         if (value.Type == HoconType.Array && value.TryGetArray(out var items))
         {
             for (var i = 0; i < items.Count; i++)
             {
+                if (IsNullValue(items[i]))
+                {
+                    continue;
+                }
+
                 var entry = Entry(i.ToString(CultureInfo.InvariantCulture));
                 if (items[i].Type == HoconType.Object && items[i].TryGetObject(out var item))
                 {
@@ -262,6 +270,13 @@ public static class ConfigLoader
         {
             foreach (var pair in fields)
             {
+                // HOCON null overrides an earlier object member; it removes the
+                // source entry rather than producing an empty declaration.
+                if (IsNullValue(pair.Value.Value))
+                {
+                    continue;
+                }
+
                 var entry = Entry(pair.Key);
                 if (
                     pair.Value.Value.Type == HoconType.Object

@@ -66,6 +66,27 @@ internal sealed class HoconRawSourceEntry
     public bool Unmaterialized { get; set; }
 }
 
+internal sealed class HoconSourceExpression
+{
+    public HoconSourceExpression(
+        string spelling,
+        string rawText,
+        bool? isObjectShape,
+        IEnumerable<string> keys
+    )
+    {
+        Spelling = spelling;
+        RawText = rawText;
+        IsObjectShape = isObjectShape;
+        Keys = new HashSet<string>(keys, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public string Spelling { get; }
+    public string RawText { get; }
+    public bool? IsObjectShape { get; }
+    public HashSet<string> Keys { get; }
+}
+
 internal sealed class HoconRawSourceMap
 {
     public Dictionary<string, HoconRawSourceEntry> Entries { get; } =
@@ -77,6 +98,7 @@ internal sealed class HoconRawSourceMap
     public Dictionary<string, bool> DeclarationObjectShapes { get; } =
         new(StringComparer.Ordinal);
     public string? WholeExpression { get; set; }
+    public List<HoconSourceExpression> Expressions { get; } = [];
     public List<string> WholeObjectKeys { get; } = [];
     public List<HoconRawSourceEntry> ArrayEntries { get; } = [];
     public HoconDocument? Document { get; set; }
@@ -90,6 +112,13 @@ internal sealed class HoconRawSourceMap
 // evaluated, so rewriting the section does not freeze environment values or
 // lose unknown fields. The evaluated HOCON parser remains the single authority
 // for the effective source model.
+internal enum HoconPathPresence
+{
+    Absent,
+    Present,
+    Unknown,
+}
+
 internal static class HoconSourceText
 {
     private sealed class RawEntryDefinition
@@ -267,6 +296,10 @@ internal static class HoconSourceText
                         map.WholeExpression = expr.RawText;
                     }
 
+                    bool? expressionShape = null;
+                    var expressionKeys = new HashSet<string>(
+                        StringComparer.OrdinalIgnoreCase
+                    );
                     if (
                         TryResolveWholeExpressionContribution(
                             document,
@@ -275,17 +308,41 @@ internal static class HoconSourceText
                         )
                     )
                     {
-                        if (resolved is ObjectContribution)
+                        if (resolved is ObjectContribution objContribution)
                         {
+                            expressionShape = true;
                             map.DeclarationObjectShapes[spelling] = true;
+                            foreach (var definition in objContribution.Definitions)
+                            {
+                                if (definition.KeySegments.Count > 0)
+                                {
+                                    expressionKeys.Add(definition.KeySegments[0]);
+                                }
+                            }
                         }
-                        else if (resolved is ArrayContribution)
+                        else if (resolved is ArrayContribution arrayContribution)
                         {
+                            expressionShape = false;
                             map.DeclarationObjectShapes[spelling] = false;
+                            for (var i = 0; i < arrayContribution.Items.Count; i++)
+                            {
+                                expressionKeys.Add(
+                                    i.ToString(CultureInfo.InvariantCulture)
+                                );
+                            }
                         }
 
                         AddContribution(resolved, trackPhysicalArrayOrder: false);
                     }
+
+                    map.Expressions.Add(
+                        new HoconSourceExpression(
+                            spelling,
+                            expr.RawText,
+                            expressionShape,
+                            expressionKeys
+                        )
+                    );
 
                     break;
             }
@@ -317,7 +374,7 @@ internal static class HoconSourceText
             entry.Unmaterialized = IsUnresolvedOptionalEntry(entry, document);
         }
 
-        if (map.IsObjectShape && map.WholeExpression is null && parsed is not null)
+        if (map.IsObjectShape && parsed is not null)
         {
             var effectiveKeys = ConfigLoader
                 .ReadRawSources(parsed)
@@ -374,6 +431,9 @@ internal static class HoconSourceText
             && trimmed.StartsWith("${?", StringComparison.Ordinal)
             && trimmed.EndsWith('}');
     }
+
+    public static bool IsPureOptionalSubstitution(string expression) =>
+        IsOptionalSubstitutionRaw(expression);
 
     public static bool TryGetWholeSubstitution(
         string expression,
@@ -460,58 +520,69 @@ internal static class HoconSourceText
     }
 
     public static bool PathExists(HoconDocument document, IReadOnlyList<string> path) =>
-        PathExistsInDocument(document, path, 0);
+        ProbePath(document, path) == HoconPathPresence.Present;
 
-    private static bool PathExistsInDocument(
+    public static HoconPathPresence ProbePath(
+        HoconDocument document,
+        IReadOnlyList<string> path
+    ) =>
+        ProbePathInDocument(
+            document,
+            path,
+            new HashSet<string>(StringComparer.Ordinal)
+        );
+
+    private static HoconPathPresence ProbePathInDocument(
         HoconDocument document,
         IReadOnlyList<string> path,
-        int depth
+        HashSet<string> active
     )
     {
         if (path.Count == 0)
         {
-            return true;
+            return HoconPathPresence.Present;
         }
 
-        if (depth >= 16)
+        var key = string.Join('\u001e', path);
+        if (!active.Add(key))
         {
-            return false;
+            return HoconPathPresence.Unknown;
         }
 
-        return PathExistsInMembers(
-            document.Members,
-            document.Text,
-            path,
-            document,
-            depth
-        );
+        try
+        {
+            return ProbeMembers(
+                document.Members,
+                document.Text,
+                path,
+                document,
+                active
+            );
+        }
+        finally
+        {
+            active.Remove(key);
+        }
     }
 
-    private static bool PathExistsInMembers(
+    private static HoconPathPresence ProbeMembers(
         IReadOnlyList<HoconMember> members,
         string text,
         IReadOnlyList<string> path,
         HoconDocument document,
-        int depth
+        HashSet<string> active
     )
     {
+        var result = HoconPathPresence.Absent;
         foreach (var member in members)
         {
             var segments = member.Key.Segments;
             if (
-                segments.Count == path.Count
-                && segments.SequenceEqual(path, StringComparer.Ordinal)
-            )
-            {
-                return true;
-            }
-
-            if (
-                segments.Count > path.Count
+                segments.Count >= path.Count
                 && segments.Take(path.Count).SequenceEqual(path, StringComparer.Ordinal)
             )
             {
-                return true;
+                return HoconPathPresence.Present;
             }
 
             if (
@@ -520,44 +591,47 @@ internal static class HoconSourceText
                     path.Take(segments.Count),
                     StringComparer.Ordinal
                 )
-                && NodeHasPath(
+            )
+            {
+                var presence = ProbeNode(
                     member.Value,
                     text,
                     path.Skip(segments.Count).ToList(),
                     document,
-                    depth + 1
-                )
-            )
-            {
-                return true;
+                    active
+                );
+                if (presence == HoconPathPresence.Present)
+                {
+                    return presence;
+                }
+
+                if (presence == HoconPathPresence.Unknown)
+                {
+                    result = presence;
+                }
             }
         }
 
-        return false;
+        return result;
     }
 
-    private static bool NodeHasPath(
+    private static HoconPathPresence ProbeNode(
         HoconValueNode node,
         string text,
         IReadOnlyList<string> path,
         HoconDocument document,
-        int depth
+        HashSet<string> active
     )
     {
         if (path.Count == 0)
         {
-            return true;
-        }
-
-        if (depth >= 16)
-        {
-            return false;
+            return HoconPathPresence.Present;
         }
 
         switch (node)
         {
             case HoconObjectNode obj:
-                return PathExistsInMembers(obj.Members, text, path, document, depth);
+                return ProbeMembers(obj.Members, text, path, document, active);
             case HoconArrayNode array:
                 if (
                     int.TryParse(
@@ -570,40 +644,130 @@ internal static class HoconSourceText
                     && index < array.Items.Count
                 )
                 {
-                    return NodeHasPath(
+                    return ProbeNode(
                         array.Items[index].Value,
                         text,
                         path.Skip(1).ToList(),
                         document,
-                        depth
+                        active
                     );
                 }
 
-                return false;
+                return HoconPathPresence.Absent;
             case HoconConcatNode concat:
+                if (
+                    ProbeConcatObjectParts(
+                        concat,
+                        concat.Parts.Count - 1,
+                        text,
+                        path,
+                        document,
+                        active,
+                        out var overrideResult
+                    )
+                )
+                {
+                    return overrideResult;
+                }
+
+                var result = HoconPathPresence.Absent;
                 foreach (var part in concat.Parts)
                 {
-                    if (NodeHasPath(part, text, path, document, depth))
+                    var presence = ProbeNode(part, text, path, document, active);
+                    if (presence == HoconPathPresence.Present)
                     {
-                        return true;
+                        return presence;
+                    }
+
+                    if (presence == HoconPathPresence.Unknown)
+                    {
+                        result = presence;
                     }
                 }
 
-                return false;
+                return result;
             case HoconScalarNode:
                 if (TryResolveSimpleSubstitution(node.Raw(text), out var segments))
                 {
-                    return PathExistsInDocument(
+                    return ProbePathInDocument(
                         document,
                         segments.Concat(path).ToList(),
-                        depth + 1
+                        active
                     );
                 }
 
-                return false;
+                return HoconPathPresence.Absent;
             default:
-                return false;
+                return HoconPathPresence.Absent;
         }
+    }
+
+    private static bool ProbeConcatObjectParts(
+        HoconConcatNode concat,
+        int partIndex,
+        string text,
+        IReadOnlyList<string> path,
+        HoconDocument document,
+        HashSet<string> active,
+        out HoconPathPresence result
+    )
+    {
+        result = HoconPathPresence.Absent;
+        for (var i = partIndex; i >= 0; i--)
+        {
+            if (concat.Parts[i] is not HoconObjectNode obj)
+            {
+                continue;
+            }
+
+            foreach (var member in obj.Members)
+            {
+                var segments = member.Key.Segments;
+                if (
+                    segments.Count >= path.Count
+                    && segments.Take(path.Count).SequenceEqual(path, StringComparer.Ordinal)
+                )
+                {
+                    result = HoconPathPresence.Present;
+                    return true;
+                }
+
+                if (
+                    !segments.SequenceEqual(
+                        path.Take(segments.Count),
+                        StringComparer.Ordinal
+                    )
+                )
+                {
+                    continue;
+                }
+
+                var presence = ProbeNode(
+                    member.Value,
+                    text,
+                    path.Skip(segments.Count).ToList(),
+                    document,
+                    active
+                );
+                if (presence != HoconPathPresence.Absent)
+                {
+                    result = presence;
+                    return true;
+                }
+
+                if (member.Value is HoconObjectNode)
+                {
+                    // Object concatenation merges members; a missing nested
+                    // path may still come from an earlier object part.
+                    continue;
+                }
+
+                result = HoconPathPresence.Absent;
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static List<string> TopLevelSubstitutions(string expression)
@@ -851,10 +1015,13 @@ internal static class HoconSourceText
     public static bool TryAppendArrayItemsToWholeExpression(
         string expression,
         IReadOnlyList<string> itemTexts,
-        out string rewritten
+        HoconDocument? sourceDocument,
+        out string rewritten,
+        out string? reason
     )
     {
         rewritten = expression;
+        reason = null;
         if (itemTexts.Count == 0)
         {
             return true;
@@ -869,17 +1036,48 @@ internal static class HoconSourceText
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException)
         {
+            reason = $"cannot parse source expression: {ex.Message}";
             return false;
         }
 
         if (document.Members.Count != 1)
         {
+            reason = "whole source expression is not a single declaration";
             return false;
         }
 
         var value = document.Members[0].Value;
+        if (
+            value is HoconScalarNode rootScalar
+            && TryResolveSimpleSubstitution(rootScalar.Raw(synthetic), out _)
+        )
+        {
+            var appended = expression + " [" + string.Join(", ", itemTexts) + "]";
+            if (!TryValidateExpression(appended, out reason))
+            {
+                return false;
+            }
+
+            rewritten = appended;
+            return true;
+        }
+
         if (value is not HoconConcatNode concat)
         {
+            if (value is HoconArrayNode rootArray)
+            {
+                return TryInsertArrayItems(
+                    expression,
+                    synthetic,
+                    prefix,
+                    rootArray,
+                    itemTexts,
+                    out rewritten,
+                    out reason
+                );
+            }
+
+            reason = $"source expression '{expression.Trim()}' is not a collection expression";
             return false;
         }
 
@@ -899,26 +1097,164 @@ internal static class HoconSourceText
             break;
         }
 
-        if (trailingOptionalStart == concat.Parts.Count)
+        if (trailingOptionalStart < concat.Parts.Count)
         {
-            return false;
+            for (var i = trailingOptionalStart; i < concat.Parts.Count; i++)
+            {
+                var optionalRaw = ((HoconScalarNode)concat.Parts[i]).Raw(synthetic);
+                if (IsOptionalSourceResolvedNonEmpty(sourceDocument, optionalRaw))
+                {
+                    reason =
+                        $"trailing optional source expression '{optionalRaw.Trim()}' currently produces sources; cannot append after it safely";
+                    return false;
+                }
+
+                if (i > trailingOptionalStart && concat.Parts[i] is HoconScalarNode)
+                {
+                    continue;
+                }
+            }
+
+            for (var i = 0; i < trailingOptionalStart; i++)
+            {
+                if (ContainsOptionalSubstitution(concat.Parts[i], synthetic))
+                {
+                    reason =
+                        $"cannot append sources across optional expression '{expression.Trim()}' safely";
+                    return false;
+                }
+            }
+
+            HoconArrayNode? target = null;
+            for (var i = trailingOptionalStart - 1; i >= 0; i--)
+            {
+                if (concat.Parts[i] is HoconArrayNode array)
+                {
+                    target = array;
+                    break;
+                }
+            }
+
+            if (target is null)
+            {
+                reason =
+                    $"trailing optional source expression '{expression.Trim()}' has no literal array to extend";
+                return false;
+            }
+
+            return TryInsertArrayItems(
+                expression,
+                synthetic,
+                prefix,
+                target,
+                itemTexts,
+                out rewritten,
+                out reason
+            );
         }
 
-        HoconArrayNode? target = null;
-        for (var i = trailingOptionalStart - 1; i >= 0; i--)
+        var firstArrayIndex = -1;
+        for (var i = 0; i < concat.Parts.Count; i++)
         {
-            if (concat.Parts[i] is HoconArrayNode array)
+            if (concat.Parts[i] is HoconArrayNode)
             {
-                target = array;
+                firstArrayIndex = i;
                 break;
             }
         }
 
-        if (target is null)
+        if (firstArrayIndex >= 0)
+        {
+            for (var i = firstArrayIndex; i < concat.Parts.Count; i++)
+            {
+                if (ContainsOptionalSubstitution(concat.Parts[i], synthetic))
+                {
+                    reason =
+                        $"cannot append sources across optional expression '{expression.Trim()}' safely";
+                    return false;
+                }
+            }
+        }
+
+        if (concat.Parts[^1] is HoconArrayNode lastArray)
+        {
+            return TryInsertArrayItems(
+                expression,
+                synthetic,
+                prefix,
+                lastArray,
+                itemTexts,
+                out rewritten,
+                out reason
+            );
+        }
+
+        if (
+            concat.Parts[^1] is HoconScalarNode trailingScalar
+            && TryResolveSimpleSubstitution(trailingScalar.Raw(synthetic), out _)
+        )
+        {
+            reason =
+                $"cannot append sources after trailing collection expression '{trailingScalar.Raw(synthetic).Trim()}' safely";
+            return false;
+        }
+
+        reason = $"cannot append sources to collection expression '{expression.Trim()}' safely";
+        return false;
+    }
+
+    private static bool ContainsOptionalSubstitution(
+        HoconValueNode node,
+        string text
+    ) =>
+        node switch
+        {
+            HoconScalarNode scalar => IsOptionalSubstitutionRaw(scalar.Raw(text)),
+            HoconObjectNode obj => obj.Members.Any(member =>
+                ContainsOptionalSubstitution(member.Value, text)
+            ),
+            HoconArrayNode array => array.Items.Any(item =>
+                ContainsOptionalSubstitution(item.Value, text)
+            ),
+            HoconConcatNode concat => concat.Parts.Any(part =>
+                ContainsOptionalSubstitution(part, text)
+            ),
+            _ => false,
+        };
+
+    private static bool IsOptionalSourceResolvedNonEmpty(
+        HoconDocument? sourceDocument,
+        string optionalRaw
+    )
+    {
+        if (
+            sourceDocument is null
+            || !TryResolveSimpleSubstitution(optionalRaw, out var segments)
+        )
         {
             return false;
         }
 
+        return ResolvePathContribution(sourceDocument, segments, 0) switch
+        {
+            ArrayContribution array => array.Items.Count > 0,
+            ObjectContribution obj => obj.Definitions.Count > 0,
+            _ => false,
+        };
+    }
+
+    private static bool TryInsertArrayItems(
+        string expression,
+        string synthetic,
+        string prefix,
+        HoconArrayNode target,
+        IReadOnlyList<string> itemTexts,
+        out string rewritten,
+        out string? reason
+    )
+    {
+        rewritten = expression;
+        reason = null;
         var joined = string.Join(",\n  ", itemTexts);
         int position;
         string inserted;
@@ -935,20 +1271,33 @@ internal static class HoconSourceText
 
         if (position < 0 || position > expression.Length)
         {
+            reason = "source expression insertion point is out of range";
             return false;
         }
 
-        rewritten = expression[..position] + inserted + expression[position..];
+        var candidate = expression[..position] + inserted + expression[position..];
+        if (!TryValidateExpression(candidate, out reason))
+        {
+            return false;
+        }
+
+        rewritten = candidate;
+        return true;
+    }
+
+    private static bool TryValidateExpression(string expression, out string? reason)
+    {
+        reason = null;
         try
         {
-            HoconText.ParseDocument("sources = " + rewritten);
+            HoconText.ParseDocument("sources = " + expression);
+            return true;
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException)
         {
+            reason = $"source expression rewrite is invalid: {ex.Message}";
             return false;
         }
-
-        return true;
     }
 
     private static (int Start, int End, string Text) RemovalSpan(
