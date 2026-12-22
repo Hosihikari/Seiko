@@ -5,19 +5,6 @@ namespace Seiko;
 
 public static class ConfigWriter
 {
-    private static readonly HashSet<string> s_sourceFieldNames = new(
-        StringComparer.OrdinalIgnoreCase
-    )
-    {
-        "id",
-        "index",
-        "mirrors",
-        "tokenHosts",
-        // `priority` is retired (ADR-0023); a rewrite drops it instead of
-        // preserving it as an unknown extension field.
-        "priority",
-    };
-
     private sealed record ConfigText(
         string Path,
         string Original,
@@ -54,7 +41,7 @@ public static class ConfigWriter
         WriteConfig(
             config,
             edits,
-            after =>
+            (after, _, _) =>
             {
                 if (!SpecsEqual(specs, after.Sei))
                 {
@@ -73,37 +60,52 @@ public static class ConfigWriter
     {
         var config = ReadConfig(root);
         var doc = config.Document;
-        var rawMap = HoconSourceText.Read(doc);
+        var rawMap = HoconSourceText.Read(doc, config.Parsed);
         var oldConfig = ConfigLoader.LoadParsed(config.Parsed, config.Path, requireSources: false);
         var oldRawSources = ConfigLoader.ReadRawSources(config.Parsed);
         var oldById = new Dictionary<string, SourceConfig>(StringComparer.Ordinal);
         var rawById = new Dictionary<string, HoconRawSourceEntry?>(StringComparer.Ordinal);
+        var oldKeyById = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var i = 0; i < oldConfig.Sources.Count && i < oldRawSources.Count; i++)
         {
             var oldSource = oldConfig.Sources[i];
             oldById[oldSource.Id] = oldSource;
+            oldKeyById[oldSource.Id] = oldRawSources[i].Key;
             rawById[oldSource.Id] = rawMap.Entries.GetValueOrDefault(oldRawSources[i].Key);
         }
 
-        SectionEdit[] edits =
-        [
-            new(
-                "sources",
-                string.Join(
-                    "\n",
-                    BuildSourcesBlock(sources, oldById, rawById, rawMap.TrailingComments)
-                )
-            ),
-        ];
+        var block = BuildSourcesBlock(
+            sources,
+            oldConfig.Sources,
+            oldById,
+            rawById,
+            oldKeyById,
+            rawMap
+        );
+        SectionEdit[] edits = [new("sources", block)];
         WriteConfig(
             config,
             edits,
-            after =>
+            (after, afterRoot, afterDoc) =>
             {
                 if (!SourcesEqual(sources, after.Sources))
                 {
                     throw UnsafeLayout("sources");
                 }
+
+                EnsureSourcesPreserved(
+                    config.Parsed,
+                    afterRoot,
+                    oldConfig,
+                    after,
+                    oldRawSources,
+                    ConfigLoader.ReadRawSources(afterRoot),
+                    rawMap,
+                    HoconSourceText.Read(afterDoc, afterRoot),
+                    oldById,
+                    oldKeyById,
+                    sources
+                );
             }
         );
     }
@@ -119,7 +121,7 @@ public static class ConfigWriter
         WriteConfig(
             config,
             edits,
-            after =>
+            (after, _, _) =>
             {
                 if (!string.Equals(after.Rid, expected, StringComparison.Ordinal))
                 {
@@ -184,7 +186,7 @@ public static class ConfigWriter
     private static void WriteConfig(
         ConfigText config,
         IReadOnlyList<SectionEdit> edits,
-        Action<SeikoConfig> verify
+        Action<SeikoConfig, HoconRoot, HoconDocument> verify
     )
     {
         var output = RenderEdited(config, edits);
@@ -352,7 +354,7 @@ public static class ConfigWriter
         ConfigText config,
         string edited,
         IReadOnlyList<SectionEdit> edits,
-        Action<SeikoConfig> verify
+        Action<SeikoConfig, HoconRoot, HoconDocument> verify
     )
     {
         HoconRoot after;
@@ -446,7 +448,7 @@ public static class ConfigWriter
             );
         }
 
-        verify(reloaded);
+        verify(reloaded, after, afterDoc);
     }
 
     private static string DeclarationRaw(string text, HoconMember member) =>
@@ -724,22 +726,137 @@ public static class ConfigWriter
         return lines;
     }
 
-    private static List<string> BuildSourcesBlock(
+    private static string BuildSourcesBlock(
         IReadOnlyList<SourceConfig> sources,
-        IReadOnlyDictionary<string, SourceConfig> oldSources,
+        IReadOnlyList<SourceConfig> oldSources,
+        IReadOnlyDictionary<string, SourceConfig> oldById,
         IReadOnlyDictionary<string, HoconRawSourceEntry?> rawById,
-        IReadOnlyList<string> trailingComments
+        IReadOnlyDictionary<string, string> oldKeyById,
+        HoconRawSourceMap rawMap
     )
     {
         if (sources.Count == 0)
         {
-            return ["sources = []"];
+            return "sources = []";
         }
 
+        if (
+            TryBuildWholeExpressionBlock(
+                sources,
+                oldSources,
+                oldById,
+                rawMap
+            )
+            is { } whole
+        )
+        {
+            return whole;
+        }
+
+        if (rawMap.IsObjectShape)
+        {
+            return BuildObjectSourcesBlock(
+                sources,
+                oldById,
+                rawById,
+                oldKeyById
+            );
+        }
+
+        return BuildArraySourcesBlock(
+            sources,
+            oldById,
+            rawById,
+            rawMap.TrailingComments
+        );
+    }
+
+    private static string? TryBuildWholeExpressionBlock(
+        IReadOnlyList<SourceConfig> sources,
+        IReadOnlyList<SourceConfig> oldSources,
+        IReadOnlyDictionary<string, SourceConfig> oldById,
+        HoconRawSourceMap rawMap
+    )
+    {
+        if (rawMap.WholeExpression is not { } expression)
+        {
+            return null;
+        }
+
+        if (
+            oldSources.Any(oldSource =>
+                !sources.Any(source =>
+                    string.Equals(source.Id, oldSource.Id, StringComparison.Ordinal)
+                    && SourceCoreEqual(oldSource, source)
+                )
+            )
+        )
+        {
+            return null;
+        }
+
+        var nextPosition = 0;
+        foreach (var oldSource in oldSources)
+        {
+            var found = -1;
+            for (var i = nextPosition; i < sources.Count; i++)
+            {
+                if (string.Equals(sources[i].Id, oldSource.Id, StringComparison.Ordinal))
+                {
+                    found = i;
+                    break;
+                }
+            }
+
+            if (found < 0)
+            {
+                return null;
+            }
+
+            nextPosition = found + 1;
+        }
+
+        var added = sources.Where(source => !oldById.ContainsKey(source.Id)).ToList();
+        if (added.Count == 0)
+        {
+            return $"sources = {expression}";
+        }
+
+        if (rawMap.IsObjectShape)
+        {
+            var used = new HashSet<string>(
+                rawMap.WholeObjectKeys,
+                StringComparer.OrdinalIgnoreCase
+            );
+            var entries = new List<string>();
+            foreach (var source in added)
+            {
+                var key = UniqueObjectKey(source.Id, used);
+                entries.Add(
+                    $"{HoconConfig.FormatKey(key)} = {RenderFieldsObject(NewFields(source), "    ", "  ")}"
+                );
+            }
+
+            return $"sources = {expression} {{ {string.Join(", ", entries)} }}";
+        }
+
+        var items = added
+            .Select(source => RenderFieldsObject(NewFields(source), "    ", "  "))
+            .ToList();
+        return $"sources = {expression} [{string.Join(", ", items)}]";
+    }
+
+    private static string BuildArraySourcesBlock(
+        IReadOnlyList<SourceConfig> sources,
+        IReadOnlyDictionary<string, SourceConfig> oldById,
+        IReadOnlyDictionary<string, HoconRawSourceEntry?> rawById,
+        IReadOnlyList<string> trailingComments
+    )
+    {
         var lines = new List<string> { "sources = [" };
         foreach (var source in sources)
         {
-            oldSources.TryGetValue(source.Id, out var old);
+            oldById.TryGetValue(source.Id, out var old);
             rawById.TryGetValue(source.Id, out var raw);
             if (raw is not null)
             {
@@ -749,127 +866,624 @@ public static class ConfigWriter
                 }
             }
 
-            var fields = new List<(
-                string Text,
-                List<string> Leading,
-                string? Trailing
-            )>();
-            void AddField(string text, HoconRawField? sourceField) =>
-                fields.Add(
-                    (
-                        text,
-                        sourceField?.LeadingComments ?? [],
-                        sourceField?.TrailingComment
-                    )
-                );
-
-            var rawId = raw?.Find("id");
-            AddField(
-                $"id = {(old is not null && rawId is not null ? HoconSourceText.RenderValue(rawId.Value) : HoconConfig.Quote(source.Id))}",
-                rawId
-            );
-
-            var rawIndex = raw?.Find("index");
-            var reuseIndex =
-                old is not null
-                && rawIndex is not null
-                && string.Equals(old.Index, source.Index, StringComparison.Ordinal);
-            AddField(
-                $"index = {(reuseIndex ? HoconSourceText.RenderValue(rawIndex!.Value) : HoconConfig.Quote(source.Index))}",
-                rawIndex
-            );
-
-            if (source.Mirrors is { Count: > 0 })
-            {
-                var rawMirrors = raw?.Find("mirrors");
-                var reuseMirrors =
-                    old is not null
-                    && rawMirrors is not null
-                    && StringListsEqual(old.Mirrors, source.Mirrors);
-                AddField(
-                    reuseMirrors
-                        ? $"mirrors = {HoconSourceText.RenderValue(rawMirrors!.Value)}"
-                        : $"{FormatStringList("mirrors", source.Mirrors)}",
-                    rawMirrors
-                );
-            }
-
-            if (source.TokenHosts is { Count: > 0 })
-            {
-                var rawHosts = raw?.Find("tokenHosts");
-                var reuseHosts =
-                    old is not null
-                    && rawHosts is not null
-                    && StringListsEqual(old.TokenHosts, source.TokenHosts);
-                AddField(
-                    reuseHosts
-                        ? $"tokenHosts = {HoconSourceText.RenderValue(rawHosts!.Value)}"
-                        : $"{FormatStringList("tokenHosts", source.TokenHosts)}",
-                    rawHosts
-                );
-            }
-
-            if (raw is not null)
-            {
-                foreach (var field in raw.Fields)
-                {
-                    if (s_sourceFieldNames.Contains(field.Key))
-                    {
-                        continue;
-                    }
-
-                    AddField(
-                        $"{HoconConfig.FormatKey(field.Key)} = {HoconSourceText.RenderValue(field.Value)}",
-                        field
-                    );
-                }
-            }
-
+            var parts = RenderEntryParts(raw, old, source);
+            var value = RenderParts(parts, "    ", "  ");
             var trailing =
-                raw?.TrailingComment is { } commentText ? $" {commentText.Trim()}" : "";
-            var multiline = fields.Any(field =>
-                field.Leading.Count > 0
-                || field.Trailing is not null
-                || field.Text.Contains('\n', StringComparison.Ordinal)
-            );
-            if (!multiline)
-            {
-                lines.Add(
-                    $"  {{ {string.Join(", ", fields.Select(field => field.Text))} }},{trailing}"
-                );
-            }
-            else
-            {
-                lines.Add("  {");
-                for (var i = 0; i < fields.Count; i++)
-                {
-                    var field = fields[i];
-                    foreach (var comment in field.Leading)
-                    {
-                        lines.Add($"    {comment.Trim()}");
-                    }
-
-                    var comma = i + 1 < fields.Count ? "," : "";
-                    var fieldTrailing =
-                        field.Trailing is { } trailingText
-                            ? $" {trailingText.Trim()}"
-                            : "";
-                    lines.Add($"    {field.Text}{comma}{fieldTrailing}");
-                }
-
-                lines.Add($"  }},{trailing}");
-            }
+                raw?.TrailingComment is { } trailingText
+                    ? $" {trailingText.Trim()}"
+                    : "";
+            lines.Add($"  {value},{trailing}");
         }
 
         foreach (var comment in trailingComments)
         {
-            lines.Insert(lines.Count - 1, $"  {comment.Trim()}");
+            lines.Add($"  {comment.Trim()}");
         }
 
         lines.Add("]");
-        return lines;
+        return string.Join("\n", lines);
     }
 
-    private static string FormatStringList(string key, IReadOnlyList<string> values) =>
-        $"{key} = [{string.Join(", ", values.Select(HoconConfig.Quote))}]";
+    private static string BuildObjectSourcesBlock(
+        IReadOnlyList<SourceConfig> sources,
+        IReadOnlyDictionary<string, SourceConfig> oldById,
+        IReadOnlyDictionary<string, HoconRawSourceEntry?> rawById,
+        IReadOnlyDictionary<string, string> oldKeyById
+    )
+    {
+        var keys = new Dictionary<string, string>(StringComparer.Ordinal);
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var source in sources)
+        {
+            string? key = null;
+            if (rawById.TryGetValue(source.Id, out var raw) && raw is not null)
+            {
+                key = raw.Key;
+            }
+            else if (oldKeyById.TryGetValue(source.Id, out var oldKey))
+            {
+                key = oldKey;
+            }
+
+            if (key is not null)
+            {
+                keys[source.Id] = key;
+                used.Add(key);
+            }
+        }
+
+        foreach (var source in sources)
+        {
+            if (!keys.ContainsKey(source.Id))
+            {
+                keys[source.Id] = UniqueObjectKey(source.Id, used);
+            }
+        }
+
+        var lines = new List<string> { "sources = {" };
+        for (var i = 0; i < sources.Count; i++)
+        {
+            var source = sources[i];
+            oldById.TryGetValue(source.Id, out var old);
+            rawById.TryGetValue(source.Id, out var raw);
+            if (raw is not null)
+            {
+                foreach (var comment in raw.LeadingComments)
+                {
+                    lines.Add($"  {comment.Trim()}");
+                }
+            }
+
+            var parts = RenderEntryParts(raw, old, source);
+            var value = RenderParts(parts, "    ", "  ");
+            var trailing =
+                raw?.TrailingComment is { } trailingText
+                    ? $" {trailingText.Trim()}"
+                    : "";
+            var comma = i + 1 < sources.Count ? "," : "";
+            lines.Add(
+                $"  {HoconConfig.FormatKey(keys[source.Id])} = {value}{comma}{trailing}"
+            );
+        }
+
+        lines.Add("}");
+        return string.Join("\n", lines);
+    }
+
+    private static string UniqueObjectKey(string id, HashSet<string> used)
+    {
+        var stem = string.IsNullOrEmpty(id) ? "source" : id;
+        var candidate = stem;
+        var suffix = 2;
+        while (!used.Add(candidate))
+        {
+            candidate = $"{stem}_{suffix}";
+            suffix++;
+        }
+
+        return candidate;
+    }
+
+    private static List<HoconRawPart> RenderEntryParts(
+        HoconRawSourceEntry? raw,
+        SourceConfig? old,
+        SourceConfig desired
+    )
+    {
+        if (raw is null)
+        {
+            return [new HoconRawFieldsPart(NewFields(desired))];
+        }
+
+        var parts = FilterRetiredFields(raw.Parts);
+        if (old is not null && SourceCoreEqual(old, desired))
+        {
+            return parts;
+        }
+
+        var result = new List<HoconRawPart>();
+        foreach (var part in parts)
+        {
+            if (part is not HoconRawFieldsPart fieldsPart)
+            {
+                result.Add(part);
+                continue;
+            }
+
+            var kept = fieldsPart
+                .Fields.Where(field => !IsChangedCoreField(field, old, desired))
+                .ToList();
+            if (kept.Count > 0 || fieldsPart.Fields.Count == 0)
+            {
+                result.Add(new HoconRawFieldsPart(kept));
+            }
+        }
+
+        var appended = new List<HoconRawField>();
+        if (CoreFieldChanged(old, desired, "id"))
+        {
+            appended.Add(Field("id", HoconConfig.Quote(desired.Id)));
+        }
+
+        if (CoreFieldChanged(old, desired, "index"))
+        {
+            appended.Add(Field("index", HoconConfig.Quote(desired.Index)));
+        }
+
+        if (CoreFieldChanged(old, desired, "mirrors") && desired.Mirrors is { Count: > 0 })
+        {
+            appended.Add(Field("mirrors", FormatListValue(desired.Mirrors)));
+        }
+
+        if (
+            CoreFieldChanged(old, desired, "tokenHosts")
+            && desired.TokenHosts is { Count: > 0 }
+        )
+        {
+            appended.Add(Field("tokenHosts", FormatListValue(desired.TokenHosts)));
+        }
+
+        if (appended.Count > 0)
+        {
+            result.Add(new HoconRawFieldsPart(appended));
+        }
+
+        return result;
+    }
+
+    private static List<HoconRawPart> FilterRetiredFields(List<HoconRawPart> parts)
+    {
+        var filtered = new List<HoconRawPart>();
+        foreach (var part in parts)
+        {
+            if (part is not HoconRawFieldsPart fieldsPart)
+            {
+                filtered.Add(part);
+                continue;
+            }
+
+            var fields = fieldsPart
+                .Fields.Where(field =>
+                    field.Key.Count == 0
+                    || !string.Equals(field.Key[0], "priority", StringComparison.OrdinalIgnoreCase)
+                )
+                .ToList();
+            if (fields.Count > 0 || fieldsPart.Fields.Count == 0)
+            {
+                filtered.Add(new HoconRawFieldsPart(fields));
+            }
+        }
+
+        return filtered;
+    }
+
+    private static bool IsChangedCoreField(
+        HoconRawField field,
+        SourceConfig? old,
+        SourceConfig desired
+    ) =>
+        field.Key.Count == 1 && CoreFieldChanged(old, desired, field.Key[0]);
+
+    private static bool CoreFieldChanged(
+        SourceConfig? old,
+        SourceConfig desired,
+        string name
+    )
+    {
+        if (old is null)
+        {
+            return true;
+        }
+
+        return name.ToLowerInvariant() switch
+        {
+            "id" => !string.Equals(old.Id, desired.Id, StringComparison.Ordinal),
+            "index" => !string.Equals(old.Index, desired.Index, StringComparison.Ordinal),
+            "mirrors" => !StringListsEqual(old.Mirrors, desired.Mirrors),
+            "tokenhosts" => !StringListsEqual(old.TokenHosts, desired.TokenHosts),
+            _ => false,
+        };
+    }
+
+    private static bool SourceCoreEqual(SourceConfig? left, SourceConfig right) =>
+        left is not null
+        && string.Equals(left.Id, right.Id, StringComparison.Ordinal)
+        && string.Equals(left.Index, right.Index, StringComparison.Ordinal)
+        && StringListsEqual(left.Mirrors, right.Mirrors)
+        && StringListsEqual(left.TokenHosts, right.TokenHosts);
+
+    private static List<HoconRawField> NewFields(SourceConfig source)
+    {
+        var fields = new List<HoconRawField>
+        {
+            Field("id", HoconConfig.Quote(source.Id)),
+            Field("index", HoconConfig.Quote(source.Index)),
+        };
+        if (source.Mirrors is { Count: > 0 })
+        {
+            fields.Add(Field("mirrors", FormatListValue(source.Mirrors)));
+        }
+
+        if (source.TokenHosts is { Count: > 0 })
+        {
+            fields.Add(Field("tokenHosts", FormatListValue(source.TokenHosts)));
+        }
+
+        return fields;
+    }
+
+    private static HoconRawField Field(string key, string value) =>
+        new([key], "=", value, [], null);
+
+    private static string FormatListValue(IReadOnlyList<string> values) =>
+        $"[{string.Join(", ", values.Select(HoconConfig.Quote))}]";
+
+    private static string RenderParts(
+        IReadOnlyList<HoconRawPart> parts,
+        string fieldIndent,
+        string closeIndent
+    )
+    {
+        if (parts.Count == 0)
+        {
+            return "{}";
+        }
+
+        var rendered = new List<string>();
+        foreach (var part in parts)
+        {
+            switch (part)
+            {
+                case HoconRawExpressionPart expression:
+                    rendered.Add(expression.RawText.Trim());
+                    break;
+                case HoconRawFieldsPart fields:
+                    rendered.Add(RenderFieldsObject(fields.Fields, fieldIndent, closeIndent));
+                    break;
+            }
+        }
+
+        return rendered.Count == 0 ? "{}" : string.Join(" ", rendered);
+    }
+
+    private static string RenderFieldsObject(
+        IReadOnlyList<HoconRawField> fields,
+        string fieldIndent,
+        string closeIndent
+    )
+    {
+        if (fields.Count == 0)
+        {
+            return "{}";
+        }
+
+        var multiline = fields.Any(field =>
+            field.LeadingComments.Count > 0
+            || field.TrailingComment is not null
+            || field.ValueText.Contains('\n', StringComparison.Ordinal)
+        );
+        if (!multiline)
+        {
+            return $"{{ {string.Join(", ", fields.Select(FormatField))} }}";
+        }
+
+        var lines = new List<string> { "{" };
+        for (var i = 0; i < fields.Count; i++)
+        {
+            var field = fields[i];
+            foreach (var comment in field.LeadingComments)
+            {
+                lines.Add($"{fieldIndent}{comment.Trim()}");
+            }
+
+            var comma = i + 1 < fields.Count ? "," : "";
+            var trailing =
+                field.TrailingComment is { } commentText
+                    ? $" {commentText.Trim()}"
+                    : "";
+            lines.Add($"{fieldIndent}{FormatField(field)}{comma}{trailing}");
+        }
+
+        lines.Add($"{closeIndent}}}");
+        return string.Join("\n", lines);
+    }
+
+    private static string FormatField(HoconRawField field)
+    {
+        var key = string.Join(".", field.Key.Select(HoconConfig.FormatKey));
+        return field.Operator switch
+        {
+            "=" => $"{key} = {field.ValueText}",
+            ":" => $"{key}: {field.ValueText}",
+            "+=" => $"{key} += {field.ValueText}",
+            "{" => $"{key} {field.ValueText}",
+            _ => $"{key} {field.Operator} {field.ValueText}",
+        };
+    }
+
+    private static void EnsureSourcesPreserved(
+        HoconRoot beforeRoot,
+        HoconRoot afterRoot,
+        SeikoConfig beforeConfig,
+        SeikoConfig afterConfig,
+        IReadOnlyList<ConfigLoader.RawSource> beforeRaw,
+        IReadOnlyList<ConfigLoader.RawSource> afterRaw,
+        HoconRawSourceMap beforeMap,
+        HoconRawSourceMap afterMap,
+        IReadOnlyDictionary<string, SourceConfig> oldById,
+        IReadOnlyDictionary<string, string> oldKeyById,
+        IReadOnlyList<SourceConfig> desired
+    )
+    {
+        var beforeRawById = new Dictionary<string, ConfigLoader.RawSource>(
+            StringComparer.Ordinal
+        );
+        for (var i = 0; i < beforeConfig.Sources.Count && i < beforeRaw.Count; i++)
+        {
+            beforeRawById[beforeConfig.Sources[i].Id] = beforeRaw[i];
+        }
+
+        var afterRawById = new Dictionary<string, ConfigLoader.RawSource>(
+            StringComparer.Ordinal
+        );
+        var afterKeyById = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (var i = 0; i < afterConfig.Sources.Count && i < afterRaw.Count; i++)
+        {
+            afterRawById[afterConfig.Sources[i].Id] = afterRaw[i];
+            afterKeyById[afterConfig.Sources[i].Id] = afterRaw[i].Key;
+        }
+
+        if (beforeMap.WholeExpression is null && afterMap.WholeExpression is null)
+        {
+            if (beforeMap.IsObjectShape != afterMap.IsObjectShape)
+            {
+                throw UnsafeLayout("sources");
+            }
+        }
+
+        if (beforeMap.WholeExpression is { } beforeExpression)
+        {
+            if (
+                beforeExpression.Trim().Length > 0
+                && afterMap.WholeExpression is { } afterExpression
+                && !afterExpression.Contains(
+                    beforeExpression.Trim(),
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                throw UnsafeLayout("sources");
+            }
+        }
+
+        foreach (var source in desired)
+        {
+            if (!oldById.TryGetValue(source.Id, out var old))
+            {
+                continue;
+            }
+
+            if (
+                beforeRawById.TryGetValue(old.Id, out var beforeFields)
+                && afterRawById.TryGetValue(source.Id, out var afterFields)
+                && !RawSourceFieldsEqual(beforeFields, afterFields)
+            )
+            {
+                throw UnsafeLayout("sources");
+            }
+
+            if (!SourceCoreEqual(old, source))
+            {
+                continue;
+            }
+
+            if (beforeMap.WholeExpression is null)
+            {
+                var beforeKey = oldKeyById[old.Id];
+                var afterKey = afterKeyById[source.Id];
+                if (
+                    beforeMap.Entries.TryGetValue(beforeKey, out var beforeEntry)
+                    && afterMap.Entries.TryGetValue(afterKey, out var afterEntry)
+                )
+                {
+                    if (
+                        beforeMap.IsObjectShape
+                        && !string.Equals(beforeEntry.Key, afterEntry.Key, StringComparison.Ordinal)
+                    )
+                    {
+                        throw UnsafeLayout("sources");
+                    }
+
+                    if (
+                        !string.Equals(
+                            RawEntrySyntax(beforeEntry),
+                            RawEntrySyntax(afterEntry),
+                            StringComparison.Ordinal
+                        )
+                    )
+                    {
+                        throw UnsafeLayout("sources");
+                    }
+                }
+            }
+        }
+
+        if (beforeConfig.Sources.All(oldSource =>
+            desired.Any(source => string.Equals(source.Id, oldSource.Id, StringComparison.Ordinal))
+        ))
+        {
+            var beforeTop = beforeRoot
+                .AsEnumerable()
+                .Where(pair =>
+                    !string.Equals(pair.Key, "sources", StringComparison.OrdinalIgnoreCase)
+                )
+                .ToList();
+            var afterTop = afterRoot
+                .AsEnumerable()
+                .Where(pair =>
+                    !string.Equals(pair.Key, "sources", StringComparison.OrdinalIgnoreCase)
+                )
+                .ToList();
+            if (beforeTop.Count != afterTop.Count)
+            {
+                throw UnsafeLayout("sources");
+            }
+
+            for (var i = 0; i < beforeTop.Count; i++)
+            {
+                if (
+                    !string.Equals(beforeTop[i].Key, afterTop[i].Key, StringComparison.Ordinal)
+                    || !HoconValuesEqual(beforeTop[i].Value.Value, afterTop[i].Value.Value)
+                )
+                {
+                    throw UnsafeLayout("sources");
+                }
+            }
+        }
+    }
+
+    private static bool RawSourceFieldsEqual(
+        ConfigLoader.RawSource left,
+        ConfigLoader.RawSource right
+    )
+    {
+        var leftFields = left
+            .Fields.Where(field =>
+                !string.Equals(field.Key, "priority", StringComparison.OrdinalIgnoreCase)
+            )
+            .ToList();
+        var rightFields = right
+            .Fields.Where(field =>
+                !string.Equals(field.Key, "priority", StringComparison.OrdinalIgnoreCase)
+            )
+            .ToList();
+        if (leftFields.Count != rightFields.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < leftFields.Count; i++)
+        {
+            if (
+                !string.Equals(leftFields[i].Key, rightFields[i].Key, StringComparison.Ordinal)
+                || !HoconValuesEqual(leftFields[i].Value, rightFields[i].Value)
+            )
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string RawEntrySyntax(HoconRawSourceEntry entry)
+    {
+        var lines = new List<string>();
+        foreach (var part in entry.Parts)
+        {
+            if (part is HoconRawExpressionPart expression)
+            {
+                lines.Add("E:" + expression.RawText.Trim());
+                continue;
+            }
+
+            if (part is not HoconRawFieldsPart fields)
+            {
+                continue;
+            }
+
+            foreach (var field in fields.Fields)
+            {
+                if (
+                    field.Key.Count > 0
+                    && string.Equals(field.Key[0], "priority", StringComparison.OrdinalIgnoreCase)
+                )
+                {
+                    continue;
+                }
+
+                lines.Add(
+                    "F:"
+                        + string.Join(".", field.Key)
+                        + "\u001e"
+                        + field.Operator
+                        + "\u001e"
+                        + field.ValueText.Trim()
+                );
+            }
+        }
+
+        return string.Join("\n", lines);
+    }
+
+    private static bool HoconValuesEqual(HoconValue? left, HoconValue? right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        if (left is null || right is null || left.Type != right.Type)
+        {
+            return false;
+        }
+
+        if (left.Type == HoconType.Array && left.TryGetArray(out var leftItems)
+            && right.TryGetArray(out var rightItems))
+        {
+            if (leftItems.Count != rightItems.Count)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < leftItems.Count; i++)
+            {
+                if (!HoconValuesEqual(leftItems[i], rightItems[i]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if (left.Type == HoconType.Object && left.TryGetObject(out var leftObject)
+            && right.TryGetObject(out var rightObject))
+        {
+            var leftFields = leftObject.ToList();
+            var rightFields = rightObject.ToList();
+            if (leftFields.Count != rightFields.Count)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < leftFields.Count; i++)
+            {
+                if (
+                    !string.Equals(
+                        leftFields[i].Key,
+                        rightFields[i].Key,
+                        StringComparison.Ordinal
+                    )
+                    || !HoconValuesEqual(
+                        leftFields[i].Value.Value,
+                        rightFields[i].Value.Value
+                    )
+                )
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if (left.Type == HoconType.String && left.TryGetString(out var leftText)
+            && right.TryGetString(out var rightText))
+        {
+            return string.Equals(leftText, rightText, StringComparison.Ordinal);
+        }
+
+        return string.Equals(left.Raw, right.Raw, StringComparison.Ordinal);
+    }
 }

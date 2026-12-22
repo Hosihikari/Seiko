@@ -1,77 +1,55 @@
 using System.Globalization;
+using Hocon;
 
 namespace Seiko;
 
 internal sealed class HoconRawField
 {
     public HoconRawField(
-        string key,
-        HoconRawValue value,
-        List<string> leadingComments,
+        IReadOnlyList<string> key,
+        string op,
+        string valueText,
+        IReadOnlyList<string> leadingComments,
         string? trailingComment
     )
     {
-        Key = key;
-        Value = value;
-        LeadingComments = leadingComments;
+        Key = key.ToList();
+        Operator = op;
+        ValueText = valueText;
+        LeadingComments = leadingComments.ToList();
         TrailingComment = trailingComment;
     }
 
-    public string Key { get; }
-    public HoconRawValue Value { get; }
+    public List<string> Key { get; }
+    public string Operator { get; }
+    public string ValueText { get; }
     public List<string> LeadingComments { get; }
     public string? TrailingComment { get; set; }
+
+    public bool IsNamed(string name) =>
+        Key.Count > 0 && string.Equals(Key[0], name, StringComparison.OrdinalIgnoreCase);
 }
 
-internal sealed class HoconRawItem
+internal abstract class HoconRawPart;
+
+internal sealed class HoconRawFieldsPart : HoconRawPart
 {
-    public HoconRawItem(
-        HoconRawValue value,
-        List<string> leadingComments,
-        string? trailingComment
-    )
+    public HoconRawFieldsPart(IReadOnlyList<HoconRawField> fields)
     {
-        Value = value;
-        LeadingComments = leadingComments;
-        TrailingComment = trailingComment;
+        Fields = fields.ToList();
     }
 
-    public HoconRawValue Value { get; }
-    public List<string> LeadingComments { get; }
-    public string? TrailingComment { get; }
+    public List<HoconRawField> Fields { get; }
 }
 
-internal abstract class HoconRawValue
+internal sealed class HoconRawExpressionPart : HoconRawPart
 {
-    protected HoconRawValue(string? rawText)
+    public HoconRawExpressionPart(string rawText)
     {
         RawText = rawText;
     }
 
-    public string? RawText { get; set; }
-}
-
-internal sealed class HoconRawScalarValue : HoconRawValue
-{
-    public HoconRawScalarValue(string rawText)
-        : base(rawText) { }
-}
-
-internal sealed class HoconRawObjectValue : HoconRawValue
-{
-    public HoconRawObjectValue(string? rawText = null)
-        : base(rawText) { }
-
-    public List<HoconRawField> Fields { get; } = [];
-}
-
-internal sealed class HoconRawArrayValue : HoconRawValue
-{
-    public HoconRawArrayValue(string? rawText = null)
-        : base(rawText) { }
-
-    public List<HoconRawItem> Items { get; } = [];
-    public List<string> TrailingComments { get; } = [];
+    public string RawText { get; }
 }
 
 internal sealed class HoconRawSourceEntry
@@ -82,22 +60,9 @@ internal sealed class HoconRawSourceEntry
     }
 
     public string Key { get; }
-    public List<HoconRawField> Fields { get; } = [];
+    public List<HoconRawPart> Parts { get; } = [];
     public List<string> LeadingComments { get; } = [];
     public string? TrailingComment { get; set; }
-
-    public HoconRawField? Find(string name)
-    {
-        foreach (var field in Fields)
-        {
-            if (string.Equals(field.Key, name, StringComparison.OrdinalIgnoreCase))
-            {
-                return field;
-            }
-        }
-
-        return null;
-    }
 }
 
 internal sealed class HoconRawSourceMap
@@ -105,19 +70,111 @@ internal sealed class HoconRawSourceMap
     public Dictionary<string, HoconRawSourceEntry> Entries { get; } =
         new(StringComparer.OrdinalIgnoreCase);
     public List<string> TrailingComments { get; } = [];
+    public bool IsObjectShape { get; set; }
+    public string? WholeExpression { get; set; }
+    public List<string> WholeObjectKeys { get; } = [];
 }
 
-// Builds the effective source declarations from the physical HOCON syntax.
-// The accumulation mirrors the evaluated reader: same-spelling declarations
-// follow HOCON's last/merge rules, and case-spelled containers are then merged
-// by array index or object key. Each effective entry keeps the raw expression
-// of every field it was declared with, so rewriting the section does not
-// expand substitutions or lose unknown fields.
+// Gives the source section a syntax-preserving view. Literal objects, arrays,
+// dotted paths, collection concatenation and `+=` are folded with the same
+// container rules as the configuration loader, while every field keeps its raw
+// expression, operator and comments. Substitutions and concatenations that
+// involve them stay inside the entry (or the whole section) instead of being
+// evaluated, so rewriting the section does not freeze environment values or
+// lose unknown fields. The evaluated HOCON parser remains the single authority
+// for the effective source model.
 internal static class HoconSourceText
 {
-    public static HoconRawSourceMap Read(HoconDocument document)
+    private sealed class RawEntryDefinition
     {
-        var groups = new Dictionary<string, HoconRawValue>(StringComparer.Ordinal);
+        public RawEntryDefinition(
+            List<string> keySegments,
+            string op,
+            HoconValueNode valueNode,
+            string valueText,
+            List<string> leadingComments,
+            string? trailingComment
+        )
+        {
+            KeySegments = keySegments;
+            Operator = op;
+            ValueNode = valueNode;
+            ValueText = valueText;
+            LeadingComments = leadingComments;
+            TrailingComment = trailingComment;
+        }
+
+        public List<string> KeySegments { get; }
+        public string Operator { get; }
+        public HoconValueNode ValueNode { get; }
+        public string ValueText { get; }
+        public List<string> LeadingComments { get; }
+        public string? TrailingComment { get; }
+    }
+
+    private sealed class RawItemDefinition
+    {
+        public RawItemDefinition(
+            List<HoconRawPart> parts,
+            List<string> leadingComments,
+            string? trailingComment
+        )
+        {
+            Parts = parts;
+            LeadingComments = leadingComments;
+            TrailingComment = trailingComment;
+        }
+
+        public List<HoconRawPart> Parts { get; }
+        public List<string> LeadingComments { get; }
+        public string? TrailingComment { get; }
+    }
+
+    private abstract class RawContribution;
+
+    private sealed class ObjectContribution : RawContribution
+    {
+        public ObjectContribution(List<RawEntryDefinition> definitions)
+        {
+            Definitions = definitions;
+        }
+
+        public List<RawEntryDefinition> Definitions { get; }
+    }
+
+    private sealed class ArrayContribution : RawContribution
+    {
+        public ArrayContribution(
+            List<RawItemDefinition> items,
+            List<string> trailingComments
+        )
+        {
+            Items = items;
+            TrailingComments = trailingComments;
+        }
+
+        public List<RawItemDefinition> Items { get; }
+        public List<string> TrailingComments { get; }
+    }
+
+    private sealed class ExpressionContribution : RawContribution
+    {
+        public ExpressionContribution(string rawText)
+        {
+            RawText = rawText;
+        }
+
+        public string RawText { get; }
+    }
+
+    private sealed class GroupState
+    {
+        public RawContribution? Value { get; set; }
+    }
+
+    public static HoconRawSourceMap Read(HoconDocument document, HoconRoot? parsed = null)
+    {
+        var groups = new Dictionary<string, GroupState>(StringComparer.Ordinal);
         var order = new List<string>();
         foreach (var member in document.Members)
         {
@@ -131,289 +188,478 @@ internal static class HoconSourceText
             }
 
             var spelling = segments[0];
-            var folded = Fold(member.Value, document);
-            var contribution =
-                segments.Count > 1
-                    ? WrapPath(segments, 1, folded, member.LeadingComments, member.TrailingComment)
-                    : folded;
-            if (groups.TryGetValue(spelling, out var existing))
+            if (!groups.TryGetValue(spelling, out var group))
             {
-                groups[spelling] = MergeValues(existing, contribution);
-            }
-            else
-            {
-                groups[spelling] = contribution;
+                group = new GroupState();
+                groups[spelling] = group;
                 order.Add(spelling);
             }
+
+            ApplyMember(group, member, document);
         }
 
         var map = new HoconRawSourceMap();
+        var hasObject = false;
+        var hasArray = false;
+        string? expression = null;
+        ExpressionContribution? expressionContribution = null;
         foreach (var spelling in order)
         {
-            var value = groups[spelling];
-            if (value is HoconRawObjectValue obj)
+            switch (groups[spelling].Value)
             {
-                foreach (var field in obj.Fields)
-                {
-                    var entry = EntryFor(map, field.Key);
-                    if (field.Value is HoconRawObjectValue entryObject)
-                    {
-                        entry.Fields.AddRange(entryObject.Fields);
-                    }
-
-                    entry.LeadingComments.AddRange(field.LeadingComments);
-                    if (field.TrailingComment is not null)
-                    {
-                        entry.TrailingComment = field.TrailingComment;
-                    }
-                }
-            }
-            else if (value is HoconRawArrayValue array)
-            {
-                for (var i = 0; i < array.Items.Count; i++)
-                {
-                    var item = array.Items[i];
-                    var entry = EntryFor(map, i.ToString(CultureInfo.InvariantCulture));
-                    if (item.Value is HoconRawObjectValue itemObject)
-                    {
-                        entry.Fields.AddRange(itemObject.Fields);
-                    }
-
-                    entry.LeadingComments.AddRange(item.LeadingComments);
-                    if (item.TrailingComment is not null)
-                    {
-                        entry.TrailingComment = item.TrailingComment;
-                    }
-                }
-
-                map.TrailingComments.AddRange(array.TrailingComments);
+                case ObjectContribution obj:
+                    hasObject = true;
+                    AddObjectEntries(map, obj.Definitions, document.Text);
+                    break;
+                case ArrayContribution array:
+                    hasArray = true;
+                    AddArrayEntries(map, array.Items);
+                    map.TrailingComments.AddRange(array.TrailingComments);
+                    break;
+                case ExpressionContribution expr:
+                    expression = expr.RawText;
+                    expressionContribution = expr;
+                    break;
             }
         }
 
+        if (expressionContribution is not null && !hasObject && !hasArray)
+        {
+            map.WholeExpression = expression;
+            var effective = FindSourcesValue(parsed);
+            map.IsObjectShape = effective?.Type == HoconType.Object;
+            if (
+                map.IsObjectShape
+                && effective is not null
+                && effective.TryGetObject(out var fields)
+            )
+            {
+                foreach (var pair in fields)
+                {
+                    map.WholeObjectKeys.Add(pair.Key);
+                }
+            }
+
+            if (
+                expression is not null
+                && TryResolveWholeExpression(document, expression, out var resolved)
+            )
+            {
+                if (TryFoldObjectDefinitions(resolved, document.Text, out var definitions))
+                {
+                    AddObjectEntries(map, definitions, document.Text);
+                }
+                else if (
+                    TryFoldArrayItems(
+                        resolved,
+                        document.Text,
+                        out var items,
+                        out _
+                    )
+                )
+                {
+                    AddArrayEntries(map, items);
+                }
+            }
+
+            return map;
+        }
+
+        map.IsObjectShape = hasObject;
         return map;
     }
 
-    public static string RenderValue(HoconRawValue value)
+    private static void AddObjectEntries(
+        HoconRawSourceMap map,
+        List<RawEntryDefinition> definitions,
+        string text
+    )
     {
-        if (value.RawText is { } raw)
+        foreach (var definition in definitions)
         {
-            return raw;
+            MergeEntry(map, ConvertDefinition(definition, text));
         }
-
-        if (value is HoconRawObjectValue obj)
-        {
-            return $"{{ {string.Join(", ", obj.Fields.Select(field => $"{HoconConfig.FormatKey(field.Key)} = {RenderValue(field.Value)}"))} }}";
-        }
-
-        if (value is HoconRawArrayValue array)
-        {
-            return $"[{string.Join(", ", array.Items.Select(item => RenderValue(item.Value)))}]";
-        }
-
-        return "";
     }
 
-    private static HoconRawSourceEntry EntryFor(HoconRawSourceMap map, string key)
+    private static void AddArrayEntries(
+        HoconRawSourceMap map,
+        List<RawItemDefinition> items
+    )
     {
-        if (!map.Entries.TryGetValue(key, out var entry))
+        for (var i = 0; i < items.Count; i++)
         {
-            entry = new HoconRawSourceEntry(key);
-            map.Entries[key] = entry;
+            var item = items[i];
+            var entry = new HoconRawSourceEntry(i.ToString(CultureInfo.InvariantCulture));
+            entry.LeadingComments.AddRange(item.LeadingComments);
+            entry.TrailingComment = item.TrailingComment;
+            entry.Parts.AddRange(item.Parts);
+            MergeEntry(map, entry);
+        }
+    }
+
+    private static bool TryResolveWholeExpression(
+        HoconDocument document,
+        string expression,
+        out HoconValueNode node
+    )
+    {
+        node = null!;
+        var trimmed = expression.Trim();
+        if (
+            trimmed.Length < 4
+            || !trimmed.StartsWith("${", StringComparison.Ordinal)
+            || !trimmed.EndsWith('}')
+        )
+        {
+            return false;
+        }
+
+        var inner = trimmed[2..^1].Trim();
+        if (inner.StartsWith('?'))
+        {
+            inner = inner[1..].Trim();
+        }
+
+        if (inner.Length == 0 || inner.Contains('{', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var segments = inner
+            .Split('.', StringSplitOptions.RemoveEmptyEntries)
+            .Select(segment => segment.Trim().Trim('"'))
+            .ToList();
+        if (segments.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var member in document.Members)
+        {
+            if (
+                member.Key.Segments.Count == segments.Count
+                && member.Key.Segments.SequenceEqual(segments, StringComparer.Ordinal)
+            )
+            {
+                node = member.Value;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void ApplyMember(
+        GroupState group,
+        HoconMember member,
+        HoconDocument document
+    )
+    {
+        var segments = member.Key.Segments;
+        if (segments.Count > 1)
+        {
+            var definition = new RawEntryDefinition(
+                segments.Skip(1).ToList(),
+                member.Operator,
+                member.Value,
+                member.Value.Raw(document.Text),
+                member.LeadingComments.ToList(),
+                member.TrailingComment
+            );
+            ApplyNormal(
+                group,
+                new ObjectContribution([definition])
+            );
+            return;
+        }
+
+        if (member.Operator == "+=")
+        {
+            var appended = new RawItemDefinition(
+                BuildItemParts(member.Value, document.Text),
+                member.LeadingComments.ToList(),
+                member.TrailingComment
+            );
+            if (group.Value is ArrayContribution existing)
+            {
+                existing.Items.Add(appended);
+            }
+            else
+            {
+                // HOCON `+=` on a section supplied by a substitution replaces
+                // the effective value with the appended element.
+                group.Value = new ArrayContribution([appended], []);
+            }
+
+            return;
+        }
+
+        RawContribution contribution;
+        if (TryFoldObjectDefinitions(member.Value, document.Text, out var definitions))
+        {
+            contribution = new ObjectContribution(definitions);
+        }
+        else if (
+            TryFoldArrayItems(
+                member.Value,
+                document.Text,
+                out var items,
+                out var trailing
+            )
+        )
+        {
+            contribution = new ArrayContribution(items, trailing);
+        }
+        else
+        {
+            contribution = new ExpressionContribution(member.Value.Raw(document.Text));
+        }
+
+        ApplyNormal(group, contribution);
+    }
+
+    private static void ApplyNormal(GroupState group, RawContribution contribution)
+    {
+        if (
+            group.Value is ObjectContribution existing
+            && contribution is ObjectContribution incoming
+        )
+        {
+            existing.Definitions.AddRange(incoming.Definitions);
+            return;
+        }
+
+        group.Value = contribution;
+    }
+
+    private static HoconRawSourceEntry ConvertDefinition(
+        RawEntryDefinition definition,
+        string text
+    )
+    {
+        var entry = new HoconRawSourceEntry(definition.KeySegments[0]);
+        if (definition.KeySegments.Count > 1)
+        {
+            var field = new HoconRawField(
+                definition.KeySegments.Skip(1).ToList(),
+                definition.Operator,
+                definition.ValueText,
+                definition.LeadingComments,
+                definition.TrailingComment
+            );
+            entry.Parts.Add(new HoconRawFieldsPart([field]));
+            return entry;
+        }
+
+        entry.LeadingComments.AddRange(definition.LeadingComments);
+        entry.TrailingComment = definition.TrailingComment;
+        if (TryFoldEntryFields(definition.ValueNode, text, out var fields))
+        {
+            entry.Parts.Add(new HoconRawFieldsPart(fields));
+        }
+        else
+        {
+            entry.Parts.Add(new HoconRawExpressionPart(definition.ValueText));
         }
 
         return entry;
     }
 
-    private static HoconRawValue Fold(HoconValueNode node, HoconDocument document)
+    private static void MergeEntry(
+        HoconRawSourceMap map,
+        HoconRawSourceEntry entry
+    )
     {
-        switch (node)
+        if (!map.Entries.TryGetValue(entry.Key, out var existing))
         {
-            case HoconObjectNode obj:
+            map.Entries[entry.Key] = entry;
+            return;
+        }
+
+        existing.Parts.AddRange(entry.Parts);
+        existing.LeadingComments.AddRange(entry.LeadingComments);
+        existing.TrailingComment = entry.TrailingComment ?? existing.TrailingComment;
+    }
+
+    private static List<HoconRawPart> BuildItemParts(
+        HoconValueNode node,
+        string text
+    )
+    {
+        if (TryFoldEntryFields(node, text, out var fields))
+        {
+            return [new HoconRawFieldsPart(fields)];
+        }
+
+        return [new HoconRawExpressionPart(node.Raw(text))];
+    }
+
+    private static bool TryFoldObjectDefinitions(
+        HoconValueNode node,
+        string text,
+        out List<RawEntryDefinition> definitions
+    )
+    {
+        if (node is HoconObjectNode obj)
+        {
+            definitions = [];
+            foreach (var member in obj.Members)
             {
-                var value = new HoconRawObjectValue(obj.Raw(document.Text));
-                foreach (var member in obj.Members)
+                definitions.Add(
+                    new RawEntryDefinition(
+                        member.Key.Segments.ToList(),
+                        member.Operator,
+                        member.Value,
+                        member.Value.Raw(text),
+                        member.LeadingComments.ToList(),
+                        member.TrailingComment
+                    )
+                );
+            }
+
+            return true;
+        }
+
+        if (node is HoconConcatNode concat)
+        {
+            definitions = [];
+            foreach (var part in concat.Parts)
+            {
+                if (!TryFoldObjectDefinitions(part, text, out var partDefinitions))
                 {
-                    var memberValue = Fold(member.Value, document);
-                    AddPath(
-                        value,
+                    definitions = [];
+                    return false;
+                }
+
+                definitions.AddRange(partDefinitions);
+            }
+
+            return true;
+        }
+
+        definitions = [];
+        return false;
+    }
+
+    private static bool TryFoldArrayItems(
+        HoconValueNode node,
+        string text,
+        out List<RawItemDefinition> items,
+        out List<string> trailingComments
+    )
+    {
+        if (node is HoconArrayNode array)
+        {
+            items = [];
+            foreach (var item in array.Items)
+            {
+                items.Add(
+                    new RawItemDefinition(
+                        BuildItemParts(item.Value, text),
+                        item.LeadingComments.ToList(),
+                        item.TrailingComment
+                    )
+                );
+            }
+
+            trailingComments = array.TrailingComments.ToList();
+            return true;
+        }
+
+        if (node is HoconConcatNode concat)
+        {
+            items = [];
+            trailingComments = [];
+            foreach (var part in concat.Parts)
+            {
+                if (
+                    !TryFoldArrayItems(
+                        part,
+                        text,
+                        out var partItems,
+                        out var partTrailing
+                    )
+                )
+                {
+                    items = [];
+                    trailingComments = [];
+                    return false;
+                }
+
+                items.AddRange(partItems);
+                trailingComments.AddRange(partTrailing);
+            }
+
+            return true;
+        }
+
+        items = [];
+        trailingComments = [];
+        return false;
+    }
+
+    private static bool TryFoldEntryFields(
+        HoconValueNode node,
+        string text,
+        out List<HoconRawField> fields
+    )
+    {
+        if (node is HoconObjectNode obj)
+        {
+            fields = [];
+            foreach (var member in obj.Members)
+            {
+                fields.Add(
+                    new HoconRawField(
                         member.Key.Segments,
-                        0,
-                        memberValue,
+                        member.Operator,
+                        member.Value.Raw(text),
                         member.LeadingComments,
                         member.TrailingComment
-                    );
-                }
-
-                return value;
+                    )
+                );
             }
-            case HoconArrayNode array:
+
+            return true;
+        }
+
+        if (node is HoconConcatNode concat)
+        {
+            fields = [];
+            foreach (var part in concat.Parts)
             {
-                var value = new HoconRawArrayValue(array.Raw(document.Text));
-                foreach (var item in array.Items)
+                if (!TryFoldEntryFields(part, text, out var partFields))
                 {
-                    value.Items.Add(
-                        new HoconRawItem(
-                            Fold(item.Value, document),
-                            item.LeadingComments,
-                            item.TrailingComment
-                        )
-                    );
+                    fields = [];
+                    return false;
                 }
 
-                value.TrailingComments.AddRange(array.TrailingComments);
-                return value;
+                fields.AddRange(partFields);
             }
-            case HoconConcatNode concat:
+
+            return true;
+        }
+
+        fields = [];
+        return false;
+    }
+
+    private static HoconValue? FindSourcesValue(HoconRoot? parsed)
+    {
+        if (parsed is null)
+        {
+            return null;
+        }
+
+        HoconValue? found = null;
+        foreach (var pair in parsed.AsEnumerable())
+        {
+            if (string.Equals(pair.Key, "sources", StringComparison.OrdinalIgnoreCase))
             {
-                var parts = concat.Parts.Select(part => Fold(part, document)).ToList();
-                if (parts.All(part => part is HoconRawObjectValue))
-                {
-                    var merged = new HoconRawObjectValue();
-                    foreach (var part in parts)
-                    {
-                        MergeObjects(merged, (HoconRawObjectValue)part);
-                    }
-
-                    return merged;
-                }
-
-                if (parts.All(part => part is HoconRawArrayValue))
-                {
-                    var merged = new HoconRawArrayValue();
-                    foreach (var part in parts)
-                    {
-                        var arrayPart = (HoconRawArrayValue)part;
-                        merged.Items.AddRange(arrayPart.Items);
-                        merged.TrailingComments.AddRange(arrayPart.TrailingComments);
-                    }
-
-                    return merged;
-                }
-
-                return new HoconRawScalarValue(concat.Raw(document.Text));
+                found = pair.Value.Value;
             }
-            default:
-                return new HoconRawScalarValue(node.Raw(document.Text));
-        }
-    }
-
-    private static HoconRawValue WrapPath(
-        List<string> segments,
-        int start,
-        HoconRawValue leaf,
-        List<string> leadingComments,
-        string? trailingComment
-    )
-    {
-        var result = new HoconRawObjectValue();
-        AddPath(result, segments, start, leaf, leadingComments, trailingComment);
-        return result;
-    }
-
-    private static void AddPath(
-        HoconRawObjectValue target,
-        List<string> segments,
-        int start,
-        HoconRawValue leaf,
-        List<string> leadingComments,
-        string? trailingComment
-    )
-    {
-        if (segments.Count <= start)
-        {
-            return;
         }
 
-        if (segments.Count == start + 1)
-        {
-            AddField(
-                target,
-                segments[start],
-                leaf,
-                leadingComments,
-                trailingComment
-            );
-            return;
-        }
-
-        var wrapper = new HoconRawObjectValue();
-        AddPath(
-            wrapper,
-            segments,
-            start + 1,
-            leaf,
-            [],
-            null
-        );
-        AddField(
-            target,
-            segments[start],
-            wrapper,
-            leadingComments,
-            trailingComment
-        );
-    }
-
-    private static void AddField(
-        HoconRawObjectValue target,
-        string key,
-        HoconRawValue value,
-        List<string> leadingComments,
-        string? trailingComment
-    )
-    {
-        var index = target.Fields.FindIndex(field =>
-            string.Equals(field.Key, key, StringComparison.Ordinal)
-        );
-        if (index < 0)
-        {
-            target.Fields.Add(
-                new HoconRawField(key, value, [.. leadingComments], trailingComment)
-            );
-            return;
-        }
-
-        var existing = target.Fields[index];
-        if (existing.Value is HoconRawObjectValue existingObject
-            && value is HoconRawObjectValue newObject)
-        {
-            MergeObjects(existingObject, newObject);
-            existing.LeadingComments.AddRange(leadingComments);
-            existing.TrailingComment = trailingComment ?? existing.TrailingComment;
-            return;
-        }
-
-        target.Fields[index] = new HoconRawField(
-            key,
-            value,
-            [.. leadingComments],
-            trailingComment
-        );
-    }
-
-    private static HoconRawValue MergeValues(HoconRawValue existing, HoconRawValue next)
-    {
-        if (existing is HoconRawObjectValue left && next is HoconRawObjectValue right)
-        {
-            MergeObjects(left, right);
-            return left;
-        }
-
-        return next;
-    }
-
-    private static void MergeObjects(HoconRawObjectValue target, HoconRawObjectValue source)
-    {
-        target.RawText = null;
-        foreach (var field in source.Fields)
-        {
-            AddField(
-                target,
-                field.Key,
-                field.Value,
-                field.LeadingComments,
-                field.TrailingComment
-            );
-        }
+        return found;
     }
 }
