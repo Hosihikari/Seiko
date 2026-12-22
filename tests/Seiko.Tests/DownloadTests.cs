@@ -666,6 +666,49 @@ public sealed class DownloadTests
         );
     }
 
+    [Fact]
+    public async Task HttpSource_DoesNotRetryArtifactOnDiskWriteFailure()
+    {
+        using var fixture = new Fixture();
+        var downloadDirectory = Path.Combine(fixture.Root, "download");
+        Directory.CreateDirectory(downloadDirectory);
+        using var handler = new DiskLockHandler(
+            4,
+            Path.Combine(downloadDirectory, "seg-0")
+        );
+        using var session = new DownloadSession(1, CancellationToken.None);
+        using var source = new HttpSource(
+            new SourceConfig { Id = "test", Index = "http://example.test/index.json" },
+            proxy: null,
+            session,
+            metadataRoot: null,
+            offline: false,
+            handler: handler
+        );
+
+        var error = await Record.ExceptionAsync(() =>
+            source.DownloadAsync(
+                "hello",
+                new ArtifactLocation
+                {
+                    Url = "artifacts/blob.bin",
+                    Sha256 = Convert.ToHexString(SHA256.HashData("DATA"u8.ToArray()))
+                        .ToLowerInvariant(),
+                    Size = 4,
+                },
+                downloadDirectory,
+                session,
+                CancellationToken.None
+            )
+        );
+
+        Assert.NotNull(error);
+        Assert.Equal(1, handler.ArtifactGets);
+        Assert.Equal(1, session.HttpSlots.CurrentCount);
+        Assert.All(handler.Responses, response => Assert.True(response.Disposed));
+        Assert.False(File.Exists(Path.Combine(downloadDirectory, "artifact")));
+    }
+
     private sealed class StatusHandler(int artifactSize, string errorBody) : HttpMessageHandler
     {
         public List<(HttpMethod Method, string Path)> Requests { get; } = [];
@@ -844,6 +887,68 @@ public sealed class DownloadTests
 
             Responses.Add(response);
             return Task.FromResult<HttpResponseMessage>(response);
+        }
+    }
+
+    private sealed class DiskLockHandler(int artifactSize, string segmentPath)
+        : HttpMessageHandler
+    {
+        private FileStream? _lock;
+
+        public int ArtifactGets { get; private set; }
+        public List<TrackingResponse> Responses { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent([]),
+                };
+                head.Content.Headers.ContentLength = artifactSize;
+                return Task.FromResult(head);
+            }
+
+            if (path == "/index.json")
+            {
+                return Task.FromResult(
+                    new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            """{"schemaVersion":2,"generatedBy":"test","sei":[]}"""
+                        ),
+                    }
+                );
+            }
+
+            ArtifactGets++;
+            _lock ??= new FileStream(
+                segmentPath,
+                FileMode.OpenOrCreate,
+                FileAccess.ReadWrite,
+                FileShare.None
+            );
+            var response = new TrackingResponse(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent("DATA"u8.ToArray()),
+            };
+            Responses.Add(response);
+            return Task.FromResult<HttpResponseMessage>(response);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _lock?.Dispose();
+            }
+
+            base.Dispose(disposing);
         }
     }
 

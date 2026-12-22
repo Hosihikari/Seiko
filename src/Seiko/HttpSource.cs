@@ -827,6 +827,10 @@ public sealed class HttpSource : ISeiSource, IDisposable
         {
             throw new SeikoException("download read timed out", "download");
         }
+        catch (IOException ex)
+        {
+            throw new SeikoException($"download body failed: {ex.Message}", "download", ex);
+        }
     }
 
     private async Task<HttpResponseMessage> SendWithRetryAsync(
@@ -977,7 +981,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
     ) =>
         exception is not SeikoException { RequestRetriesExhausted: true }
         && (
-            exception is IOException or InvalidDataException or HttpRequestException
+            exception is HttpRequestException or InvalidDataException
             || (
                 !cancellationToken.IsCancellationRequested
                 && exception is OperationCanceledException or SeikoException { Code: "download" }
