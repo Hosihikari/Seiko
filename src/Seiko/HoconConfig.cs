@@ -10,14 +10,20 @@ internal static class HoconConfig
 {
     public static HoconRoot Parse(string text) => HoconParser.Parse(text, null);
 
-    public static HoconValue? FindTopLevel(HoconRoot root, string name)
+    public static HoconValue? FindTopLevel(HoconRoot root, string name) =>
+        FindLast(root.AsEnumerable().Select(pair => (pair.Key, pair.Value.Value)), name);
+
+    public static HoconValue? FindLast(
+        IEnumerable<(string Key, HoconValue Value)> fields,
+        string name
+    )
     {
         HoconValue? found = null;
-        foreach (var pair in root.AsEnumerable())
+        foreach (var field in fields)
         {
-            if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(field.Key, name, StringComparison.OrdinalIgnoreCase))
             {
-                found = pair.Value.Value;
+                found = field.Value;
             }
         }
 
@@ -258,18 +264,8 @@ internal sealed class HoconFields
         }
     }
 
-    public HoconValue? Find(string name)
-    {
-        foreach (var field in _fields)
-        {
-            if (string.Equals(field.Key, name, StringComparison.OrdinalIgnoreCase))
-            {
-                return field.Value;
-            }
-        }
-
-        return null;
-    }
+    public HoconValue? Find(string name) =>
+        HoconConfig.FindLast(_fields.Select(field => (field.Key, field.Value)), name);
 
     public string? String(string name) => HoconConfig.ReadScalar(Find(name));
 }

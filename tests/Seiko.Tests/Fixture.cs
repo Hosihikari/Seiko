@@ -541,33 +541,25 @@ internal sealed class Fixture : IDisposable
     {
         var parts = new List<string>
         {
-            $"id = \"{Escape(id)}\"",
-            $"index = \"{Escape(index)}\"",
+            $"id = \"{HoconConfig.Escape(id)}\"",
+            $"index = \"{HoconConfig.Escape(index)}\"",
         };
         if (mirrors is not null)
         {
             parts.Add(
-                $"mirrors = [{string.Join(", ", mirrors.Select(item => $"\"{Escape(item)}\""))}]"
+                $"mirrors = [{string.Join(", ", mirrors.Select(item => $"\"{HoconConfig.Escape(item)}\""))}]"
             );
         }
 
         if (tokenHosts is { Count: > 0 })
         {
             parts.Add(
-                $"tokenHosts = [{string.Join(", ", tokenHosts.Select(item => $"\"{Escape(item)}\""))}]"
+                $"tokenHosts = [{string.Join(", ", tokenHosts.Select(item => $"\"{HoconConfig.Escape(item)}\""))}]"
             );
         }
 
         return $"{{ {string.Join(", ", parts)} }}";
     }
-
-    private static string Escape(string value) =>
-        value
-            .Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("\"", "\\\"", StringComparison.Ordinal)
-            .Replace("\r", "\\r", StringComparison.Ordinal)
-            .Replace("\n", "\\n", StringComparison.Ordinal)
-            .Replace("\t", "\\t", StringComparison.Ordinal);
 
     public void WriteConfig(string rid, params SpecFixture[] specs)
     {
