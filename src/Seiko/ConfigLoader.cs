@@ -492,10 +492,23 @@ public static class ConfigLoader
                     path,
                     $"origin '{originName}' prerequisite '{item.Key}'"
                 );
+                var prerequisiteName = item.Fields.String("name");
+                if (string.IsNullOrWhiteSpace(prerequisiteName))
+                {
+                    throw new SeikoException(
+                        $"{path}: origin '{originName}' prerequisite '{item.Key}' needs a name",
+                        "config"
+                    );
+                }
+
                 return new SeiDependency
                 {
-                    Name = item.Fields.String("name") ?? "",
-                    Version = item.Fields.String("version"),
+                    Name = prerequisiteName,
+                    Version = HoconConfig.ReadVersion(
+                        item.Fields,
+                        path,
+                        $"origin '{originName}' prerequisite '{item.Key}'"
+                    ),
                 };
             })
             .ToList();
@@ -529,7 +542,11 @@ public static class ConfigLoader
                 new SeiSpec
                 {
                     Name = name,
-                    Version = entry.Fields.String("version"),
+                    Version = HoconConfig.ReadVersion(
+                        entry.Fields,
+                        path,
+                        $"{sectionName} entry '{entry.Key}'"
+                    ),
                 }
             );
         }

@@ -206,6 +206,57 @@ public sealed class ConfigLoaderTests
         Assert.Equal("1.2", prerequisite.Version);
     }
 
+
+    [Theory]
+    [InlineData("[1.2]")]
+    [InlineData("{a = 2}")]
+    [InlineData("null")]
+    [InlineData("1.2, version = null")]
+    public void Load_RejectsNonScalarVersion(string declared)
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ name = "foo", version = {{declared}} }]
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("version must be a scalar", error.Message);
+    }
+
+    [Theory]
+    [InlineData("[1.2]")]
+    [InlineData("{a = 2}")]
+    [InlineData("null")]
+    public void Load_RejectsNonScalarPrerequisiteVersion(string declared)
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ name = "foo" }]
+            origin = [{
+              name = "foo"
+              paths = ["foo.sei"]
+              selectors = [{ rid = win, prerequisites = [{ name = bar, version = {{declared}} }] }]
+            }]
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("version must be a scalar", error.Message);
+    }
+
     [Fact]
     public void CompareKeys_MatchesConfigurationViewOrderingEdges()
     {
