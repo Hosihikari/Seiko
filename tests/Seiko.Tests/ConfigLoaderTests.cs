@@ -206,6 +206,147 @@ public sealed class ConfigLoaderTests
         Assert.Equal("1.2", prerequisite.Version);
     }
 
+    [Fact]
+    public void Load_RejectsOriginPathsAndSelectorsWithDifferentKeys()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ name = "foo" }]
+            origin = [{
+              name = "foo"
+              paths = {
+                0 = a
+                1 = b
+              }
+              selectors = {
+                1 = { rid = win }
+                2 = { rid = linux }
+              }
+            }]
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("matching keys", error.Message);
+    }
+
+    [Fact]
+    public void Load_RejectsOriginNullPath()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ name = "foo" }]
+            origin = [{
+              name = "foo"
+              paths = {
+                0 = null
+                1 = b
+              }
+              selectors = {
+                0 = { rid = win }
+              }
+            }]
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("must not be empty", error.Message);
+    }
+
+    [Theory]
+    [InlineData("paths = [foo]\n  selectors = [null]")]
+    [InlineData("paths = [foo]\n  selectors = { 0 = null }")]
+    [InlineData("paths = [foo]\n  selectors = { 0 = bar }")]
+    public void Load_RejectsOriginNonNullSelectorEntries(string entries)
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ name = "foo" }]
+            origin = [{
+              name = "foo"
+              {{entries}}
+            }]
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("must be an object", error.Message);
+    }
+
+    [Fact]
+    public void Load_RejectsOriginPrerequisiteWithoutName()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ name = "foo" }]
+            origin = [{
+              name = "foo"
+              paths = ["foo.sei"]
+              selectors = [{ rid = win, prerequisites = [{}] }]
+            }]
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("needs a name", error.Message);
+    }
+
+    [Fact]
+    public void Load_PairsOriginObjectPathsAndArraySelectorsByKey()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ name = "foo" }]
+            origin = [{
+              name = "foo"
+              paths = {
+                1 = b
+                0 = a
+              }
+              selectors = [
+                { rid = win }
+                { rid = linux }
+              ]
+            }]
+            """
+        );
+
+        var origin = Assert.Single(ConfigLoader.Load(fixture.Root).Origin);
+
+        Assert.Equal(["a", "b"], origin.Paths);
+        Assert.Equal(
+            ["win", "linux"],
+            origin.Selectors.Select(item => item.Rid ?? "").ToArray()
+        );
+    }
 
     [Theory]
     [InlineData("[1.2]")]

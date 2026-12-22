@@ -307,29 +307,30 @@ public static class ConfigLoader
         return OrderEntries(byKey);
     }
 
-    private static List<string> ReadScalarChildren(
+    private sealed record KeyedScalar(string Key, string? Value);
+
+    private static List<KeyedScalar> ReadKeyedScalars(
         HoconValue? value,
         string path,
         string? context
     )
     {
-        var values = new List<string>();
+        var entries = new List<KeyedScalar>();
         if (value is null)
         {
-            return values;
+            return entries;
         }
 
         if (value.Type == HoconType.Array && value.TryGetArray(out var items))
         {
-            foreach (var item in items)
+            for (var i = 0; i < items.Count; i++)
             {
-                if (
-                    HoconConfig.ReadScalar(item) is { } text
-                    && !string.IsNullOrWhiteSpace(text)
-                )
-                {
-                    values.Add(text);
-                }
+                entries.Add(
+                    new KeyedScalar(
+                        i.ToString(CultureInfo.InvariantCulture),
+                        HoconConfig.ReadScalar(items[i])
+                    )
+                );
             }
         }
         else if (value.Type == HoconType.Object && value.TryGetObject(out var fields))
@@ -338,18 +339,84 @@ public static class ConfigLoader
             unique.Sort((left, right) => HoconConfig.CompareKeys(left.Key, right.Key));
             foreach (var pair in unique)
             {
-                if (
-                    HoconConfig.ReadScalar(pair.Value) is { } text
-                    && !string.IsNullOrWhiteSpace(text)
-                )
+                entries.Add(new KeyedScalar(pair.Key, HoconConfig.ReadScalar(pair.Value)));
+            }
+        }
+        else
+        {
+            throw new SeikoException($"{path}: {context} must be an array or object", "config");
+        }
+
+        return entries;
+    }
+
+    private static List<(string Key, SectionEntry Entry)> ReadKeyedSelectors(
+        HoconValue? value,
+        string path,
+        string originName
+    )
+    {
+        var byKey = new Dictionary<string, SectionEntry>(StringComparer.OrdinalIgnoreCase);
+        SectionEntry Entry(string key)
+        {
+            if (!byKey.TryGetValue(key, out var existing))
+            {
+                existing = new SectionEntry(key);
+                byKey[key] = existing;
+            }
+
+            return existing;
+        }
+
+        if (value is not null)
+        {
+            if (value.Type == HoconType.Array && value.TryGetArray(out var items))
+            {
+                for (var i = 0; i < items.Count; i++)
                 {
-                    values.Add(text);
+                    var key = i.ToString(CultureInfo.InvariantCulture);
+                    if (
+                        items[i].Type != HoconType.Object
+                        || !items[i].TryGetObject(out var item)
+                    )
+                    {
+                        throw InvalidSelector(path, originName, key);
+                    }
+
+                    Entry(key).Fields.Merge(item);
                 }
+            }
+            else if (value.Type == HoconType.Object && value.TryGetObject(out var fields))
+            {
+                foreach (var pair in fields)
+                {
+                    if (
+                        pair.Value.Value.Type != HoconType.Object
+                        || !pair.Value.Value.TryGetObject(out var item)
+                    )
+                    {
+                        throw InvalidSelector(path, originName, pair.Key);
+                    }
+
+                    Entry(pair.Key).Fields.Merge(item);
+                }
+            }
+            else
+            {
+                throw new SeikoException(
+                    $"{path}: origin '{originName}' selectors must be an array or object",
+                    "config"
+                );
             }
         }
 
-        return values;
+        return OrderEntries(byKey)
+            .Select(entry => (entry.Key, entry))
+            .ToList();
     }
+
+    private static SeikoException InvalidSelector(string path, string originName, string key) =>
+        new($"{path}: origin '{originName}' selector '{key}' must be an object", "config");
 
     // HOCON keys keep their spelling, while the configuration contract matches
     // them case-insensitively. Every `sources` spelling is merged by array
@@ -423,27 +490,26 @@ public static class ConfigLoader
                 throw new SeikoException($"{path}: each origin entry needs a name", "config");
             }
 
-            var paths = ReadScalarChildren(
-                    entry.Fields.Find("paths"),
-                    path,
-                    $"origin '{name}' paths"
-                )
-                .Select(value => value.Trim())
-                .Where(value => !string.IsNullOrWhiteSpace(value))
-                .ToList();
-            if (paths.Count == 0)
+            var pathEntries = ReadKeyedScalars(
+                entry.Fields.Find("paths"),
+                path,
+                $"origin '{name}' paths"
+            );
+            var paths = new List<string>();
+            foreach (var pathEntry in pathEntries)
             {
-                throw new SeikoException(
-                    $"{path}: origin '{name}' needs at least one path",
-                    "config"
-                );
-            }
+                var stored = pathEntry.Value?.Trim();
+                if (string.IsNullOrWhiteSpace(stored))
+                {
+                    throw new SeikoException(
+                        $"{path}: origin '{name}' path '{pathEntry.Key}' must not be empty",
+                        "config"
+                    );
+                }
 
-            // The stored form is always relative to the install root, so a
-            // committed lock survives a move; absolute paths and file: URLs
-            // are not accepted (ADR-0044).
-            foreach (var stored in paths)
-            {
+                // The stored form is always relative to the install root, so a
+                // committed lock survives a move; absolute paths and file: URLs
+                // are not accepted (ADR-0044).
                 if (
                     Path.IsPathRooted(stored)
                     || stored.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
@@ -454,18 +520,51 @@ public static class ConfigLoader
                         "config"
                     );
                 }
+
+                paths.Add(stored);
             }
 
-            var selectors = ReadEntries(entry.Fields.Find("selectors"))
-                .Select(selector => ReadSelector(selector, name, path))
-                .ToList();
-            if (selectors.Count != paths.Count)
+            if (paths.Count == 0)
             {
                 throw new SeikoException(
-                    $"{path}: origin '{name}' has {paths.Count} path(s) but {selectors.Count} selector(s)",
+                    $"{path}: origin '{name}' needs at least one path",
                     "config"
                 );
             }
+
+            var selectorEntries = ReadKeyedSelectors(
+                entry.Fields.Find("selectors"),
+                path,
+                name
+            );
+            if (selectorEntries.Count != pathEntries.Count)
+            {
+                throw new SeikoException(
+                    $"{path}: origin '{name}' has {paths.Count} path(s) but {selectorEntries.Count} selector(s)",
+                    "config"
+                );
+            }
+
+            for (var i = 0; i < pathEntries.Count; i++)
+            {
+                if (
+                    !string.Equals(
+                        pathEntries[i].Key,
+                        selectorEntries[i].Key,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
+                {
+                    throw new SeikoException(
+                        $"{path}: origin '{name}' paths and selectors must use matching keys",
+                        "config"
+                    );
+                }
+            }
+
+            var selectors = selectorEntries
+                .Select(selector => ReadSelector(selector.Entry, name, path))
+                .ToList();
 
             config.Origin.Add(
                 new OriginSpec
