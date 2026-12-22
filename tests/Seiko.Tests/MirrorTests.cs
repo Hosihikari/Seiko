@@ -2909,6 +2909,143 @@ public sealed class MirrorTests
         );
     }
 
+    [Fact]
+    public void SourceListCliMcpAndStatus_KeepSpacePathAtAndRedactQueries()
+    {
+        using var fixture = new Fixture();
+        const string index =
+            "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL";
+        const string mirror =
+            "https://127.0.0.1/my folder/mirror@v1/index.json?key=SECRET";
+        const string expectedIndex = "https://127.0.0.1/my%20folder/pkg@v1/index.json";
+        const string expectedMirror =
+            "https://127.0.0.1/my%20folder/mirror@v1/index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", index, [mirror])]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+        Assert.Equal(
+            [expectedIndex, expectedMirror],
+            status.Locations.Select(location => location.Url).ToArray()
+        );
+
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var cli = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, cli.ExitCode);
+        var cliItem = JsonNode.Parse(cli.Stdout)!["data"]![0]!;
+        Assert.Equal(expectedIndex, cliItem["index"]!.GetValue<string>());
+        Assert.Equal(expectedMirror, cliItem["mirrors"]![0]!.GetValue<string>());
+        Assert.DoesNotContain("SECRETTAIL", cli.Stdout);
+        Assert.DoesNotContain("key=SECRET", cli.Stdout);
+
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: false,
+            auditLog: audit
+        );
+        var result = CallTool(server, "source_list", new JsonObject { ["root"] = fixture.Root });
+        Assert.False(result["isError"]!.GetValue<bool>());
+        var mcpItem = JsonNode.Parse(ToolText(result))!.AsArray().Single()!;
+        Assert.Equal(expectedIndex, mcpItem["index"]!.GetValue<string>());
+        Assert.Equal(expectedMirror, mcpItem["mirrors"]![0]!.GetValue<string>());
+        Assert.DoesNotContain("SECRETTAIL", File.ReadAllText(audit));
+        Assert.DoesNotContain("key=SECRET", File.ReadAllText(audit));
+    }
+
+    [Fact]
+    public void Mcp_AuditRedactsSpacePathAndMalformedCredentialArguments()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            auditLog: audit
+        );
+        const string spacePath =
+            "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL";
+        const string expectedSpacePath =
+            "https://127.0.0.1/my%20folder/pkg@v1/index.json";
+
+        CallTool(
+            server,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "spaceindex",
+                ["index"] = spacePath,
+            }
+        );
+        var indexEntry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(
+            expectedSpacePath,
+            indexEntry["arguments"]!["index"]!.GetValue<string>()
+        );
+
+        CallTool(
+            server,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "spacemirror",
+                ["index"] = "https://127.0.0.1/base/index.json",
+                ["mirrors"] = new JsonArray(spacePath),
+            }
+        );
+        var mirrorEntry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(
+            expectedSpacePath,
+            mirrorEntry["arguments"]!["mirrors"]![0]!.GetValue<string>()
+        );
+        Assert.DoesNotContain("SECRETTAIL", File.ReadAllText(audit));
+
+        (string Index, string Expected)[] malformed =
+        [
+            ("http://user:PASS WORD@127.0.0.1/a?sig=SEC", "http://127.0.0.1/a"),
+            (
+                "https:/user:PASS WORD@127.0.0.1/a?sig=SEC",
+                "https:/127.0.0.1/a"
+            ),
+            (
+                "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC",
+                "https:/127.0.0.1/a"
+            ),
+            ("https:/user:PASS/@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a"),
+        ];
+        for (var i = 0; i < malformed.Length; i++)
+        {
+            CallTool(
+                server,
+                "source_add",
+                new JsonObject
+                {
+                    ["root"] = fixture.Root,
+                    ["id"] = "malformed" + i,
+                    ["index"] = malformed[i].Index,
+                }
+            );
+            var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+            Assert.Equal(
+                malformed[i].Expected,
+                entry["arguments"]!["index"]!.GetValue<string>()
+            );
+        }
+
+        var auditText = File.ReadAllText(audit);
+        Assert.DoesNotContain("PASS", auditText);
+        Assert.DoesNotContain("WORD", auditText);
+        Assert.DoesNotContain("sig=SEC", auditText);
+    }
+
     [Theory]
     [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
     [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]

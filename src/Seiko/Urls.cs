@@ -90,7 +90,7 @@ public static class Urls
         && (
             char.IsAsciiLetterOrDigit(value)
             || !char.IsAscii(value)
-            || "-._~:/?#[]@!$&'()*+,;=%\\'\"".Contains(value, StringComparison.Ordinal)
+            || "-._~:/?#[]@!$&'()*+,;=%\\'\"{}|".Contains(value, StringComparison.Ordinal)
         );
 
     // Sentence punctuation commonly follows a URL. Only characters that are
@@ -128,10 +128,10 @@ public static class Urls
 
     // Last resort for an address the parser rejected: drop query, fragment and
     // userinfo textually so credentials are gone even when malformed scheme
-    // separators defeat the URI parser. The segment before `@` and any
-    // credential-shaped segment before it are treated as userinfo; the rule is
-    // independent of scheme or slash spellings and does not stop at whitespace
-    // inside a credential.
+    // separators defeat the URI parser. The credential region extends across
+    // any number of separator segments and may contain whitespace; a leading
+    // scheme or drive prefix is kept, as are path segments before the
+    // credential-bearing segment.
     private static string StripTextually(string candidate)
     {
         var cut = candidate.IndexOfAny(['?', '#']);
@@ -145,52 +145,62 @@ public static class Urls
                 return visible;
             }
 
-            var start = at;
-            while (start > 0 && visible[start - 1] is not ('/' or '\\'))
-            {
-                start--;
-            }
-
-            if (start == at)
-            {
-                search = at + 1;
-                continue;
-            }
-
-            // Credentials such as `user:PASS` can contain another separator
-            // (`https:/user:PASS/WORD@host`): fold in preceding colon-bearing
-            // segments, but stop at the scheme or drive prefix.
-            while (start > 0)
-            {
-                var separator = start - 1;
-                var previousEnd = separator;
-                var previousStart = previousEnd;
-                while (previousStart > 0 && visible[previousStart - 1] is not ('/' or '\\'))
-                {
-                    previousStart--;
-                }
-
-                if (previousStart == previousEnd)
-                {
-                    break;
-                }
-
-                var previous = visible[previousStart..previousEnd];
-                if (
-                    !previous.Contains(':', StringComparison.Ordinal)
-                    || IsPrefixAtStart(visible, previousStart, previousEnd)
-                )
-                {
-                    break;
-                }
-
-                start = previousStart;
-            }
-
+            var start = FindCredentialStart(visible, at);
             visible = visible[..start] + visible[(at + 1)..];
             search = start;
         }
     }
+
+    private static int FindCredentialStart(string visible, int at)
+    {
+        var fallback = at;
+        var segmentEnd = at;
+        while (true)
+        {
+            var segmentStart = segmentEnd;
+            while (segmentStart > 0 && !IsSeparator(visible[segmentStart - 1]))
+            {
+                segmentStart--;
+            }
+
+            if (segmentStart < segmentEnd)
+            {
+                var segment = visible.AsSpan(segmentStart, segmentEnd - segmentStart);
+                if (
+                    segment.Contains(':')
+                    && !IsPrefixAtStart(visible, segmentStart, segmentEnd)
+                )
+                {
+                    return segmentStart;
+                }
+
+                if (fallback == at)
+                {
+                    fallback = segmentStart;
+                }
+            }
+
+            if (segmentStart == 0)
+            {
+                return fallback;
+            }
+
+            var previousEnd = segmentStart;
+            while (previousEnd > 0 && IsSeparator(visible[previousEnd - 1]))
+            {
+                previousEnd--;
+            }
+
+            if (previousEnd == 0)
+            {
+                return fallback;
+            }
+
+            segmentEnd = previousEnd;
+        }
+    }
+
+    private static bool IsSeparator(char value) => value is '/' or '\\';
 
     private static bool IsPrefixAtStart(string visible, int start, int end)
     {
@@ -266,12 +276,16 @@ public static class Urls
 
     // Values that are not necessarily a single URL (MCP arguments and JSON
     // results): an argument that is exactly one URL is redacted as a URI first,
-    // including query tails containing spaces or other text separators; mixed
-    // text redacts every address it contains.
+    // including path and query text containing spaces; mixed text redacts every
+    // address it contains.
     public static string RedactValue(string text)
     {
         var trimmed = text.Trim();
-        if (IsSingleHttpAddress(trimmed) || !trimmed.Any(char.IsWhiteSpace))
+        if (
+            IsSingleHttpAddress(trimmed)
+            || !trimmed.Any(char.IsWhiteSpace)
+            || (StartsHttpText(trimmed) && !HasSeparatedAddressToken(trimmed))
+        )
         {
             return RedactAddress(text);
         }
@@ -393,17 +407,77 @@ public static class Urls
             value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
             || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
         )
-        && !value[..FirstQueryOrFragment(value)].Any(char.IsWhiteSpace)
         && Uri.TryCreate(value, UriKind.Absolute, out var uri)
-        && !string.IsNullOrWhiteSpace(uri.Host);
+        && !string.IsNullOrWhiteSpace(uri.Host)
+        && !HasSeparatedAddressToken(value);
 
-    private static int FirstQueryOrFragment(string value)
+    private static bool StartsHttpText(string value) =>
+        value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+        || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+        || value.StartsWith("http:/", StringComparison.OrdinalIgnoreCase)
+        || value.StartsWith("https:/", StringComparison.OrdinalIgnoreCase)
+        || value.StartsWith("http//", StringComparison.OrdinalIgnoreCase)
+        || value.StartsWith("https//", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasSeparatedAddressToken(string value)
     {
-        var query = value.IndexOf('?');
-        var fragment = value.IndexOf('#');
-        return query < 0 ? fragment < 0 ? value.Length : fragment
-            : fragment < 0 ? query
-            : Math.Min(query, fragment);
+        var index = 0;
+        var skippedFirst = false;
+        while (index < value.Length)
+        {
+            while (index < value.Length && char.IsWhiteSpace(value[index]))
+            {
+                index++;
+            }
+
+            if (index >= value.Length)
+            {
+                return false;
+            }
+
+            var start = index;
+            while (index < value.Length && !char.IsWhiteSpace(value[index]))
+            {
+                index++;
+            }
+
+            if (!skippedFirst)
+            {
+                skippedFirst = true;
+                continue;
+            }
+
+            var token = value[start..index];
+            if (
+                token.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || token.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                || TokenHasUserInfo(token)
+            )
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TokenHasUserInfo(string token)
+    {
+        var start = 0;
+        while (start < token.Length && IsSeparator(token[start]))
+        {
+            start++;
+        }
+
+        var end = token.IndexOfAny(['/', '\\', '?', '#'], start);
+        if (end < 0)
+        {
+            end = token.Length;
+        }
+
+        var segment = token.AsSpan(start, end - start);
+        var at = segment.LastIndexOf('@');
+        return at > 0 && segment[..at].Contains(':');
     }
 
     private static bool TryRedactHttp(string value, out string redacted)

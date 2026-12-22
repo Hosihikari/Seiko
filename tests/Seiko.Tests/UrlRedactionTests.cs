@@ -53,4 +53,69 @@ public sealed class UrlRedactionTests
         Assert.DoesNotContain("PASS", result);
         Assert.DoesNotContain("QUERY", result);
     }
+
+    [Theory]
+    [InlineData(
+        "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
+        "https://127.0.0.1/my%20folder/pkg@v1/index.json"
+    )]
+    [InlineData("https://127.0.0.1/a /b?key=SECRET", "https://127.0.0.1/a%20/b")]
+    [InlineData(
+        "error https://127.0.0.1/a?x=PREFIX{SECRETTAIL}",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "http://user:PASS WORD@127.0.0.1/a?sig=SEC",
+        "http://127.0.0.1/a"
+    )]
+    [InlineData(
+        "https:/user:PASS WORD@127.0.0.1/a?sig=SEC",
+        "https:/127.0.0.1/a"
+    )]
+    [InlineData(
+        "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC",
+        "https:/127.0.0.1/a"
+    )]
+    [InlineData(
+        "https:/user:PASS/@127.0.0.1/a?sig=SEC",
+        "https:/127.0.0.1/a"
+    )]
+    public void RedactValue_RedactsSpacePathsAndMalformedCredentials(
+        string input,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Theory]
+    [InlineData(
+        "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
+        "https://127.0.0.1/my%20folder/pkg@v1/index.json"
+    )]
+    [InlineData("https://127.0.0.1/a /b?key=SECRET", "https://127.0.0.1/a%20/b")]
+    [InlineData(
+        "http://user:PASS WORD@127.0.0.1/a?sig=SEC",
+        "http://127.0.0.1/a"
+    )]
+    [InlineData(
+        "https:/user:PASS WORD@127.0.0.1/a?sig=SEC",
+        "https:/127.0.0.1/a"
+    )]
+    [InlineData(
+        "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC",
+        "https:/127.0.0.1/a"
+    )]
+    [InlineData(
+        "https:/user:PASS/@127.0.0.1/a?sig=SEC",
+        "https:/127.0.0.1/a"
+    )]
+    public void RedactUrlAddress_And_RedactValue_AgreeOnSameAddress(
+        string input,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Urls.RedactUrlAddress(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
 }
