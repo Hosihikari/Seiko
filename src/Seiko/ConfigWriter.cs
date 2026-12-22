@@ -599,7 +599,11 @@ public static class ConfigWriter
                 var leftSelector = left.Selectors[j];
                 var rightSelector = right.Selectors[j];
                 if (
-                    !string.Equals(leftSelector.Rid, rightSelector.Rid, StringComparison.Ordinal)
+                    !string.Equals(
+                        NormalizeSelectorRid(leftSelector.Rid),
+                        NormalizeSelectorRid(rightSelector.Rid),
+                        StringComparison.Ordinal
+                    )
                     || leftSelector.Prerequisites.Count != rightSelector.Prerequisites.Count
                 )
                 {
@@ -629,6 +633,9 @@ public static class ConfigWriter
 
         return true;
     }
+
+    private static string NormalizeSelectorRid(string? rid) =>
+        string.IsNullOrWhiteSpace(rid) ? "*" : rid;
 
     private static List<string> BuildOriginBlock(IReadOnlyList<OriginSpec> origins)
     {

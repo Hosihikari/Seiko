@@ -258,6 +258,39 @@ sei = []
     }
 
     [Fact]
+    public void WriteDeclarations_AcceptsEmptySelectorRidWrittenAsWildcard()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = [{ id = "local", index = "source/index.json" }]
+            sei = [{ name = "hello" }]
+            origin = [{ name = "hello", paths = ["hello.sei"], selectors = [{}] }]
+            """
+        );
+
+        ConfigWriter.WriteDeclarations(
+            fixture.Root,
+            "sei",
+            [new SeiSpec { Name = "hello" }],
+            [
+                new OriginSpec
+                {
+                    Name = "hello",
+                    Paths = ["hello.sei"],
+                    Selectors = [new OriginSelector()],
+                },
+            ]
+        );
+
+        var origin = Assert.Single(ConfigLoader.Load(fixture.Root).Origin);
+        Assert.Equal("*", Assert.Single(origin.Selectors).Rid);
+    }
+
+    [Fact]
     public void SourceAndConfigCommands_RoundTrip()
     {
         using var fixture = new Fixture();
