@@ -291,6 +291,103 @@ public sealed class ConfigLoaderTests
         Assert.Contains("must be an object", error.Message);
     }
 
+    [Theory]
+    [InlineData(
+        "\"01\" = a\n  1 = b",
+        "1 = { rid = win }\n  \"01\" = { rid = linux }"
+    )]
+    [InlineData(
+        "1 = b\n  \"01\" = a",
+        "\"01\" = { rid = linux }\n  1 = { rid = win }"
+    )]
+    public void Load_PairsOriginEquivalentSortKeysByKeyIdentity(
+        string paths,
+        string selectors
+    )
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ name = "foo" }]
+            origin = [{
+              name = "foo"
+              paths = {
+                {{paths}}
+              }
+              selectors = {
+                {{selectors}}
+              }
+            }]
+            """
+        );
+
+        var origin = Assert.Single(ConfigLoader.Load(fixture.Root).Origin);
+
+        Assert.Equal(["a", "b"], origin.Paths);
+        Assert.Equal(
+            ["linux", "win"],
+            origin.Selectors.Select(item => item.Rid ?? "").ToArray()
+        );
+    }
+
+    [Theory]
+    [InlineData("rid = [win]")]
+    [InlineData("rid = { value = win }")]
+    [InlineData("rid = null")]
+    public void Load_RejectsNonScalarOriginSelectorRid(string rid)
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ name = "foo" }]
+            origin = [{
+              name = "foo"
+              paths = [a]
+              selectors = [{ {{rid}} }]
+            }]
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("rid must be a scalar", error.Message);
+    }
+
+    [Theory]
+    [InlineData("bad", "prerequisites must be an array or object")]
+    [InlineData("null", "prerequisites must be an array or object")]
+    [InlineData("[bad]", "prerequisite '0' must be an object")]
+    [InlineData("{ 0 = bad }", "prerequisite '0' must be an object")]
+    public void Load_RejectsInvalidOriginPrerequisites(string prerequisites, string expected)
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [{ id = "x", index = "x" }]
+            sei = [{ name = "foo" }]
+            origin = [{
+              name = "foo"
+              paths = [a]
+              selectors = [{ rid = win, prerequisites = {{prerequisites}} }]
+            }]
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains(expected, error.Message);
+    }
+
     [Fact]
     public void Load_RejectsOriginPrerequisiteWithoutName()
     {

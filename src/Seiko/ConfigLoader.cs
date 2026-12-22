@@ -296,17 +296,6 @@ public static class ConfigLoader
         return OrderEntries(byKey);
     }
 
-    private static List<SectionEntry> ReadEntries(HoconValue? value)
-    {
-        var byKey = new Dictionary<string, SectionEntry>(StringComparer.OrdinalIgnoreCase);
-        if (value is not null)
-        {
-            AccumulateEntries(value, byKey);
-        }
-
-        return OrderEntries(byKey);
-    }
-
     private sealed record KeyedScalar(string Key, string? Value);
 
     private static List<KeyedScalar> ReadKeyedScalars(
@@ -336,8 +325,12 @@ public static class ConfigLoader
         else if (value.Type == HoconType.Object && value.TryGetObject(out var fields))
         {
             var unique = HoconConfig.UniqueFields(fields, path, context);
-            unique.Sort((left, right) => HoconConfig.CompareKeys(left.Key, right.Key));
-            foreach (var pair in unique)
+            foreach (
+                var pair in unique.OrderBy(
+                    pair => pair.Key,
+                    Comparer<string>.Create(CompareConfigKeys)
+                )
+            )
             {
                 entries.Add(new KeyedScalar(pair.Key, HoconConfig.ReadScalar(pair.Value)));
             }
@@ -353,10 +346,10 @@ public static class ConfigLoader
     private static List<(string Key, SectionEntry Entry)> ReadKeyedSelectors(
         HoconValue? value,
         string path,
-        string originName
+        string originName,
+        Dictionary<string, SectionEntry> byKey
     )
     {
-        var byKey = new Dictionary<string, SectionEntry>(StringComparer.OrdinalIgnoreCase);
         SectionEntry Entry(string key)
         {
             if (!byKey.TryGetValue(key, out var existing))
@@ -414,6 +407,95 @@ public static class ConfigLoader
             .Select(entry => (entry.Key, entry))
             .ToList();
     }
+
+    private static void ReadKeyedPrerequisites(
+        HoconValue? value,
+        string path,
+        string originName,
+        Dictionary<string, SectionEntry> byKey
+    )
+    {
+        if (value is null)
+        {
+            return;
+        }
+
+        if (value.Type == HoconType.Array && value.TryGetArray(out var items))
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                var key = i.ToString(CultureInfo.InvariantCulture);
+                if (
+                    items[i].Type != HoconType.Object
+                    || !items[i].TryGetObject(out var item)
+                )
+                {
+                    throw InvalidPrerequisite(path, originName, key);
+                }
+
+                SectionEntryFor(byKey, key).Fields.Merge(item);
+            }
+
+            return;
+        }
+
+        if (value.Type == HoconType.Object && value.TryGetObject(out var fields))
+        {
+            foreach (var pair in fields)
+            {
+                if (
+                    pair.Value.Value.Type != HoconType.Object
+                    || !pair.Value.Value.TryGetObject(out var item)
+                )
+                {
+                    throw InvalidPrerequisite(path, originName, pair.Key);
+                }
+
+                SectionEntryFor(byKey, pair.Key).Fields.Merge(item);
+            }
+
+            return;
+        }
+
+        throw new SeikoException(
+            $"{path}: origin '{originName}' prerequisites must be an array or object",
+            "config"
+        );
+    }
+
+    private static SectionEntry SectionEntryFor(
+        Dictionary<string, SectionEntry> byKey,
+        string key
+    )
+    {
+        if (!byKey.TryGetValue(key, out var entry))
+        {
+            entry = new SectionEntry(key);
+            byKey[key] = entry;
+        }
+
+        return entry;
+    }
+
+    // The configuration view treats keys such as `1` and `01` as equal, but
+    // they remain distinct HOCON keys. Origin paths and selectors are paired by
+    // key identity, with an ordinal tie-break so their output order does not
+    // depend on declaration order.
+    private static int CompareConfigKeys(string? x, string? y)
+    {
+        var result = HoconConfig.CompareKeys(x, y);
+        return result != 0 ? result : StringComparer.Ordinal.Compare(x, y);
+    }
+
+    private static SeikoException InvalidPrerequisite(
+        string path,
+        string originName,
+        string key
+    ) =>
+        new(
+            $"{path}: origin '{originName}' prerequisite '{key}' must be an object",
+            "config"
+        );
 
     private static SeikoException InvalidSelector(string path, string originName, string key) =>
         new($"{path}: origin '{originName}' selector '{key}' must be an object", "config");
@@ -532,10 +614,14 @@ public static class ConfigLoader
                 );
             }
 
+            var selectorsByKey = new Dictionary<string, SectionEntry>(
+                StringComparer.OrdinalIgnoreCase
+            );
             var selectorEntries = ReadKeyedSelectors(
                 entry.Fields.Find("selectors"),
                 path,
-                name
+                name,
+                selectorsByKey
             );
             if (selectorEntries.Count != pathEntries.Count)
             {
@@ -545,25 +631,22 @@ public static class ConfigLoader
                 );
             }
 
-            for (var i = 0; i < pathEntries.Count; i++)
-            {
-                if (
-                    !string.Equals(
-                        pathEntries[i].Key,
-                        selectorEntries[i].Key,
-                        StringComparison.OrdinalIgnoreCase
-                    )
+            if (
+                pathEntries.Any(pathEntry =>
+                    !selectorsByKey.ContainsKey(pathEntry.Key)
                 )
-                {
-                    throw new SeikoException(
-                        $"{path}: origin '{name}' paths and selectors must use matching keys",
-                        "config"
-                    );
-                }
+            )
+            {
+                throw new SeikoException(
+                    $"{path}: origin '{name}' paths and selectors must use matching keys",
+                    "config"
+                );
             }
 
-            var selectors = selectorEntries
-                .Select(selector => ReadSelector(selector.Entry, name, path))
+            var selectors = pathEntries
+                .Select(pathEntry =>
+                    ReadSelector(selectorsByKey[pathEntry.Key], name, path)
+                )
                 .ToList();
 
             config.Origin.Add(
@@ -584,7 +667,16 @@ public static class ConfigLoader
     )
     {
         entry.Fields.EnsureUnique(path, $"origin '{originName}' selector '{entry.Key}'");
-        var prerequisites = ReadEntries(entry.Fields.Find("prerequisites"))
+        var prerequisiteByKey = new Dictionary<string, SectionEntry>(
+            StringComparer.OrdinalIgnoreCase
+        );
+        ReadKeyedPrerequisites(
+            entry.Fields.Find("prerequisites"),
+            path,
+            originName,
+            prerequisiteByKey
+        );
+        var prerequisites = OrderEntries(prerequisiteByKey)
             .Select(item =>
             {
                 item.Fields.EnsureUnique(
@@ -613,9 +705,41 @@ public static class ConfigLoader
             .ToList();
         return new OriginSelector
         {
-            Rid = entry.Fields.String("rid"),
+            Rid = ReadSelectorRid(entry, originName, path),
             Prerequisites = prerequisites,
         };
+    }
+
+    private static string? ReadSelectorRid(
+        SectionEntry entry,
+        string originName,
+        string path
+    )
+    {
+        var value = entry.Fields.Find("rid");
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (value.Type is HoconType.Number or HoconType.Boolean)
+        {
+            return value.Raw;
+        }
+
+        if (
+            value.Type == HoconType.String
+            && value.TryGetString(out var text)
+            && text is not null
+        )
+        {
+            return text;
+        }
+
+        throw new SeikoException(
+            $"{path}: origin '{originName}' selector '{entry.Key}': rid must be a scalar",
+            "config"
+        );
     }
 
     private static void ReadSpecs(
