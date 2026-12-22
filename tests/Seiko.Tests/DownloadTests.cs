@@ -624,6 +624,48 @@ public sealed class DownloadTests
         Assert.Equal(8, new SeikoClient().ReadLock(fixture.Root)!.Sei.Count);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HttpSource_DisposesSuccessfulArtifactResponses(bool rangeRecovery)
+    {
+        using var fixture = new Fixture();
+        using var handler = new TrackingResponseHandler(4, rangeRecovery);
+        using var session = new DownloadSession(1, CancellationToken.None);
+        using var source = new HttpSource(
+            new SourceConfig { Id = "test", Index = "http://example.test/index.json" },
+            proxy: null,
+            session,
+            metadataRoot: null,
+            offline: false,
+            handler: handler
+        );
+        var downloadDirectory = Path.Combine(fixture.Root, "download");
+        Directory.CreateDirectory(downloadDirectory);
+        var data = System.Text.Encoding.UTF8.GetBytes("DATA");
+
+        await source.DownloadAsync(
+            "hello",
+            new ArtifactLocation
+            {
+                Url = "artifacts/blob.bin",
+                Sha256 = Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant(),
+                Size = data.Length,
+            },
+            downloadDirectory,
+            session,
+            CancellationToken.None
+        );
+
+        Assert.Equal(rangeRecovery ? 2 : 1, handler.ArtifactGets);
+        Assert.Equal(handler.ArtifactGets, handler.Responses.Count);
+        Assert.All(handler.Responses, response => Assert.True(response.Disposed));
+        Assert.Equal(
+            data,
+            await File.ReadAllBytesAsync(Path.Combine(downloadDirectory, "artifact"))
+        );
+    }
+
     private sealed class StatusHandler(int artifactSize, string errorBody) : HttpMessageHandler
     {
         public List<(HttpMethod Method, string Path)> Requests { get; } = [];
@@ -722,6 +764,86 @@ public sealed class DownloadTests
             }
 
             return Task.FromResult(response);
+        }
+    }
+
+    private sealed class TrackingResponse : HttpResponseMessage
+    {
+        public TrackingResponse(HttpStatusCode statusCode)
+            : base(statusCode) { }
+
+        public bool Disposed { get; private set; }
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed = true;
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class TrackingResponseHandler(int artifactSize, bool rangeRecovery)
+        : HttpMessageHandler
+    {
+        private int _artifactRequests;
+
+        public int ArtifactGets { get; private set; }
+        public List<TrackingResponse> Responses { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent([]),
+                };
+                head.Content.Headers.ContentLength = artifactSize;
+                return Task.FromResult(head);
+            }
+
+            if (path == "/index.json")
+            {
+                return Task.FromResult(
+                    new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            """{"schemaVersion":2,"generatedBy":"test","sei":[]}"""
+                        ),
+                    }
+                );
+            }
+
+            ArtifactGets++;
+            _artifactRequests++;
+            TrackingResponse response;
+            if (rangeRecovery && _artifactRequests == 1)
+            {
+                response = new TrackingResponse(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent("DA"u8.ToArray()),
+                };
+            }
+            else if (rangeRecovery)
+            {
+                response = new TrackingResponse(HttpStatusCode.PartialContent)
+                {
+                    Content = new ByteArrayContent("TA"u8.ToArray()),
+                };
+            }
+            else
+            {
+                response = new TrackingResponse(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent("DATA"u8.ToArray()),
+                };
+            }
+
+            Responses.Add(response);
+            return Task.FromResult<HttpResponseMessage>(response);
         }
     }
 

@@ -483,7 +483,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
             await session.HttpSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await SendWithRetryCoreAsync(
+                var (response, _) = await SendWithRetryCoreAsync(
                         () =>
                         {
                             cancellationToken.ThrowIfCancellationRequested();
@@ -590,6 +590,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
                         cancellationToken
                     )
                     .ConfigureAwait(false);
+                response.Dispose();
             }
             finally
             {
