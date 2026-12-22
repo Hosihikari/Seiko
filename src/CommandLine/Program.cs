@@ -1413,7 +1413,7 @@ static void PrintSources(string command, IReadOnlyList<SourceConfig> sources, bo
             source.Id,
             Urls.RedactAddress(source.Index),
             source.Mirrors?.Select(Urls.RedactUrlAddress).ToList(),
-            source.TokenHosts
+            source.TokenHosts?.Select(Urls.RedactUrlAddress).ToList()
         ))
         .ToList();
     if (json)

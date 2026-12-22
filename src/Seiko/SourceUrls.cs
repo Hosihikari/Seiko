@@ -74,6 +74,18 @@ internal static class SourceUrls
 
     public static void Validate(SourceConfig source, string? context = null)
     {
+        foreach (var host in source.TokenHosts ?? [])
+        {
+            if (!IsTokenHost(host))
+            {
+                throw Fail(
+                    source,
+                    context,
+                    $"invalid token host '{Urls.RedactUrlAddress(host)}'"
+                );
+            }
+        }
+
         var mirrors = source.Mirrors ?? [];
         if (!IsHttp(source.Index))
         {
@@ -263,6 +275,21 @@ internal static class SourceUrls
             failure = RootParseFailure.InvalidJson;
             return false;
         }
+    }
+
+    private static bool IsTokenHost(string host)
+    {
+        if (
+            string.IsNullOrWhiteSpace(host)
+            || !string.Equals(host, host.Trim(), StringComparison.Ordinal)
+            || host.IndexOfAny(['/', '\\', '@', '?', '#']) >= 0
+            || host.Any(char.IsWhiteSpace)
+        )
+        {
+            return false;
+        }
+
+        return Uri.CheckHostName(host) != UriHostNameType.Unknown;
     }
 
     private static string RedactedAddress(string value) => Urls.RedactUrlAddress(value);

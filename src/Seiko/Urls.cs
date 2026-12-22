@@ -39,11 +39,7 @@ public static class Urls
             var quoted = index > 0 && text[index - 1] is '\'' or '"';
             if (quoted)
             {
-                var quote = text[index - 1];
-                while (end < text.Length && text[end] != quote && text[end] is not ('\r' or '\n'))
-                {
-                    end++;
-                }
+                end = FindQuotedUrlEnd(text, index, text[index - 1]);
             }
             else
             {
@@ -77,14 +73,62 @@ public static class Urls
         return best;
     }
 
-    // A valid address may contain spaces in its path or query. Extend an
-    // unquoted span across whitespace only when the next token looks like
-    // address text, or follows a space already accepted into a query/fragment.
-    // Plain prose after an ordinary URL stays outside the span.
+    // A quoted address may contain the same quote character in its query
+    // value. A quote only closes the span when the following text can start
+    // prose; a quote followed by more URL text belongs to the address.
+    private static int FindQuotedUrlEnd(string text, int start, char quote)
+    {
+        var index = start;
+        var last = -1;
+        while (index < text.Length)
+        {
+            var newline = text.IndexOfAny(['\r', '\n'], index);
+            var lineEnd = newline < 0 ? text.Length : newline;
+            if (index >= lineEnd)
+            {
+                return last >= start ? last : lineEnd;
+            }
+
+            var found = text.IndexOf(quote, index, lineEnd - index);
+            if (found < 0)
+            {
+                return last >= start ? last : lineEnd;
+            }
+
+            last = found;
+            var after = found + 1;
+            if (
+                after >= text.Length
+                || char.IsWhiteSpace(text[after])
+                || text[after] is '.' or ',' or ';' or ':' or ')' or ']' or '}'
+            )
+            {
+                return found;
+            }
+
+            index = after;
+        }
+
+        return last >= start ? last : text.Length;
+    }
+
+    // A valid address may contain spaces in its path or query. Once a query
+    // or fragment is present, plain trailing tokens remain inside the span so
+    // the query tail cannot escape into prose.
     private static int ExtendUrlSpan(string text, int start, int end)
     {
         var spanEnd = end;
-        var continued = false;
+        if (spanEnd == start)
+        {
+            return end;
+        }
+
+        if (text[spanEnd - 1] is ')' or ']' or '}' or ',' or ';')
+        {
+            return spanEnd;
+        }
+
+        var inQueryOrFragment = text.AsSpan(start, spanEnd - start).ContainsAny('?', '#');
         while (spanEnd < text.Length && text[spanEnd] is ' ' or '\t')
         {
             var tokenStart = spanEnd;
@@ -105,12 +149,13 @@ public static class Urls
             }
 
             var token = text.AsSpan(tokenStart, tokenEnd - tokenStart);
-            var inQueryOrFragment = text.AsSpan(start, spanEnd - start).ContainsAny('?', '#');
             if (
                 token.Length == 0
+                || (!inQueryOrFragment && !LooksLikeUrlContinuation(token))
                 || (
-                    !LooksLikeUrlContinuation(token)
-                    && !(continued && inQueryOrFragment)
+                    !inQueryOrFragment
+                    && token[0] == '/'
+                    && TokenHasUserInfo(token.ToString())
                 )
             )
             {
@@ -118,7 +163,10 @@ public static class Urls
             }
 
             spanEnd = tokenEnd;
-            continued = true;
+            if (token.ContainsAny('?', '#'))
+            {
+                inQueryOrFragment = true;
+            }
         }
 
         return spanEnd;
@@ -139,12 +187,12 @@ public static class Urls
 
     private static void AppendProse(System.Text.StringBuilder builder, ReadOnlySpan<char> text)
     {
+        var tokens = new List<(int Start, int End)>();
         var index = 0;
         while (index < text.Length)
         {
             if (char.IsWhiteSpace(text[index]))
             {
-                builder.Append(text[index]);
                 index++;
                 continue;
             }
@@ -155,11 +203,49 @@ public static class Urls
                 index++;
             }
 
-            var token = text[start..index].ToString();
-            builder.Append(
-                token.Contains('@', StringComparison.Ordinal) ? RedactAddress(token) : token
-            );
+            tokens.Add((start, index));
         }
+
+        var cursor = 0;
+        var tokenIndex = 0;
+        while (tokenIndex < tokens.Count)
+        {
+            var (start, end) = tokens[tokenIndex];
+            builder.Append(text[cursor..start]);
+            var token = text[start..end].ToString();
+            if (
+                !token.Contains('@', StringComparison.Ordinal)
+                && token.Contains(':', StringComparison.Ordinal)
+                && tokenIndex + 1 < tokens.Count
+            )
+            {
+                var (nextStart, nextEnd) = tokens[tokenIndex + 1];
+                var between = text[end..nextStart];
+                var next = text[nextStart..nextEnd].ToString();
+                if (
+                    between.Length > 0
+                    && !between.ContainsAny('\r', '\n')
+                    && next.Contains('@', StringComparison.Ordinal)
+                    && !TokenHasUserInfo(next)
+                )
+                {
+                    builder.Append(RedactAddress(text[start..nextEnd].ToString()));
+                    cursor = nextEnd;
+                    tokenIndex += 2;
+                    continue;
+                }
+            }
+
+            builder.Append(
+                token.Contains('@', StringComparison.Ordinal)
+                    ? RedactAddress(token)
+                    : token
+            );
+            cursor = end;
+            tokenIndex++;
+        }
+
+        builder.Append(text[cursor..]);
     }
 
     // Everything that can appear inside a URL. A quote is kept in the span:
@@ -237,7 +323,8 @@ public static class Urls
 
     private static int FindCredentialStart(string visible, int at)
     {
-        var fallback = at;
+        var fallback = -1;
+        var earliestColon = -1;
         var segmentEnd = at;
         while (true)
         {
@@ -249,24 +336,24 @@ public static class Urls
 
             if (segmentStart < segmentEnd)
             {
+                if (fallback < 0)
+                {
+                    fallback = segmentStart;
+                }
+
                 var segment = visible.AsSpan(segmentStart, segmentEnd - segmentStart);
                 if (
                     segment.Contains(':')
                     && !IsPrefixAtStart(visible, segmentStart, segmentEnd)
                 )
                 {
-                    return segmentStart;
-                }
-
-                if (fallback == at)
-                {
-                    fallback = segmentStart;
+                    earliestColon = segmentStart;
                 }
             }
 
             if (segmentStart == 0)
             {
-                return fallback;
+                break;
             }
 
             var previousEnd = segmentStart;
@@ -277,11 +364,13 @@ public static class Urls
 
             if (previousEnd == 0)
             {
-                return fallback;
+                break;
             }
 
             segmentEnd = previousEnd;
         }
+
+        return earliestColon >= 0 ? earliestColon : (fallback >= 0 ? fallback : at);
     }
 
     private static bool IsSeparator(char value) => value is '/' or '\\';
@@ -367,14 +456,32 @@ public static class Urls
         var trimmed = text.Trim();
         if (
             IsSingleHttpAddress(trimmed)
+            || StartsHttpText(trimmed)
+            || LooksLikeCredentialAddress(trimmed)
             || !trimmed.Any(char.IsWhiteSpace)
-            || (StartsHttpText(trimmed) && !HasSeparatedAddressToken(trimmed))
         )
         {
             return RedactAddress(text);
         }
 
         return RedactText(text);
+    }
+
+    private static bool LooksLikeCredentialAddress(string value)
+    {
+        if (!value.Contains('@', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (value.StartsWith("//", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var end = value.IndexOfAny([' ', '\t', '\r', '\n']);
+        var first = end < 0 ? value : value[..end];
+        return first.IndexOf(':') > 0;
     }
 
     private static bool IsLocalPath(string value)
@@ -492,8 +599,7 @@ public static class Urls
             || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
         )
         && Uri.TryCreate(value, UriKind.Absolute, out var uri)
-        && !string.IsNullOrWhiteSpace(uri.Host)
-        && !HasSeparatedAddressToken(value);
+        && !string.IsNullOrWhiteSpace(uri.Host);
 
     private static bool StartsHttpText(string value) =>
         value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
@@ -502,48 +608,6 @@ public static class Urls
         || value.StartsWith("https:/", StringComparison.OrdinalIgnoreCase)
         || value.StartsWith("http//", StringComparison.OrdinalIgnoreCase)
         || value.StartsWith("https//", StringComparison.OrdinalIgnoreCase);
-
-    private static bool HasSeparatedAddressToken(string value)
-    {
-        var index = 0;
-        var skippedFirst = false;
-        while (index < value.Length)
-        {
-            while (index < value.Length && char.IsWhiteSpace(value[index]))
-            {
-                index++;
-            }
-
-            if (index >= value.Length)
-            {
-                return false;
-            }
-
-            var start = index;
-            while (index < value.Length && !char.IsWhiteSpace(value[index]))
-            {
-                index++;
-            }
-
-            if (!skippedFirst)
-            {
-                skippedFirst = true;
-                continue;
-            }
-
-            var token = value[start..index];
-            if (
-                token.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                || token.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-                || TokenHasUserInfo(token)
-            )
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     private static bool TokenHasUserInfo(string token)
     {
@@ -564,6 +628,52 @@ public static class Urls
         return at > 0 && segment[..at].Contains(':');
     }
 
+    private static bool HasSeparatedAddress(string value)
+    {
+        var firstEnd = value.IndexOfAny([' ', '\t', '\r', '\n']);
+        if (firstEnd < 0 || value.AsSpan(0, firstEnd).ContainsAny('?', '#'))
+        {
+            return false;
+        }
+
+        var first = value.AsSpan(0, firstEnd);
+        var index = firstEnd;
+        while (index < value.Length)
+        {
+            while (index < value.Length && char.IsWhiteSpace(value[index]))
+            {
+                index++;
+            }
+
+            if (index >= value.Length)
+            {
+                return false;
+            }
+
+            var start = index;
+            while (index < value.Length && !char.IsWhiteSpace(value[index]))
+            {
+                index++;
+            }
+
+            var token = value[start..index];
+            if (
+                token.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || token.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                || (
+                    first.Contains('@')
+                    && token.StartsWith('/')
+                    && TokenHasUserInfo(token)
+                )
+            )
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static bool TryRedactHttp(string value, out string redacted)
     {
         if (
@@ -571,7 +681,7 @@ public static class Urls
             && Uri.TryCreate(value, UriKind.Absolute, out var uri)
         )
         {
-            redacted = Redact(uri);
+            redacted = HasSeparatedAddress(value) ? RedactText(value) : Redact(uri);
             return true;
         }
 
