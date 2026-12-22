@@ -232,6 +232,33 @@ public static class ConfigWriter
             );
         }
 
+        if (appended.Count > 0)
+        {
+            var joined = string.Join(newline, appended);
+            if (document.RootBraced)
+            {
+                var before = original[..document.RootClose];
+                var lead =
+                    before.Length > 0 && !before.EndsWith('\n') ? newline : "";
+                replacements.Add(
+                    (
+                        document.RootClose,
+                        document.RootClose,
+                        lead + joined + newline
+                    )
+                );
+            }
+            else
+            {
+                var hadTrailingNewline = original.Length > 0 && original.EndsWith('\n');
+                var tail = joined + (hadTrailingNewline ? newline : "");
+                var insertion = original.Length == 0
+                    ? tail
+                    : (hadTrailingNewline ? "" : newline) + tail;
+                replacements.Add((original.Length, original.Length, insertion));
+            }
+        }
+
         var output = original;
         foreach (
             var replacement in replacements
@@ -246,37 +273,6 @@ public static class ConfigWriter
 
             output =
                 output[..replacement.Start] + replacement.Text + output[replacement.End..];
-        }
-
-        if (appended.Count > 0)
-        {
-            var joined = string.Join(newline, appended);
-            if (document.RootBraced)
-            {
-                var before = output[..document.RootClose];
-                var lead =
-                    before.Length > 0 && !before.EndsWith('\n') ? newline : "";
-                output =
-                    before
-                    + lead
-                    + joined
-                    + newline
-                    + output[document.RootClose..];
-            }
-            else
-            {
-                var hadTrailingNewline = output.Length > 0 && output.EndsWith('\n');
-                if (output.Length > 0 && !hadTrailingNewline)
-                {
-                    output += newline;
-                }
-
-                output += joined;
-                if (hadTrailingNewline)
-                {
-                    output += newline;
-                }
-            }
         }
 
         return output;

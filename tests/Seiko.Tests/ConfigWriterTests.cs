@@ -258,6 +258,56 @@ sei = []
     }
 
     [Fact]
+    public void WriteSpecs_ReplacesAndAppendsInsideRootBracedObjectAtChangedLengths()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """{schemaVersion=2,sources=[{id=x,index=x}],sei=[]}"""
+        );
+
+        ConfigWriter.WriteSpecs(
+            fixture.Root,
+            "sei",
+            [new SeiSpec { Name = "hello", Version = "[1.0.0]" }]
+        );
+
+        var added = ConfigLoader.Load(fixture.Root);
+        var spec = Assert.Single(added.Sei);
+        Assert.Equal("hello", spec.Name);
+        Assert.Equal("[1.0.0]", spec.Version);
+        Assert.Empty(added.Origin);
+
+        File.WriteAllText(
+            path,
+            """
+            {
+              schemaVersion=2,
+              sources=[{id=x,index=x}],
+              sei=[{
+                name="old",
+                version="1.2.3",
+                note="abcdefghijklmnopqrstuvwxyz"
+              }]
+            }
+            """
+        );
+
+        ConfigWriter.WriteSpecs(
+            fixture.Root,
+            "sei",
+            [new SeiSpec { Name = "new", Version = "1.0.0" }]
+        );
+
+        var shortened = ConfigLoader.Load(fixture.Root);
+        var replaced = Assert.Single(shortened.Sei);
+        Assert.Equal("new", replaced.Name);
+        Assert.Equal("1.0.0", replaced.Version);
+        Assert.Empty(shortened.Origin);
+    }
+
+    [Fact]
     public void WriteDeclarations_AcceptsEmptySelectorRidWrittenAsWildcard()
     {
         using var fixture = new Fixture();
