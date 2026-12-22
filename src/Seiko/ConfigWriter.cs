@@ -75,24 +75,116 @@ public static class ConfigWriter
             rawById[oldSource.Id] = i < oldAligned.Effective.Count ? oldAligned.Effective[i] : null;
         }
 
-        var declarationSpelling = ChooseDeclarationSpelling(doc, rawMap);
-        var objectShape = rawMap.DeclarationObjectShapes.TryGetValue(
-            declarationSpelling,
-            out var spellingShape
-        )
-            ? spellingShape
-            : rawMap.IsObjectShape;
-        var block = BuildSourcesBlock(
-            sources,
-            oldConfig.Sources,
-            oldById,
-            rawById,
-            oldKeyById,
-            rawMap,
-            declarationSpelling,
-            oldAligned,
-            objectShape
-        );
+        var substitutionPaths = HoconSourceText
+            .SubstitutionPaths(doc)
+            .Where(path =>
+                path.Count > 0
+                && rawMap.DeclarationSpellings.Contains(path[0], StringComparer.Ordinal)
+            )
+            .ToList();
+        var referencedSpellings = substitutionPaths
+            .Select(path => path[0])
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var candidateSpellings = new List<string>();
+        if (referencedSpellings.Count == 1)
+        {
+            candidateSpellings.Add(referencedSpellings[0]);
+        }
+
+        foreach (var spelling in rawMap.DeclarationSpellings)
+        {
+            if (!candidateSpellings.Contains(spelling, StringComparer.Ordinal))
+            {
+                candidateSpellings.Add(spelling);
+            }
+        }
+
+        if (candidateSpellings.Count == 0)
+        {
+            candidateSpellings.Add(rawMap.DeclarationSpelling);
+        }
+
+        string? declarationSpelling = null;
+        var objectShape = false;
+        string? block = null;
+        var failures = new List<string>();
+        foreach (var spelling in candidateSpellings)
+        {
+            var shape = rawMap.DeclarationObjectShapes.TryGetValue(
+                spelling,
+                out var spellingShape
+            )
+                ? spellingShape
+                : rawMap.IsObjectShape;
+            var candidate = BuildSourcesBlock(
+                sources,
+                oldConfig.Sources,
+                oldById,
+                rawById,
+                oldKeyById,
+                rawMap,
+                spelling,
+                oldAligned,
+                shape
+            );
+            HoconDocument candidateDocument;
+            try
+            {
+                candidateDocument = HoconText.ParseDocument(candidate);
+            }
+            catch (Exception ex) when (ex is FormatException or ArgumentException)
+            {
+                failures.Add(
+                    $"source container '{spelling}' produced invalid HOCON: {ex.Message}"
+                );
+                continue;
+            }
+
+            IReadOnlyList<string>? changedPath = null;
+            foreach (var path in substitutionPaths)
+            {
+                if (
+                    HoconSourceText.PathExists(doc, path)
+                    != HoconSourceText.PathExists(candidateDocument, path)
+                )
+                {
+                    changedPath = path;
+                    break;
+                }
+            }
+
+            if (changedPath is null)
+            {
+                declarationSpelling = spelling;
+                objectShape = shape;
+                block = candidate;
+                break;
+            }
+
+            failures.Add(
+                $"reference '{string.Join(".", changedPath)}' would change reachability under '{spelling}'"
+            );
+        }
+
+        if (declarationSpelling is null || block is null)
+        {
+            if (referencedSpellings.Count > 1)
+            {
+                throw UnsafeLayout(
+                    "sources",
+                    $"declarations reference multiple source containers: {string.Join(", ", referencedSpellings.OrderBy(item => item, StringComparer.Ordinal))}"
+                );
+            }
+
+            throw UnsafeLayout(
+                "sources",
+                failures.Count > 0
+                    ? failures[0]
+                    : "no source declaration layout preserves existing references"
+            );
+        }
+
         SectionEdit[] edits = [new("sources", block)];
         WriteConfig(
             config,
@@ -116,7 +208,9 @@ public static class ConfigWriter
                     oldById,
                     sources,
                     declarationSpelling,
-                    objectShape
+                    objectShape,
+                    doc,
+                    afterDoc
                 );
             }
         );
@@ -194,76 +288,6 @@ public static class ConfigWriter
         }
 
         return new AlignedRawSources(effective, unmaterialized, false);
-    }
-
-    private static string ChooseDeclarationSpelling(
-        HoconDocument document,
-        HoconRawSourceMap map
-    )
-    {
-        if (map.DeclarationSpellings.Count <= 1)
-        {
-            return map.DeclarationSpelling;
-        }
-
-        var referenced = new HashSet<string>(StringComparer.Ordinal);
-        var text = document.Text;
-        var index = 0;
-        while (index < text.Length - 2)
-        {
-            var start = text.IndexOf("${", index, StringComparison.Ordinal);
-            if (start < 0)
-            {
-                break;
-            }
-
-            var close = text.IndexOf('}', start + 2);
-            if (close < 0)
-            {
-                break;
-            }
-
-            var inner = text[(start + 2)..close].Trim();
-            if (inner.StartsWith('?'))
-            {
-                inner = inner[1..].Trim();
-            }
-
-            if (
-                inner.Length > 0
-                && HoconPath.TryParse(inner, out var path)
-            )
-            {
-                var segments = path.ToList();
-                if (
-                    segments.Count > 0
-                    && map.DeclarationSpellings.Contains(
-                        segments[0],
-                        StringComparer.Ordinal
-                    )
-                )
-                {
-                    referenced.Add(segments[0]);
-                }
-            }
-
-            index = close + 1;
-        }
-
-        if (referenced.Count == 1)
-        {
-            return referenced.Single();
-        }
-
-        if (referenced.Count > 1)
-        {
-            throw UnsafeLayout(
-                "sources",
-                $"declarations reference multiple source containers: {string.Join(", ", referenced.OrderBy(item => item, StringComparer.Ordinal))}"
-            );
-        }
-
-        return map.DeclarationSpelling;
     }
 
     public static void WriteRid(string root, string? rid)
@@ -945,6 +969,7 @@ public static class ConfigWriter
                 sources,
                 oldSources,
                 oldById,
+                rawById,
                 rawMap,
                 declaration,
                 objectShape
@@ -982,6 +1007,7 @@ public static class ConfigWriter
         IReadOnlyList<SourceConfig> sources,
         IReadOnlyList<SourceConfig> oldSources,
         IReadOnlyDictionary<string, SourceConfig> oldById,
+        IReadOnlyDictionary<string, HoconRawSourceEntry?> rawById,
         HoconRawSourceMap rawMap,
         string declaration,
         bool objectShape
@@ -992,9 +1018,33 @@ public static class ConfigWriter
             return null;
         }
 
+        var oldIds = oldById.Keys.ToHashSet(StringComparer.Ordinal);
+        var removed = new List<(string Id, string Key)>();
+        foreach (var oldSource in oldSources)
+        {
+            if (sources.Any(source => string.Equals(source.Id, oldSource.Id, StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            if (
+                !rawById.TryGetValue(oldSource.Id, out var rawEntry)
+                || rawEntry is null
+            )
+            {
+                throw UnsafeLayout(
+                    "sources",
+                    $"source '{oldSource.Id}' has no matching raw declaration"
+                );
+            }
+
+            removed.Add((oldSource.Id, rawEntry.Key));
+        }
+
         if (
             oldSources.Any(oldSource =>
-                !sources.Any(source =>
+                sources.Any(source => string.Equals(source.Id, oldSource.Id, StringComparison.Ordinal))
+                && !sources.Any(source =>
                     string.Equals(source.Id, oldSource.Id, StringComparison.Ordinal)
                     && SourceCoreEqual(oldSource, source)
                 )
@@ -1004,8 +1054,52 @@ public static class ConfigWriter
             return null;
         }
 
+        if (removed.Count > 0)
+        {
+            if (
+                objectShape
+                && HoconSourceText.TryGetWholeSubstitution(expression, out var substitution)
+            )
+            {
+                return BuildProjectedWholeSubstitutionBlock(
+                    sources,
+                    oldById,
+                    rawById,
+                    rawMap,
+                    declaration,
+                    substitution
+                );
+            }
+
+            if (
+                !HoconSourceText.TryRemoveSourcesFromWholeExpression(
+                    expression,
+                    removed,
+                    objectShape,
+                    rawMap.Document,
+                    out var rewritten,
+                    out var reason
+                )
+            )
+            {
+                if (!objectShape)
+                {
+                    return null;
+                }
+
+                throw UnsafeLayout("sources", reason);
+            }
+
+            expression = rewritten;
+        }
+
+        var retainedOld = oldSources
+            .Where(oldSource =>
+                sources.Any(source => string.Equals(source.Id, oldSource.Id, StringComparison.Ordinal))
+            )
+            .ToList();
         var nextPosition = 0;
-        foreach (var oldSource in oldSources)
+        foreach (var oldSource in retainedOld)
         {
             var found = -1;
             for (var i = nextPosition; i < sources.Count; i++)
@@ -1025,7 +1119,7 @@ public static class ConfigWriter
             nextPosition = found + 1;
         }
 
-        var added = sources.Where(source => !oldById.ContainsKey(source.Id)).ToList();
+        var added = sources.Where(source => !oldIds.Contains(source.Id)).ToList();
         if (added.Count == 0)
         {
             return $"{declaration} = {expression}";
@@ -1056,7 +1150,75 @@ public static class ConfigWriter
         var items = added
             .Select(source => RenderFieldsObject(NewFields(source), "    ", "  "))
             .ToList();
+        if (
+            HoconSourceText.TryAppendArrayItemsToWholeExpression(
+                expression,
+                items,
+                out var insertedExpression
+            )
+        )
+        {
+            return $"{declaration} = {insertedExpression}";
+        }
+
         return $"{declaration} = {expression} [{string.Join(", ", items)}]";
+    }
+
+    private static string BuildProjectedWholeSubstitutionBlock(
+        IReadOnlyList<SourceConfig> sources,
+        IReadOnlyDictionary<string, SourceConfig> oldById,
+        IReadOnlyDictionary<string, HoconRawSourceEntry?> rawById,
+        HoconRawSourceMap rawMap,
+        string declaration,
+        string substitution
+    )
+    {
+        var used = new HashSet<string>(
+            rawMap.Entries.Keys,
+            StringComparer.OrdinalIgnoreCase
+        );
+        var previousKey = rawMap.Entries.Keys
+            .OrderBy(key => key, Comparer<string>.Create(HoconConfig.CompareKeys))
+            .LastOrDefault();
+        var lines = new List<string> { $"{declaration} = {{" };
+        for (var i = 0; i < sources.Count; i++)
+        {
+            var source = sources[i];
+            string key;
+            string value;
+            if (
+                oldById.ContainsKey(source.Id)
+                && rawById.TryGetValue(source.Id, out var raw)
+                && raw is not null
+            )
+            {
+                key = raw.Key;
+                used.Add(key);
+                var inner = substitution[..^1];
+                value = $"{inner}.{HoconConfig.FormatKey(key)}}}";
+            }
+            else
+            {
+                key = UniqueObjectKey(source.Id, used, previousKey);
+                value = RenderFieldsObject(NewFields(source), "    ", "  ");
+            }
+
+            if (
+                previousKey is null
+                || HoconConfig.CompareKeys(key, previousKey) > 0
+            )
+            {
+                previousKey = key;
+            }
+
+            var comma = i + 1 < sources.Count ? "," : "";
+            lines.Add(
+                $"  {HoconConfig.FormatKey(key)} = {value}{comma}"
+            );
+        }
+
+        lines.Add("}");
+        return string.Join("\n", lines);
     }
 
     private static string BuildArraySourcesBlock(
@@ -1548,7 +1710,9 @@ public static class ConfigWriter
         IReadOnlyDictionary<string, SourceConfig> oldById,
         IReadOnlyList<SourceConfig> desired,
         string declarationSpelling,
-        bool objectShape
+        bool objectShape,
+        HoconDocument beforeDoc,
+        HoconDocument afterDoc
     )
     {
         var beforeAligned = AlignRawSources(beforeMap, beforeConfig.Sources, beforeRaw);
@@ -1598,10 +1762,68 @@ public static class ConfigWriter
 
         if (beforeMap.WholeExpression is { } beforeExpression)
         {
+            var dependencies = HoconSourceText
+                .TopLevelSubstitutions(beforeExpression);
+            foreach (var dependency in dependencies)
+            {
+                var preserved =
+                    afterMap.WholeExpression is { } afterExpression
+                    && HoconSourceText
+                        .TopLevelSubstitutions(afterExpression)
+                        .Contains(dependency, StringComparer.Ordinal);
+                if (
+                    !preserved
+                    && HoconSourceText.TryParseSubstitutionPath(
+                        dependency,
+                        out var dependencyPath
+                    )
+                )
+                {
+                    preserved = afterMap.Entries.Values.Any(entry =>
+                        entry.Parts.Any(part =>
+                            part is HoconRawExpressionPart expressionPart
+                            && HoconSourceText.TryParseSubstitutionPath(
+                                expressionPart.RawText,
+                                out var path
+                            )
+                            && path.Count >= dependencyPath.Count
+                            && path.Take(dependencyPath.Count)
+                                .SequenceEqual(
+                                    dependencyPath,
+                                    StringComparer.Ordinal
+                                )
+                        )
+                    );
+                }
+
+                if (
+                    !preserved
+                    && beforeMap.WholeExpression is { } whole
+                    && HoconSourceText.TryGetWholeSubstitution(whole, out _)
+                    && !objectShape
+                    && afterMap.WholeExpression is null
+                )
+                {
+                    // Array substitutions cannot be indexed through HOCON
+                    // paths; rebuilding their literal entries keeps the source
+                    // field expressions intact.
+                    preserved = true;
+                }
+
+                if (!preserved)
+                {
+                    throw UnsafeLayout(
+                        "sources",
+                        $"whole source expression dependency '{dependency}' was lost"
+                    );
+                }
+            }
+
             if (
-                beforeExpression.Trim().Length > 0
-                && afterMap.WholeExpression is { } afterExpression
-                && !afterExpression.Contains(
+                dependencies.Count == 0
+                && beforeExpression.Trim().Length > 0
+                && afterMap.WholeExpression is { } afterExpressionText
+                && !afterExpressionText.Contains(
                     beforeExpression.Trim(),
                     StringComparison.Ordinal
                 )
@@ -1703,6 +1925,11 @@ public static class ConfigWriter
                     RawEntrySyntax(afterEntry),
                     StringComparison.Ordinal
                 )
+                && !IsPreservedWholeSubstitutionReference(
+                    beforeMap,
+                    beforeEntry,
+                    afterEntry
+                )
             )
             {
                 throw UnsafeLayout(
@@ -1766,6 +1993,69 @@ public static class ConfigWriter
                 $"source declaration '{declarationSpelling}' is no longer reachable"
             );
         }
+
+        var beforePaths = HoconSourceText
+            .SubstitutionPaths(beforeDoc)
+            .Where(path =>
+                path.Count > 0
+                && beforeMap.DeclarationSpellings.Contains(path[0], StringComparer.Ordinal)
+            )
+            .ToList();
+        foreach (var path in beforePaths)
+        {
+            if (
+                HoconSourceText.PathExists(beforeDoc, path)
+                != HoconSourceText.PathExists(afterDoc, path)
+            )
+            {
+                throw UnsafeLayout(
+                    "sources",
+                    $"reference '{string.Join(".", path)}' changed reachability after write"
+                );
+            }
+        }
+    }
+
+    private static bool IsPreservedWholeSubstitutionReference(
+        HoconRawSourceMap beforeMap,
+        HoconRawSourceEntry beforeEntry,
+        HoconRawSourceEntry afterEntry
+    )
+    {
+        if (
+            beforeMap.WholeExpression is null
+            || afterEntry.Parts.Count != 1
+            || afterEntry.Parts[0] is not HoconRawExpressionPart afterExpression
+            || !HoconSourceText.TryParseSubstitutionPath(
+                afterExpression.RawText,
+                out var afterPath
+            )
+        )
+        {
+            return false;
+        }
+
+        foreach (
+            var dependency in HoconSourceText.TopLevelSubstitutions(
+                beforeMap.WholeExpression
+            )
+        )
+        {
+            if (
+                HoconSourceText.TryParseSubstitutionPath(
+                    dependency,
+                    out var dependencyPath
+                )
+                && afterPath.Count >= dependencyPath.Count
+                && afterPath.Take(dependencyPath.Count)
+                    .SequenceEqual(dependencyPath, StringComparer.Ordinal)
+            )
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool RawSourceFieldsEqual(
