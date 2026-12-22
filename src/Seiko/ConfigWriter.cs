@@ -18,7 +18,13 @@ public static class ConfigWriter
         "priority",
     };
 
-    private sealed record ConfigText(string Path, string Original, HoconRoot Parsed, bool HasBom);
+    private sealed record ConfigText(
+        string Path,
+        string Original,
+        HoconRoot Parsed,
+        HoconDocument Document,
+        bool HasBom
+    );
 
     private sealed record SectionEdit(string Name, string? Block);
 
@@ -66,7 +72,7 @@ public static class ConfigWriter
     public static void WriteSources(string root, IReadOnlyList<SourceConfig> sources)
     {
         var config = ReadConfig(root);
-        var doc = ParseDocument(config.Original);
+        var doc = config.Document;
         var rawMap = HoconSourceText.Read(doc);
         var oldConfig = ConfigLoader.LoadParsed(config.Parsed, config.Path, requireSources: false);
         var oldRawSources = ConfigLoader.ReadRawSources(config.Parsed);
@@ -134,15 +140,29 @@ public static class ConfigWriter
         var bytes = File.ReadAllBytes(path);
         var hasBom =
             bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
-        var text = File.ReadAllText(path);
+        string text;
+        using (
+            var reader = new StreamReader(
+                new MemoryStream(bytes),
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+                detectEncodingFromByteOrderMarks: true
+            )
+        )
+        {
+            text = reader.ReadToEnd();
+        }
+
+        HoconRoot parsed;
         try
         {
-            return new ConfigText(path, text, HoconConfig.Parse(text), hasBom);
+            parsed = HoconConfig.Parse(text);
         }
         catch (Exception ex)
         {
             throw new SeikoException($"cannot parse {path}: {ex.Message}", "config", ex);
         }
+
+        return new ConfigText(path, text, parsed, ParseDocument(text), hasBom);
     }
 
     private static HoconDocument ParseDocument(string original)
@@ -167,7 +187,7 @@ public static class ConfigWriter
         Action<SeikoConfig> verify
     )
     {
-        var output = RenderEdited(config.Original, edits);
+        var output = RenderEdited(config, edits);
         EnsureSafeEdit(config, output, edits, verify);
         WriteText(config.Path, output, config.HasBom);
     }
@@ -176,11 +196,12 @@ public static class ConfigWriter
     // text. Every other declaration, comment, substitution, environment
     // reference and layout detail stays as the user wrote it.
     private static string RenderEdited(
-        string original,
+        ConfigText config,
         IReadOnlyList<SectionEdit> edits
     )
     {
-        var document = ParseDocument(original);
+        var original = config.Original;
+        var document = config.Document;
         var newline = original.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         var replacements = new List<(int Start, int End, string Text)>();
         var appended = new List<string>();
@@ -348,7 +369,7 @@ public static class ConfigWriter
             );
         }
 
-        var beforeDoc = ParseDocument(config.Original);
+        var beforeDoc = config.Document;
         var afterDoc = ParseDocument(edited);
         var editNames = edits.Select(edit => edit.Name).ToList();
         foreach (var edit in edits)
