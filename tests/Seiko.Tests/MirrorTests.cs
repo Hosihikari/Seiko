@@ -3195,6 +3195,34 @@ public sealed class MirrorTests
         Assert.Equal("win-x64", ConfigLoader.Load(fixture.Root).Rid);
     }
 
+    [Theory]
+    [InlineData(",")]
+    [InlineData(", ")]
+    [InlineData(",\r\n")]
+    public void SourceOperations_HandleConsecutiveInlineDottedDeclarationsAtEnd(
+        string separator
+    )
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var content =
+            $"schemaVersion=2{separator}sources=[{{id=x,index=x}}]"
+            + $"{separator}Sources.1.id=y{separator}Sources.1.index=y";
+        File.WriteAllText(path, content);
+
+        var client = new SeikoClient();
+        client.SourceAdd(fixture.Root, "zed", "http://127.0.0.1/zed");
+        Assert.Equal(
+            ["x", "y", "zed"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+        client.SourceRemove(fixture.Root, "y");
+        Assert.Equal(
+            ["x", "zed"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
     [Fact]
     public void SourceAdd_PreservesTightAppendKeyNameSemantics()
     {
@@ -4348,6 +4376,223 @@ public sealed class MirrorTests
         var row = JsonNode.Parse(ToolText(result))!.AsArray().Single()!;
         Assert.Equal("cdn.example.invalid", row["tokenHosts"]![0]!.GetValue<string>());
         Assert.DoesNotContain("PASS", File.ReadAllText(audit));
+    }
+
+    [Theory]
+    [InlineData("array-tail-add", new[] { "x", "f", "added" })]
+    [InlineData("array-front-add", new[] { "f", "x", "added" })]
+    [InlineData("array-middle-add", new[] { "x", "f", "y", "added" })]
+    [InlineData("object-add", new[] { "x", "f", "added" })]
+    [InlineData("array-tail-remove", new[] { "x", "f" })]
+    [InlineData("object-remove", new[] { "x", "f" })]
+    public void SourceOperations_PreserveUnmaterializedOptionalEntries(
+        string scenario,
+        string[] expectedOrder
+    )
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var config = scenario switch
+        {
+            "array-tail-add" =>
+                """
+                schemaVersion = 2
+                sources = [
+                  { id = x, index = x },
+                  ${?future}
+                ]
+                sei = []
+                """,
+            "array-front-add" =>
+                """
+                schemaVersion = 2
+                sources = [
+                  ${?future},
+                  { id = x, index = x }
+                ]
+                sei = []
+                """,
+            "array-middle-add" =>
+                """
+                schemaVersion = 2
+                sources = [
+                  { id = x, index = x },
+                  ${?future},
+                  { id = y, index = y }
+                ]
+                sei = []
+                """,
+            "object-add" =>
+                """
+                schemaVersion = 2
+                sources = {
+                  one = { id = x, index = x }
+                  two = ${?future}
+                }
+                sei = []
+                """,
+            "array-tail-remove" =>
+                """
+                schemaVersion = 2
+                sources = [
+                  { id = x, index = x },
+                  { id = y, index = y },
+                  ${?future}
+                ]
+                sei = []
+                """,
+            _ =>
+                """
+                schemaVersion = 2
+                sources = {
+                  one = { id = x, index = x }
+                  two = { id = y, index = y }
+                  three = ${?future}
+                }
+                sei = []
+                """,
+        };
+        File.WriteAllText(path, config);
+        var client = new SeikoClient();
+
+        if (scenario.EndsWith("-add", StringComparison.Ordinal))
+        {
+            client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+        }
+        else
+        {
+            client.SourceRemove(fixture.Root, "y");
+        }
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("${?future}", text);
+        File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
+
+        var reloaded = client.ListSources(fixture.Root);
+        Assert.Equal(
+            expectedOrder,
+            reloaded.Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesMixedCaseContainerFutureReferences()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_FUTURE_REF_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, null);
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                sources = {
+                  one = { id = x, index = x }
+                }
+                Sources = {
+                  two = {
+                    id = y
+                    index = y
+                    version = ${?{{variable}}}
+                  }
+                }
+                sei = [
+                  { name = p, version = ${?Sources.two.version} }
+                ]
+                """
+            );
+
+            new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+            Environment.SetEnvironmentVariable(variable, "1.2");
+            var config = ConfigLoader.Load(fixture.Root);
+
+            Assert.Equal(["x", "y", "added"], config.Sources.Select(source => source.Id).ToArray());
+            Assert.Equal("1.2", Assert.Single(config.Sei).Version);
+            Assert.Contains("Sources = {", File.ReadAllText(path));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceAdd_ReportsReasonWhenTopLevelFieldChanges()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = [{ id = x, index = x }]
+            meta = ${sources}
+            sei = []
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y")
+        );
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("cannot safely edit sources", error.Message);
+        Assert.Contains("top-level field 'meta'", error.Message);
+    }
+
+    [Fact]
+    public void SourceAdd_ReportsReasonForMultipleReferencedSourceContainers()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = { one = { id = x, index = x } }
+            Sources = { two = { id = y, index = y } }
+            a = ${?sources.one.id}
+            b = ${?Sources.two.id}
+            sei = []
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y")
+        );
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("cannot safely edit sources", error.Message);
+        Assert.Contains("multiple source containers", error.Message);
+    }
+
+    [Fact]
+    public void SourceRemove_KeepsTrailingCommentOnConcatenatedObjectExpression()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            base = {
+              one = { id = x, index = x }
+            }
+            sources = ${base} {
+              two = { id = y, index = y }
+              # tail
+            }
+            sei = []
+            """
+        );
+
+        new SeikoClient().SourceRemove(fixture.Root, "y");
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("# tail", text);
+        Assert.Equal("x", Assert.Single(new SeikoClient().ListSources(fixture.Root)).Id);
     }
 
     private static void AssertSameSources(

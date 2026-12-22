@@ -63,6 +63,7 @@ internal sealed class HoconRawSourceEntry
     public List<HoconRawPart> Parts { get; } = [];
     public List<string> LeadingComments { get; } = [];
     public string? TrailingComment { get; set; }
+    public bool Unmaterialized { get; set; }
 }
 
 internal sealed class HoconRawSourceMap
@@ -72,8 +73,10 @@ internal sealed class HoconRawSourceMap
     public List<string> TrailingComments { get; } = [];
     public bool IsObjectShape { get; set; }
     public string DeclarationSpelling { get; set; } = "sources";
+    public List<string> DeclarationSpellings { get; } = [];
     public string? WholeExpression { get; set; }
     public List<string> WholeObjectKeys { get; } = [];
+    public List<HoconRawSourceEntry> ArrayEntries { get; } = [];
 }
 
 // Gives the source section a syntax-preserving view. Literal objects, arrays,
@@ -216,6 +219,8 @@ internal static class HoconSourceText
             map.DeclarationSpelling = order[0];
         }
 
+        map.DeclarationSpellings.AddRange(order);
+
         var hasObject = false;
         var hasArray = false;
         var expressionCount = order.Count(spelling =>
@@ -235,7 +240,7 @@ internal static class HoconSourceText
                     break;
                 case ArrayContribution array:
                     hasArray = true;
-                    AddArrayEntries(map, array.Items);
+                    AddArrayEntries(map, array.Items, trackPhysicalOrder: true);
                     map.TrailingComments.AddRange(array.TrailingComments);
                     break;
                 case ExpressionContribution expr:
@@ -292,7 +297,63 @@ internal static class HoconSourceText
             map.IsObjectShape = hasObject && !hasArray;
         }
 
+        foreach (var entry in map.ArrayEntries)
+        {
+            entry.Unmaterialized = IsUnresolvedOptionalEntry(entry, document);
+        }
+
+        if (map.IsObjectShape && map.WholeExpression is null && parsed is not null)
+        {
+            var effectiveKeys = ConfigLoader
+                .ReadRawSources(parsed)
+                .Select(source => source.Key)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in map.Entries.Values)
+            {
+                if (
+                    !effectiveKeys.Contains(entry.Key)
+                    && IsUnresolvedOptionalEntry(entry, document)
+                )
+                {
+                    entry.Unmaterialized = true;
+                }
+            }
+        }
+
         return map;
+    }
+
+    private static bool IsUnresolvedOptionalEntry(
+        HoconRawSourceEntry entry,
+        HoconDocument document
+    )
+    {
+        if (
+            entry.Parts.Count != 1
+            || entry.Parts[0] is not HoconRawExpressionPart expression
+        )
+        {
+            return false;
+        }
+
+        var raw = expression.RawText.Trim();
+        if (
+            raw.Length < 5
+            || !raw.StartsWith("${?", StringComparison.Ordinal)
+            || !raw.EndsWith('}')
+        )
+        {
+            return false;
+        }
+
+        var inner = raw[3..^1].Trim();
+        if (inner.Length == 0 || !HoconPath.TryParse(inner, out var path))
+        {
+            return false;
+        }
+
+        var segments = path.ToList();
+        return segments.Count > 0 && ResolvePathContribution(document, segments, 0) is null;
     }
 
     private static void AddObjectEntries(
@@ -308,7 +369,8 @@ internal static class HoconSourceText
 
     private static void AddArrayEntries(
         HoconRawSourceMap map,
-        List<RawItemDefinition> items
+        List<RawItemDefinition> items,
+        bool trackPhysicalOrder = false
     )
     {
         for (var i = 0; i < items.Count; i++)
@@ -319,6 +381,10 @@ internal static class HoconSourceText
             entry.TrailingComment = item.TrailingComment;
             entry.Parts.AddRange(item.Parts);
             MergeEntry(map, entry);
+            if (trackPhysicalOrder)
+            {
+                map.ArrayEntries.Add(map.Entries.TryGetValue(entry.Key, out var merged) ? merged : entry);
+            }
         }
     }
 
@@ -368,7 +434,10 @@ internal static class HoconSourceText
             )
         )
         {
-            contribution = new ObjectContribution(definitions);
+            contribution = new ObjectContribution(
+                definitions,
+                ResolveObjectTrailingComments(member.Value, synthetic, document, 0)
+            );
             return true;
         }
 

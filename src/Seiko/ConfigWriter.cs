@@ -63,6 +63,7 @@ public static class ConfigWriter
         var rawMap = HoconSourceText.Read(doc, config.Parsed);
         var oldConfig = ConfigLoader.LoadParsed(config.Parsed, config.Path, requireSources: false);
         var oldRawSources = ConfigLoader.ReadRawSources(config.Parsed);
+        var oldAligned = AlignRawSources(rawMap, oldConfig.Sources, oldRawSources);
         var oldById = new Dictionary<string, SourceConfig>(StringComparer.Ordinal);
         var rawById = new Dictionary<string, HoconRawSourceEntry?>(StringComparer.Ordinal);
         var oldKeyById = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -71,9 +72,10 @@ public static class ConfigWriter
             var oldSource = oldConfig.Sources[i];
             oldById[oldSource.Id] = oldSource;
             oldKeyById[oldSource.Id] = oldRawSources[i].Key;
-            rawById[oldSource.Id] = rawMap.Entries.GetValueOrDefault(oldRawSources[i].Key);
+            rawById[oldSource.Id] = i < oldAligned.Effective.Count ? oldAligned.Effective[i] : null;
         }
 
+        var declarationSpelling = ChooseDeclarationSpelling(doc, rawMap);
         var block = BuildSourcesBlock(
             sources,
             oldConfig.Sources,
@@ -81,7 +83,8 @@ public static class ConfigWriter
             rawById,
             oldKeyById,
             rawMap,
-            rawMap.DeclarationSpelling
+            declarationSpelling,
+            oldAligned
         );
         SectionEdit[] edits = [new("sources", block)];
         WriteConfig(
@@ -91,7 +94,7 @@ public static class ConfigWriter
             {
                 if (!SourcesEqual(sources, after.Sources))
                 {
-                    throw UnsafeLayout("sources");
+                    throw UnsafeLayout("sources", "reloaded sources do not match the requested sources");
                 }
 
                 EnsureSourcesPreserved(
@@ -104,11 +107,155 @@ public static class ConfigWriter
                     rawMap,
                     HoconSourceText.Read(afterDoc, afterRoot),
                     oldById,
-                    oldKeyById,
-                    sources
+                    sources,
+                    declarationSpelling
                 );
             }
         );
+    }
+
+    private sealed record AlignedRawSources(
+        List<HoconRawSourceEntry?> Effective,
+        List<HoconRawSourceEntry> Unmaterialized,
+        bool UsesPhysicalArrayOrder
+    );
+
+    private static AlignedRawSources AlignRawSources(
+        HoconRawSourceMap map,
+        IReadOnlyList<SourceConfig> sources,
+        IReadOnlyList<ConfigLoader.RawSource> rawSources
+    )
+    {
+        if (
+            map.WholeExpression is null
+            && !map.IsObjectShape
+            && map.ArrayEntries.Count > 0
+        )
+        {
+            var materialized = map.ArrayEntries
+                .Where(entry => !entry.Unmaterialized)
+                .ToList();
+            if (materialized.Count == sources.Count)
+            {
+                return new AlignedRawSources(
+                    materialized.Cast<HoconRawSourceEntry?>().ToList(),
+                    map.ArrayEntries.Where(entry => entry.Unmaterialized).ToList(),
+                    true
+                );
+            }
+        }
+
+        var effective = new List<HoconRawSourceEntry?>(sources.Count);
+        for (var i = 0; i < sources.Count; i++)
+        {
+            HoconRawSourceEntry? entry = null;
+            if (
+                i < rawSources.Count
+                && map.Entries.TryGetValue(rawSources[i].Key, out var found)
+            )
+            {
+                entry = found;
+            }
+
+            effective.Add(entry);
+        }
+
+        var unmaterialized = new List<HoconRawSourceEntry>();
+        foreach (var entry in map.ArrayEntries)
+        {
+            if (
+                entry.Unmaterialized
+                && !effective.Any(item => ReferenceEquals(item, entry))
+                && !unmaterialized.Any(item => ReferenceEquals(item, entry))
+            )
+            {
+                unmaterialized.Add(entry);
+            }
+        }
+
+        foreach (var entry in map.Entries.Values)
+        {
+            if (
+                entry.Unmaterialized
+                && !effective.Any(item => ReferenceEquals(item, entry))
+                && !unmaterialized.Any(item => ReferenceEquals(item, entry))
+            )
+            {
+                unmaterialized.Add(entry);
+            }
+        }
+
+        return new AlignedRawSources(effective, unmaterialized, false);
+    }
+
+    private static string ChooseDeclarationSpelling(
+        HoconDocument document,
+        HoconRawSourceMap map
+    )
+    {
+        if (map.DeclarationSpellings.Count <= 1)
+        {
+            return map.DeclarationSpelling;
+        }
+
+        var referenced = new HashSet<string>(StringComparer.Ordinal);
+        var text = document.Text;
+        var index = 0;
+        while (index < text.Length - 2)
+        {
+            var start = text.IndexOf("${", index, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                break;
+            }
+
+            var close = text.IndexOf('}', start + 2);
+            if (close < 0)
+            {
+                break;
+            }
+
+            var inner = text[(start + 2)..close].Trim();
+            if (inner.StartsWith('?'))
+            {
+                inner = inner[1..].Trim();
+            }
+
+            if (
+                inner.Length > 0
+                && HoconPath.TryParse(inner, out var path)
+            )
+            {
+                var segments = path.ToList();
+                if (
+                    segments.Count > 0
+                    && map.DeclarationSpellings.Contains(
+                        segments[0],
+                        StringComparer.Ordinal
+                    )
+                )
+                {
+                    referenced.Add(segments[0]);
+                }
+            }
+
+            index = close + 1;
+        }
+
+        if (referenced.Count == 1)
+        {
+            return referenced.Single();
+        }
+
+        if (referenced.Count > 1)
+        {
+            throw UnsafeLayout(
+                "sources",
+                $"declarations reference multiple source containers: {string.Join(", ", referenced.OrderBy(item => item, StringComparer.Ordinal))}"
+            );
+        }
+
+        return map.DeclarationSpelling;
     }
 
     public static void WriteRid(string root, string? rid)
@@ -416,7 +563,10 @@ public static class ConfigWriter
             {
                 if (actual.Count != 0)
                 {
-                    throw UnsafeLayout(edit.Name);
+                    throw UnsafeLayout(
+                        edit.Name,
+                        $"declaration '{edit.Name}' was not removed"
+                    );
                 }
 
                 continue;
@@ -431,7 +581,10 @@ public static class ConfigWriter
                 )
             )
             {
-                throw UnsafeLayout(edit.Name);
+                throw UnsafeLayout(
+                    edit.Name,
+                    $"declaration '{edit.Name}' was not written as expected"
+                );
             }
         }
 
@@ -458,7 +611,10 @@ public static class ConfigWriter
             .ToList();
         if (!beforeRaw.SequenceEqual(afterRaw))
         {
-            throw UnsafeLayout(editNames[0]);
+            throw UnsafeLayout(
+                editNames[0],
+                "an unedited top-level declaration changed"
+            );
         }
 
         SeikoConfig reloaded;
@@ -484,8 +640,13 @@ public static class ConfigWriter
     private static string NormalizeNewlines(string text) =>
         text.Replace("\r\n", "\n", StringComparison.Ordinal);
 
-    private static SeikoException UnsafeLayout(string key) =>
-        new($"cannot safely edit {key} in seiko.conf", "config");
+    private static SeikoException UnsafeLayout(string key, string? detail = null) =>
+        new(
+            string.IsNullOrEmpty(detail)
+                ? $"cannot safely edit {key} in seiko.conf"
+                : $"cannot safely edit {key} in seiko.conf: {detail}",
+            "config"
+        );
 
     private static void WriteText(string path, string output, bool hasBom)
     {
@@ -760,11 +921,12 @@ public static class ConfigWriter
         IReadOnlyDictionary<string, HoconRawSourceEntry?> rawById,
         IReadOnlyDictionary<string, string> oldKeyById,
         HoconRawSourceMap rawMap,
-        string declarationName
+        string declarationName,
+        AlignedRawSources aligned
     )
     {
         var declaration = HoconConfig.FormatKey(declarationName);
-        if (sources.Count == 0)
+        if (sources.Count == 0 && aligned.Unmaterialized.Count == 0)
         {
             return $"{declaration} = []";
         }
@@ -790,7 +952,8 @@ public static class ConfigWriter
                 oldById,
                 rawById,
                 oldKeyById,
-                rawMap.TrailingComments,
+                rawMap,
+                aligned.Unmaterialized,
                 declaration
             );
         }
@@ -799,7 +962,8 @@ public static class ConfigWriter
             sources,
             oldById,
             rawById,
-            rawMap.TrailingComments,
+            rawMap,
+            aligned,
             declaration
         );
     }
@@ -888,15 +1052,82 @@ public static class ConfigWriter
         IReadOnlyList<SourceConfig> sources,
         IReadOnlyDictionary<string, SourceConfig> oldById,
         IReadOnlyDictionary<string, HoconRawSourceEntry?> rawById,
-        IReadOnlyList<string> trailingComments,
+        HoconRawSourceMap rawMap,
+        AlignedRawSources aligned,
         string declaration
     )
     {
-        var lines = new List<string> { $"{declaration} = [" };
+        var desiredById = sources.ToDictionary(source => source.Id, StringComparer.Ordinal);
+        var rawToId = new List<(HoconRawSourceEntry Entry, string Id)>();
+        foreach (var pair in rawById)
+        {
+            if (pair.Value is not null)
+            {
+                rawToId.Add((pair.Value, pair.Key));
+            }
+        }
+
+        var tokens = new List<(SourceConfig? Source, HoconRawSourceEntry? Raw)>();
+        var emitted = new HashSet<string>(StringComparer.Ordinal);
+        if (aligned.UsesPhysicalArrayOrder)
+        {
+            foreach (var raw in rawMap.ArrayEntries)
+            {
+                if (raw.Unmaterialized)
+                {
+                    tokens.Add((null, raw));
+                    continue;
+                }
+
+                var match = rawToId.FirstOrDefault(item =>
+                    ReferenceEquals(item.Entry, raw)
+                );
+                if (match.Id is null || !desiredById.TryGetValue(match.Id, out var source))
+                {
+                    continue;
+                }
+
+                if (emitted.Add(source.Id))
+                {
+                    tokens.Add((source, raw));
+                }
+            }
+        }
+
         foreach (var source in sources)
         {
+            if (emitted.Add(source.Id))
+            {
+                rawById.TryGetValue(source.Id, out var raw);
+                tokens.Add((source, raw));
+            }
+        }
+
+        var lines = new List<string> { $"{declaration} = [" };
+        foreach (var (source, raw) in tokens)
+        {
+            if (source is null)
+            {
+                if (raw is null)
+                {
+                    continue;
+                }
+
+                foreach (var comment in raw.LeadingComments)
+                {
+                    lines.Add($"  {comment.Trim()}");
+                }
+
+                var rawValue = RenderParts(raw.Parts, "    ", "  ");
+                var rawTrailing =
+                    raw.TrailingComment is { } rawTrailingText
+                        ? $" {rawTrailingText.Trim()}"
+                        : "";
+                lines.Add($"  {rawValue},{rawTrailing}");
+                continue;
+            }
+
             oldById.TryGetValue(source.Id, out var old);
-            rawById.TryGetValue(source.Id, out var raw);
             if (raw is not null)
             {
                 foreach (var comment in raw.LeadingComments)
@@ -914,7 +1145,7 @@ public static class ConfigWriter
             lines.Add($"  {value},{trailing}");
         }
 
-        foreach (var comment in trailingComments)
+        foreach (var comment in rawMap.TrailingComments)
         {
             lines.Add($"  {comment.Trim()}");
         }
@@ -928,12 +1159,16 @@ public static class ConfigWriter
         IReadOnlyDictionary<string, SourceConfig> oldById,
         IReadOnlyDictionary<string, HoconRawSourceEntry?> rawById,
         IReadOnlyDictionary<string, string> oldKeyById,
-        IReadOnlyList<string> trailingComments,
+        HoconRawSourceMap rawMap,
+        IReadOnlyList<HoconRawSourceEntry> unmaterialized,
         string declaration
     )
     {
         var keys = new Dictionary<string, string>(StringComparer.Ordinal);
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var used = new HashSet<string>(
+            rawMap.Entries.Keys,
+            StringComparer.OrdinalIgnoreCase
+        );
         foreach (var source in sources)
         {
             string? key = null;
@@ -953,7 +1188,10 @@ public static class ConfigWriter
             }
         }
 
-        string? previousKey = null;
+        var existingKeyList = rawMap.Entries.Keys.ToList();
+        var previousKey = existingKeyList
+            .OrderBy(key => key, Comparer<string>.Create(HoconConfig.CompareKeys))
+            .LastOrDefault();
         foreach (var source in sources)
         {
             if (!keys.ContainsKey(source.Id))
@@ -961,9 +1199,16 @@ public static class ConfigWriter
                 keys[source.Id] = UniqueObjectKey(source.Id, used, previousKey);
             }
 
-            previousKey = keys[source.Id];
+            if (
+                previousKey is null
+                || HoconConfig.CompareKeys(keys[source.Id], previousKey) > 0
+            )
+            {
+                previousKey = keys[source.Id];
+            }
         }
 
+        var total = sources.Count + unmaterialized.Count;
         var lines = new List<string> { $"{declaration} = {{" };
         for (var i = 0; i < sources.Count; i++)
         {
@@ -984,13 +1229,32 @@ public static class ConfigWriter
                 raw?.TrailingComment is { } trailingText
                     ? $" {trailingText.Trim()}"
                     : "";
-            var comma = i + 1 < sources.Count ? "," : "";
+            var comma = i + 1 < total ? "," : "";
             lines.Add(
                 $"  {HoconConfig.FormatKey(keys[source.Id])} = {value}{comma}{trailing}"
             );
         }
 
-        foreach (var comment in trailingComments)
+        for (var i = 0; i < unmaterialized.Count; i++)
+        {
+            var raw = unmaterialized[i];
+            foreach (var comment in raw.LeadingComments)
+            {
+                lines.Add($"  {comment.Trim()}");
+            }
+
+            var value = RenderParts(raw.Parts, "    ", "  ");
+            var trailing =
+                raw.TrailingComment is { } trailingText
+                    ? $" {trailingText.Trim()}"
+                    : "";
+            var comma = sources.Count + i + 1 < total ? "," : "";
+            lines.Add(
+                $"  {HoconConfig.FormatKey(raw.Key)} = {value}{comma}{trailing}"
+            );
+        }
+
+        foreach (var comment in rawMap.TrailingComments)
         {
             lines.Add($"  {comment.Trim()}");
         }
@@ -1271,33 +1535,49 @@ public static class ConfigWriter
         HoconRawSourceMap beforeMap,
         HoconRawSourceMap afterMap,
         IReadOnlyDictionary<string, SourceConfig> oldById,
-        IReadOnlyDictionary<string, string> oldKeyById,
-        IReadOnlyList<SourceConfig> desired
+        IReadOnlyList<SourceConfig> desired,
+        string declarationSpelling
     )
     {
-        var beforeRawById = new Dictionary<string, ConfigLoader.RawSource>(
+        var beforeAligned = AlignRawSources(beforeMap, beforeConfig.Sources, beforeRaw);
+        var afterAligned = AlignRawSources(afterMap, afterConfig.Sources, afterRaw);
+        var beforeRawById = new Dictionary<string, HoconRawSourceEntry?>(
             StringComparer.Ordinal
         );
-        for (var i = 0; i < beforeConfig.Sources.Count && i < beforeRaw.Count; i++)
+        var afterRawById = new Dictionary<string, HoconRawSourceEntry?>(
+            StringComparer.Ordinal
+        );
+        var beforeFieldsById = new Dictionary<string, ConfigLoader.RawSource>(
+            StringComparer.Ordinal
+        );
+        var afterFieldsById = new Dictionary<string, ConfigLoader.RawSource>(
+            StringComparer.Ordinal
+        );
+        for (var i = 0; i < beforeConfig.Sources.Count; i++)
         {
-            beforeRawById[beforeConfig.Sources[i].Id] = beforeRaw[i];
+            var id = beforeConfig.Sources[i].Id;
+            beforeRawById[id] = i < beforeAligned.Effective.Count ? beforeAligned.Effective[i] : null;
+            if (i < beforeRaw.Count)
+            {
+                beforeFieldsById[id] = beforeRaw[i];
+            }
         }
 
-        var afterRawById = new Dictionary<string, ConfigLoader.RawSource>(
-            StringComparer.Ordinal
-        );
-        var afterKeyById = new Dictionary<string, string>(StringComparer.Ordinal);
-        for (var i = 0; i < afterConfig.Sources.Count && i < afterRaw.Count; i++)
+        for (var i = 0; i < afterConfig.Sources.Count; i++)
         {
-            afterRawById[afterConfig.Sources[i].Id] = afterRaw[i];
-            afterKeyById[afterConfig.Sources[i].Id] = afterRaw[i].Key;
+            var id = afterConfig.Sources[i].Id;
+            afterRawById[id] = i < afterAligned.Effective.Count ? afterAligned.Effective[i] : null;
+            if (i < afterRaw.Count)
+            {
+                afterFieldsById[id] = afterRaw[i];
+            }
         }
 
         if (beforeMap.WholeExpression is null && afterMap.WholeExpression is null)
         {
             if (beforeMap.IsObjectShape != afterMap.IsObjectShape)
             {
-                throw UnsafeLayout("sources");
+                throw UnsafeLayout("sources", "source container shape changed");
             }
         }
 
@@ -1312,7 +1592,48 @@ public static class ConfigWriter
                 )
             )
             {
-                throw UnsafeLayout("sources");
+                throw UnsafeLayout(
+                    "sources",
+                    $"whole source expression '{beforeExpression.Trim()}' was lost"
+                );
+            }
+        }
+
+        if (beforeAligned.Unmaterialized.Count != afterAligned.Unmaterialized.Count)
+        {
+            throw UnsafeLayout(
+                "sources",
+                $"unmaterialized source declarations changed from {beforeAligned.Unmaterialized.Count} to {afterAligned.Unmaterialized.Count}"
+            );
+        }
+
+        for (var i = 0; i < beforeAligned.Unmaterialized.Count; i++)
+        {
+            var beforeEntry = beforeAligned.Unmaterialized[i];
+            var afterEntry = afterAligned.Unmaterialized[i];
+            if (
+                beforeMap.IsObjectShape
+                && !string.Equals(beforeEntry.Key, afterEntry.Key, StringComparison.Ordinal)
+            )
+            {
+                throw UnsafeLayout(
+                    "sources",
+                    $"unmaterialized source key '{beforeEntry.Key}' changed to '{afterEntry.Key}'"
+                );
+            }
+
+            if (
+                !string.Equals(
+                    RawEntrySyntax(beforeEntry),
+                    RawEntrySyntax(afterEntry),
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                throw UnsafeLayout(
+                    "sources",
+                    $"unmaterialized source declaration '{beforeEntry.Key}' changed"
+                );
             }
         }
 
@@ -1324,12 +1645,15 @@ public static class ConfigWriter
             }
 
             if (
-                beforeRawById.TryGetValue(old.Id, out var beforeFields)
-                && afterRawById.TryGetValue(source.Id, out var afterFields)
+                beforeFieldsById.TryGetValue(old.Id, out var beforeFields)
+                && afterFieldsById.TryGetValue(source.Id, out var afterFields)
                 && !RawSourceFieldsEqual(beforeFields, afterFields)
             )
             {
-                throw UnsafeLayout("sources");
+                throw UnsafeLayout(
+                    "sources",
+                    $"source '{source.Id}' changed raw fields"
+                );
             }
 
             if (!SourceCoreEqual(old, source))
@@ -1337,14 +1661,14 @@ public static class ConfigWriter
                 continue;
             }
 
-            var beforeKey = oldKeyById[old.Id];
-            var afterKey = afterKeyById[source.Id];
-            if (
-                !beforeMap.Entries.TryGetValue(beforeKey, out var beforeEntry)
-                || !afterMap.Entries.TryGetValue(afterKey, out var afterEntry)
-            )
+            var beforeEntry = beforeRawById.GetValueOrDefault(old.Id);
+            var afterEntry = afterRawById.GetValueOrDefault(source.Id);
+            if (beforeEntry is null || afterEntry is null)
             {
-                throw UnsafeLayout("sources");
+                throw UnsafeLayout(
+                    "sources",
+                    $"source '{source.Id}' has no matching raw declaration"
+                );
             }
 
             if (
@@ -1352,7 +1676,10 @@ public static class ConfigWriter
                 && !string.Equals(beforeEntry.Key, afterEntry.Key, StringComparison.Ordinal)
             )
             {
-                throw UnsafeLayout("sources");
+                throw UnsafeLayout(
+                    "sources",
+                    $"source '{source.Id}' raw key changed from '{beforeEntry.Key}' to '{afterEntry.Key}'"
+                );
             }
 
             if (
@@ -1363,7 +1690,10 @@ public static class ConfigWriter
                 )
             )
             {
-                throw UnsafeLayout("sources");
+                throw UnsafeLayout(
+                    "sources",
+                    $"source '{source.Id}' raw declaration changed unexpectedly"
+                );
             }
         }
 
@@ -1381,18 +1711,45 @@ public static class ConfigWriter
             .ToList();
         if (beforeTop.Count != afterTop.Count)
         {
-            throw UnsafeLayout("sources");
+            throw UnsafeLayout(
+                "sources",
+                $"top-level declaration count changed from {beforeTop.Count} to {afterTop.Count}"
+            );
         }
 
         for (var i = 0; i < beforeTop.Count; i++)
         {
             if (
                 !string.Equals(beforeTop[i].Key, afterTop[i].Key, StringComparison.Ordinal)
-                || !HoconValuesEqual(beforeTop[i].Value.Value, afterTop[i].Value.Value)
             )
             {
-                throw UnsafeLayout("sources");
+                throw UnsafeLayout(
+                    "sources",
+                    $"top-level field '{beforeTop[i].Key}' changed to '{afterTop[i].Key}'"
+                );
             }
+
+            if (!HoconValuesEqual(beforeTop[i].Value.Value, afterTop[i].Value.Value))
+            {
+                throw UnsafeLayout(
+                    "sources",
+                    $"top-level field '{beforeTop[i].Key}' changed value"
+                );
+            }
+        }
+
+        if (
+            !afterRoot
+                .AsEnumerable()
+                .Any(pair =>
+                    string.Equals(pair.Key, declarationSpelling, StringComparison.Ordinal)
+                )
+        )
+        {
+            throw UnsafeLayout(
+                "sources",
+                $"source declaration '{declarationSpelling}' is no longer reachable"
+            );
         }
     }
 
