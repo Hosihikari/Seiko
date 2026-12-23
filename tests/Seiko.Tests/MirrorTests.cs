@@ -3769,6 +3769,58 @@ public sealed class MirrorTests
         Assert.DoesNotContain("ACCESSKEY", File.ReadAllText(audit));
     }
 
+    [Theory]
+    [InlineData("index")]
+    [InlineData("mirrors")]
+    [InlineData("tokenHosts")]
+    public void Mcp_AuditRedactsEmbeddedCredentialsInAllStructuredAddressFields(string field)
+    {
+        string[] inputs =
+        [
+            "https://127.0.0.1/a failed user:PASS@127.0.0.1",
+            "https://127.0.0.1/a //ACCESSKEY@localhost/a",
+            "https://127.0.0.1/a failed u:Pass@localhost/a",
+        ];
+        string[] expected =
+        [
+            "https://127.0.0.1/a%20failed%20127.0.0.1",
+            "https://127.0.0.1/a%20//localhost/a",
+            "https://127.0.0.1/a%20failed%20localhost/a",
+        ];
+        for (var index = 0; index < inputs.Length; index++)
+        {
+            using var fixture = new Fixture();
+            fixture.WriteConfig("win-x64");
+            var audit = Path.Combine(fixture.Root, "audit.jsonl");
+            var server = new Seiko.McpServer.SeikoMcpServer(
+                fixture.Root,
+                allowMutations: true,
+                auditLog: audit
+            );
+            var arguments = new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "embedded",
+                ["index"] = field == "index" ? inputs[index] : "https://127.0.0.1/base/index.json",
+            };
+            if (field != "index")
+            {
+                arguments[field] = new JsonArray(inputs[index]);
+            }
+
+            CallTool(server, "source_add", arguments);
+
+            var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+            var audited = field == "index"
+                ? entry["arguments"]!["index"]!.GetValue<string>()
+                : entry["arguments"]![field]![0]!.GetValue<string>();
+            Assert.Equal(expected[index], audited);
+            var auditText = File.ReadAllText(audit);
+            Assert.DoesNotContain("PASS", auditText);
+            Assert.DoesNotContain("ACCESSKEY", auditText);
+        }
+    }
+
     [Fact]
     public void Mcp_AuditRedactsMirrorQueryTail()
     {
@@ -3996,37 +4048,42 @@ public sealed class MirrorTests
                 "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET",
                 "https:/127.0.0.1/a"
             },
-            { "U:PASS@127.0.0.1/path", "U:PASS@127.0.0.1/path" },
-            { "u:PASS@intranet/a", "u:PASS@intranet/a" },
-            { "u:PASS@localhost//a", "u:PASS@localhost//a" },
-            { "c:pkg@v1/index.json", "c:pkg@v1/index.json" },
-            { "C:pkg@v1.2/index.json", "C:pkg@v1.2/index.json" },
-            { "c:pkg@foo.bar/path", "c:pkg@foo.bar/path" },
-            { "c:pkg@localhost/path", "c:pkg@localhost/path" },
+            { "U:PASS@127.0.0.1/path", "127.0.0.1/path" },
+            { "u:PASS@intranet/a", "intranet/a" },
+            { "u:PASS@localhost//a", "localhost//a" },
+            { "c:pkg@v1/index.json", "v1/index.json" },
+            { "C:pkg@v1.2/index.json", "v1.2/index.json" },
+            { "c:pkg@foo.bar/path", "foo.bar/path" },
+            { "c:pkg@localhost/path", "localhost/path" },
+            { "c:pass@intranet/a", "intranet/a" },
             {
                 "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
                 "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
             },
-            { "u:pass@intranet/a", "u:pass@intranet/a" },
-            { "u:PaSs@localhost//a", "u:PaSs@localhost//a" },
-            { "u:abc123@localhost/a", "u:abc123@localhost/a" },
+            { "u:pass@intranet/a", "intranet/a" },
+            { "u:PaSs@localhost//a", "localhost//a" },
+            { "u:abc123@localhost/a", "localhost/a" },
             {
                 "file:///user:PASS@localhost/a?sig=SECRET",
                 "file:///localhost/a"
             },
-            { "c:PKG@foo.bar/index.json", "c:PKG@foo.bar/index.json" },
-            { "c:pkg@123/path", "c:pkg@123/path" },
+            { "c:PKG@foo.bar/index.json", "foo.bar/index.json" },
+            { "c:pkg@123/path", "123/path" },
             {
                 "https://127.0.0.1/a failed //user:PASS@127.0.0.1",
                 "https://127.0.0.1/a%20failed%20//127.0.0.1"
             },
             {
                 "https://127.0.0.1/a failed user:PASS@127.0.0.1",
-                "https://127.0.0.1/a%20failed%20user:PASS@127.0.0.1"
+                "https://127.0.0.1/a%20failed%20127.0.0.1"
+            },
+            {
+                "https://127.0.0.1/a //ACCESSKEY@localhost/a",
+                "https://127.0.0.1/a%20//localhost/a"
             },
             {
                 "https://127.0.0.1/a failed u:Pass@localhost/a",
-                "https://127.0.0.1/a%20failed%20u:Pass@localhost/a"
+                "https://127.0.0.1/a%20failed%20localhost/a"
             },
             {
                 "https://user:123 word@127.0.0.1/a",
@@ -4121,223 +4178,138 @@ public sealed class MirrorTests
         );
     }
 
+    public static TheoryData<string, string> SourceRemoveIdFreeTextCases =>
+        new()
+        {
+            { "error https://127.0.0.1/a?sig=FIRST; SECRETTAIL", "error https://127.0.0.1/a;" },
+            { "error https://127.0.0.1/a?sig=FIRST, SECRETTAIL", "error https://127.0.0.1/a," },
+            { "error 'https://127.0.0.1/a?sig=FIRST' SECRETTAIL'", "error 'https://127.0.0.1/a'" },
+            { "error https://127.0.0.1/a?x=FIRST^SECRETTAIL", "error https://127.0.0.1/a" },
+            { "failed user:PASS WORD THREE@127.0.0.1/a?sig=SEC", "failed 127.0.0.1/a" },
+            { "failed //user:PASS WORD THREE@127.0.0.1/a?sig=SEC", "failed //127.0.0.1/a" },
+            { "Note: @alice", "Note: @alice" },
+            { "error: pkg@v1.2", "error: pkg@v1.2" },
+            { "failed: @team/pkg", "failed: @team/pkg" },
+            { "error user:PASS @127.0.0.1/a", "error 127.0.0.1/a" },
+            { "error https:/user:PASS WORD THREE@127.0.0.1/q", "error https:/127.0.0.1/q" },
+            { "error https://127.0.0.1/a?sig=FIRST; secret123", "error https://127.0.0.1/a;" },
+            { "error https://127.0.0.1/a?token=xx lowercase123", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?token=xx lowercase", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?token=abc 123456", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?x=abc request timed out", "error https://127.0.0.1/a request timed out" },
+            { "error https://127.0.0.1/a?sig=abc connection lost", "error https://127.0.0.1/a connection lost" },
+            { "error https://127.0.0.1/a missing file", "error https://127.0.0.1/a missing file" },
+            { "error https://127.0.0.1/a failed https://user:PASS@127.0.0.1/b?sig=SECRET", "error https://127.0.0.1/a failed https://127.0.0.1/b" },
+            { "error https://127.0.0.1/a?x=abc retry https://user:PASS@127.0.0.1/b?sig=SECRET", "error https://127.0.0.1/a retry https://127.0.0.1/b" },
+            { "error https://127.0.0.1/a?x=abc error user:PASS@127.0.0.1", "error https://127.0.0.1/a error 127.0.0.1" },
+            { "error https://127.0.0.1/a failed b/c?sig=SECRET", "error https://127.0.0.1/a failed b/c" },
+            { "error https:/user:PASS failed WORD@127.0.0.1/x", "error https:/127.0.0.1/x" },
+            { "error https://127.0.0.1/p 123 a?sig=SECRET", "error https://127.0.0.1/p 123 a" },
+            { "error u:PASS@intranet/a", "error intranet/a" },
+            { "error u:PASS@localhost//a", "error localhost//a" },
+            { "error c:pass@intranet/a", "error intranet/a" },
+            { "error d:pkg@foo.bar/path", "error foo.bar/path" },
+            { "error https://user:123 word@127.0.0.1/a", "error https://127.0.0.1/a" },
+            { "error https://user:123/ word@127.0.0.1/a", "error https://127.0.0.1/a" },
+            { "error https://user:123 abc@localhost/a", "error https://localhost/a" },
+            { "error https:/user:123 abc@localhost/a", "error https:/localhost/a" },
+            { "error https://127.0.0.1/a?sig=first https://localhost/SECRET", "error https://127.0.0.1/a https://localhost/SECRET" },
+            { "error https://127.0.0.1/a?token=xx Failed to open", "error https://127.0.0.1/a Failed to open" },
+            { "error https://127.0.0.1/a b c/d?sig=SECRET", "error https://127.0.0.1/a b c/d" },
+            { "error 'https://127.0.0.1/a?sig=FIRST' WORD SECRETTAIL'", "error 'https://127.0.0.1/a'" },
+            { "error https://127.0.0.1/a https://user:PASS@127.0.0.1/b", "error https://127.0.0.1/a https://127.0.0.1/b" },
+            { "error https://127.0.0.1/a?key=1 Failed to open", "error https://127.0.0.1/a Failed to open" },
+            { "see https://127.0.0.1/a failed: timeout", "see https://127.0.0.1/a failed: timeout" },
+            { "error https://127.0.0.1/a?token=123 SECRET", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?sig=first moreSecret", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?token=xx secret tail", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?token=xx secret done", "error https://127.0.0.1/a done" },
+            { "error https://127.0.0.1/a beta.v1 c/d?sig=SECRET", "error https://127.0.0.1/a beta.v1 c/d" },
+            { "error https:/user:PASS a.b word@127.0.0.1/x", "error https:/127.0.0.1/x" },
+            { "error https://user:PASS a.b word@127.0.0.1/x", "error https://127.0.0.1/x" },
+            { "error https://127.0.0.1/a?key=abc done", "error https://127.0.0.1/a done" },
+            { "error https://127.0.0.1/a?x=abc HTTP 503", "error https://127.0.0.1/a HTTP 503" },
+            { "error https://127.0.0.1/a?x=abc status: timeout", "error https://127.0.0.1/a status: timeout" },
+            { "error https://127.0.0.1/a?x=abc DONE", "error https://127.0.0.1/a DONE" },
+            { "error https://127.0.0.1/a?key=secret tail", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?x=abc Secrettail", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?x=abc ECONNRESET", "error https://127.0.0.1/a ECONNRESET" },
+            { "error https://127.0.0.1/a?x=abc status=404", "error https://127.0.0.1/a status=404" },
+            { "error https://127.0.0.1/a?x=abc RetryLater", "error https://127.0.0.1/a RetryLater" },
+            { "error https://127.0.0.1/a failed //user:PASS@127.0.0.1", "error https://127.0.0.1/a failed //127.0.0.1" },
+            { "error https://127.0.0.1/a failed user:PASS@127.0.0.1", "error https://127.0.0.1/a failed 127.0.0.1" },
+            { "error https://127.0.0.1/a failed /user:PASS/WORD@127.0.0.1", "error https://127.0.0.1/a failed /127.0.0.1" },
+            { "error https://127.0.0.1/a failed u:Pass@localhost/a", "error https://127.0.0.1/a failed localhost/a" },
+            { "error https://127.0.0.1/a?token=abc https://127.0.0.1/b", "error https://127.0.0.1/a https://127.0.0.1/b" },
+            { "error https://127.0.0.1/a?x=abc https://127.0.0.1/b https://localhost/SECRET", "error https://127.0.0.1/a https://127.0.0.1/b https://localhost/SECRET" },
+            { "error https://127.0.0.1/a?x=abc other https://localhost/SECRET", "error https://127.0.0.1/a https://localhost/SECRET" },
+            { "error https://127.0.0.1:8080 failed @alice", "error https://127.0.0.1:8080/ failed @alice" },
+            { "error https://127.0.0.1:8080/ Failed to open pkg@v1.2", "error https://127.0.0.1:8080/ Failed to open pkg@v1.2" },
+            { "error https://127.0.0.1:8080 failed https://user:PASS@localhost/b", "error https://127.0.0.1:8080/ failed https://localhost/b" },
+            { "error https://127.0.0.1:8080 HTTP 503 retry https://127.0.0.1/a@v1", "error https://127.0.0.1:8080/ HTTP 503 retry https://127.0.0.1/a@v1" },
+            { "error https://user:PASS/WORD abc@127.0.0.1/a", "error https://127.0.0.1/a" },
+        };
+
     [Theory]
-    [InlineData(
-        "error https://127.0.0.1/a?sig=FIRST; SECRETTAIL",
-        "error https://127.0.0.1/a; SECRETTAIL"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?sig=FIRST, SECRETTAIL",
-        "error https://127.0.0.1/a, SECRETTAIL"
-    )]
-    [InlineData(
-        "error 'https://127.0.0.1/a?sig=FIRST' SECRETTAIL'",
-        "error 'https://127.0.0.1/a'"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=FIRST^SECRETTAIL",
-        "error https://127.0.0.1/a"
-    )]
-    [InlineData(
-        "failed user:PASS WORD THREE@127.0.0.1/a?sig=SEC",
-        "failed 127.0.0.1/a"
-    )]
-    [InlineData(
-        "failed //user:PASS WORD THREE@127.0.0.1/a?sig=SEC",
-        "failed //127.0.0.1/a"
-    )]
-    [InlineData("Note: @alice", "Note: @alice")]
-    [InlineData("error: pkg@v1.2", "error: pkg@v1.2")]
-    [InlineData("failed: @team/pkg", "failed: @team/pkg")]
-    [InlineData("error user:PASS @127.0.0.1/a", "error 127.0.0.1/a")]
-    [InlineData(
-        "error https:/user:PASS WORD THREE@127.0.0.1/q",
-        "error https:/127.0.0.1/q"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?sig=FIRST; secret123",
-        "error https://127.0.0.1/a; secret123"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?token=xx lowercase123",
-        "error https://127.0.0.1/a lowercase123"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?token=xx lowercase",
-        "error https://127.0.0.1/a lowercase"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?token=abc 123456",
-        "error https://127.0.0.1/a 123456"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc request timed out",
-        "error https://127.0.0.1/a request timed out"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?sig=abc connection lost",
-        "error https://127.0.0.1/a connection lost"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a missing file",
-        "error https://127.0.0.1/a missing file"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a failed https://user:PASS@127.0.0.1/b?sig=SECRET",
-        "error https://127.0.0.1/a failed https://127.0.0.1/b"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc retry https://user:PASS@127.0.0.1/b?sig=SECRET",
-        "error https://127.0.0.1/a retry https://127.0.0.1/b"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc error user:PASS@127.0.0.1",
-        "error https://127.0.0.1/a error 127.0.0.1"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a failed b/c?sig=SECRET",
-        "error https://127.0.0.1/a failed b/c"
-    )]
-    [InlineData(
-        "error https:/user:PASS failed WORD@127.0.0.1/x",
-        "error https:/127.0.0.1/x"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/p 123 a?sig=SECRET",
-        "error https://127.0.0.1/p 123 a"
-    )]
-    [InlineData("error u:PASS@intranet/a", "error intranet/a")]
-    [InlineData("error u:PASS@localhost//a", "error localhost//a")]
-    [InlineData("error c:pass@intranet/a", "error intranet/a")]
-    [InlineData("error d:pkg@foo.bar/path", "error foo.bar/path")]
-    [InlineData(
-        "error https://user:123 word@127.0.0.1/a",
-        "error https://127.0.0.1/a"
-    )]
-    [InlineData(
-        "error https://user:123/ word@127.0.0.1/a",
-        "error https://127.0.0.1/a"
-    )]
-    [InlineData(
-        "error https://user:123 abc@localhost/a",
-        "error https://localhost/a"
-    )]
-    [InlineData(
-        "error https:/user:123 abc@localhost/a",
-        "error https:/localhost/a"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?sig=first https://localhost/SECRET",
-        "error https://127.0.0.1/a"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?token=xx Failed to open",
-        "error https://127.0.0.1/a Failed to open"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a b c/d?sig=SECRET",
-        "error https://127.0.0.1/a b c/d"
-    )]
-    [InlineData(
-        "error 'https://127.0.0.1/a?sig=FIRST' WORD SECRETTAIL'",
-        "error 'https://127.0.0.1/a'"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
-        "error https://127.0.0.1/a https://127.0.0.1/b"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?key=1 Failed to open",
-        "error https://127.0.0.1/a Failed to open"
-    )]
-    [InlineData(
-        "see https://127.0.0.1/a failed: timeout",
-        "see https://127.0.0.1/a failed: timeout"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?token=123 SECRET",
-        "error https://127.0.0.1/a SECRET"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?sig=first moreSecret",
-        "error https://127.0.0.1/a moreSecret"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?token=xx secret tail",
-        "error https://127.0.0.1/a secret tail"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?token=xx secret done",
-        "error https://127.0.0.1/a secret done"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a beta.v1 c/d?sig=SECRET",
-        "error https://127.0.0.1/a beta.v1 c/d"
-    )]
-    [InlineData(
-        "error https:/user:PASS a.b word@127.0.0.1/x",
-        "error https:/127.0.0.1/x"
-    )]
-    [InlineData(
-        "error https://user:PASS a.b word@127.0.0.1/x",
-        "error https://127.0.0.1/x"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?key=abc done",
-        "error https://127.0.0.1/a done"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc HTTP 503",
-        "error https://127.0.0.1/a HTTP 503"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc status: timeout",
-        "error https://127.0.0.1/a status: timeout"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc DONE",
-        "error https://127.0.0.1/a DONE"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?key=secret tail",
-        "error https://127.0.0.1/a tail"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc Secrettail",
-        "error https://127.0.0.1/a Secrettail"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc ECONNRESET",
-        "error https://127.0.0.1/a ECONNRESET"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc status=404",
-        "error https://127.0.0.1/a status=404"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc RetryLater",
-        "error https://127.0.0.1/a RetryLater"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a failed //user:PASS@127.0.0.1",
-        "error https://127.0.0.1/a failed //127.0.0.1"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a failed user:PASS@127.0.0.1",
-        "error https://127.0.0.1/a failed 127.0.0.1"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a failed /user:PASS/WORD@127.0.0.1",
-        "error https://127.0.0.1/a failed /127.0.0.1"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a failed u:Pass@localhost/a",
-        "error https://127.0.0.1/a failed localhost/a"
-    )]
-    public void Mcp_AuditRedactsSourceRemoveIdFreeText(
+    [MemberData(nameof(SourceRemoveIdFreeTextCases))]
+    public void Mcp_AuditRedactsSourceRemoveIdFreeTextArgument(
         string id,
         string expected
     )
+    {
+        var (entry, _) = RunSourceRemoveAudit(id);
+
+        Assert.Equal(expected, entry["arguments"]!["id"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [MemberData(nameof(SourceRemoveIdFreeTextCases))]
+    public void Mcp_AuditRedactsSourceRemoveIdFreeTextAuditLog(
+        string id,
+        string expected
+    )
+    {
+        var (_, auditText) = RunSourceRemoveAudit(id);
+
+        Assert.Contains("not found", auditText);
+        AssertNoSubstringUnless(
+            auditText,
+            expected,
+            "PASS",
+            "WORD",
+            "FIRST",
+            "SECRETTAIL",
+            "sig=SEC",
+            "SECRET",
+            "moreSecret"
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(SourceRemoveIdFreeTextCases))]
+    public void Mcp_AuditRedactsSourceRemoveIdFreeTextResult(
+        string id,
+        string expected
+    )
+    {
+        var (entry, _) = RunSourceRemoveAudit(id);
+
+        var resultText = entry["result"]!.GetValue<string>();
+        Assert.Contains("not found", resultText);
+        AssertNoSubstringUnless(
+            resultText,
+            expected,
+            "PASS",
+            "WORD",
+            "FIRST",
+            "SECRETTAIL",
+            "sig=SEC",
+            "SECRET",
+            "moreSecret"
+        );
+    }
+
+    private static (JsonNode Entry, string AuditText) RunSourceRemoveAudit(string id)
     {
         using var fixture = new Fixture();
         WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a")]);
@@ -4359,32 +4331,9 @@ public sealed class MirrorTests
             }
         );
 
-        var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
-        Assert.Equal(expected, entry["arguments"]!["id"]!.GetValue<string>());
-        var auditText = File.ReadAllText(audit);
-        AssertNoSubstringUnless(
-            auditText,
-            expected,
-            "PASS",
-            "WORD",
-            "FIRST",
-            "SECRETTAIL",
-            "sig=SEC",
-            "SECRET",
-            "moreSecret"
-        );
-        var resultText = entry["result"]!.GetValue<string>();
-        Assert.Contains("not found", resultText);
-        AssertNoSubstringUnless(
-            resultText,
-            expected,
-            "PASS",
-            "WORD",
-            "FIRST",
-            "SECRETTAIL",
-            "sig=SEC",
-            "SECRET",
-            "moreSecret"
+        return (
+            JsonNode.Parse(File.ReadAllLines(audit)[^1])!,
+            File.ReadAllText(audit)
         );
     }
 
@@ -4492,7 +4441,7 @@ public sealed class MirrorTests
     }
 
     [Theory]
-    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:PASS@127.0.0.1/a")]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
     [InlineData(
         "C:/user:PASS@127.0.0.1/q?key=SEC",
         "C:/user:PASS@127.0.0.1/q"
@@ -4523,7 +4472,7 @@ public sealed class MirrorTests
     }
 
     [Theory]
-    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:PASS@127.0.0.1/a")]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
     [InlineData(
         "C:/user:PASS@127.0.0.1/q?key=SEC",
         "C:/user:PASS@127.0.0.1/q"
@@ -4542,7 +4491,7 @@ public sealed class MirrorTests
     }
 
     [Theory]
-    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:PASS@127.0.0.1/a")]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
     [InlineData(
         "C:/user:PASS@127.0.0.1/q?key=SEC",
         "C:/user:PASS@127.0.0.1/q"
@@ -4567,7 +4516,7 @@ public sealed class MirrorTests
     }
 
     [Theory]
-    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:PASS@127.0.0.1/a")]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
     [InlineData(
         "C:/user:PASS@127.0.0.1/q?key=SEC",
         "C:/user:PASS@127.0.0.1/q"
@@ -4653,6 +4602,56 @@ public sealed class MirrorTests
         var urls = status.Locations.Select(location => location.Url).ToArray();
         Assert.Equal([index, .. mirrors], urls);
         Assert.Equal(urls.Length, urls.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Theory]
+    [InlineData(
+        "http://127.0.0.1/pkg:channel/v@preview/index.json",
+        "http://127.0.0.1/preview/index.json"
+    )]
+    [InlineData(
+        "http://127.0.0.1/a%20http://lib:1@v1/path",
+        "http://127.0.0.1/a%20http://v1/path"
+    )]
+    public void SourceStatusAndList_PreserveDistinctCrossSegmentAndEncodedSpacePaths(
+        string index,
+        string mirror
+    )
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index, [mirror])]);
+
+        var listed = Assert.Single(new SeikoClient().ListSources(fixture.Root));
+        Assert.Equal(index, Urls.RedactAddress(listed.Index));
+        Assert.Equal(mirror, Urls.RedactUrlAddress(Assert.Single(listed.Mirrors!)));
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+        var urls = status.Locations.Select(location => location.Url).ToArray();
+        Assert.Equal([index, mirror], urls);
+        Assert.NotEqual(urls[0], urls[1]);
+
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var cliList = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, cliList.ExitCode);
+        var cliItem = JsonNode.Parse(cliList.Stdout)!["data"]![0]!;
+        Assert.Equal(index, cliItem["index"]!.GetValue<string>());
+        Assert.Equal(mirror, cliItem["mirrors"]![0]!.GetValue<string>());
+
+        var cliStatus = Cli.Run(
+            ["source", "status", "--root", fixture.Root, "--offline", "--json"],
+            env
+        );
+        var cliUrls = JsonNode.Parse(cliStatus.Stdout)!["data"]![0]!["locations"]!
+            .AsArray()
+            .Select(location => location!["url"]!.GetValue<string>())
+            .ToArray();
+        Assert.Equal([index, mirror], cliUrls);
     }
 
     [Theory]
@@ -4768,7 +4767,7 @@ public sealed class MirrorTests
             },
             {
                 "u:PASS@127.0.0.1/a",
-                "u:PASS@127.0.0.1/a",
+                "127.0.0.1/a",
                 "127.0.0.1/a"
             },
             {
@@ -4794,7 +4793,7 @@ public sealed class MirrorTests
             },
             {
                 "U:PASS@127.0.0.1/path",
-                "U:PASS@127.0.0.1/path",
+                "127.0.0.1/path",
                 "127.0.0.1/path"
             },
             {
@@ -4864,17 +4863,17 @@ public sealed class MirrorTests
             },
             {
                 "u:pass@intranet/a",
-                "u:pass@intranet/a",
+                "intranet/a",
                 "intranet/a"
             },
             {
                 "u:PaSs@localhost//a",
-                "u:PaSs@localhost//a",
+                "localhost//a",
                 "localhost//a"
             },
             {
                 "u:abc123@localhost/a",
-                "u:abc123@localhost/a",
+                "localhost/a",
                 "localhost/a"
             },
             {
@@ -4888,27 +4887,37 @@ public sealed class MirrorTests
                 "https://127.0.0.1/a%20failed%20//127.0.0.1"
             },
             {
+                "https://127.0.0.1/a failed user:PASS@127.0.0.1",
+                "https://127.0.0.1/a%20failed%20127.0.0.1",
+                "https://127.0.0.1/a%20failed%20127.0.0.1"
+            },
+            {
+                "https://127.0.0.1/a //ACCESSKEY@localhost/a",
+                "https://127.0.0.1/a%20//localhost/a",
+                "https://127.0.0.1/a%20//localhost/a"
+            },
+            {
                 "https://127.0.0.1/a failed u:Pass@localhost/a",
-                "https://127.0.0.1/a%20failed%20u:Pass@localhost/a",
-                "https://127.0.0.1/a%20failed%20u:Pass@localhost/a"
+                "https://127.0.0.1/a%20failed%20localhost/a",
+                "https://127.0.0.1/a%20failed%20localhost/a"
             },
         };
 
     public static TheoryData<string, string, string> StructuredLocalPathCases =>
         new()
         {
-            { "c:pkg@v1/index.json", "c:pkg@v1/index.json", "v1/index.json" },
-            { "C:pkg@v1/index.json", "C:pkg@v1/index.json", "v1/index.json" },
-            { "C:pkg@v1.2/index.json", "C:pkg@v1.2/index.json", "v1.2/index.json" },
-            { "C:dir@localhost//a b", "C:dir@localhost//a b", "localhost//a b" },
-            { "C:Dir@localhost/path", "C:Dir@localhost/path", "localhost/path" },
-            { "c:pkg@foo.bar/path", "c:pkg@foo.bar/path", "foo.bar/path" },
-            { "c:pkg@localhost/path", "c:pkg@localhost/path", "localhost/path" },
-            { "c:PKG@foo.bar/index.json", "c:PKG@foo.bar/index.json", "foo.bar/index.json" },
-            { "c:pkg@123/path", "c:pkg@123/path", "123/path" },
-            { "c:PKG@localhost/path", "c:PKG@localhost/path", "localhost/path" },
-            { "d:pkg@foo.bar/path", "d:pkg@foo.bar/path", "foo.bar/path" },
-            { "D:PKG@123/path", "D:PKG@123/path", "123/path" },
+            { "c:pkg@v1/index.json", "v1/index.json", "v1/index.json" },
+            { "C:pkg@v1/index.json", "v1/index.json", "v1/index.json" },
+            { "C:pkg@v1.2/index.json", "v1.2/index.json", "v1.2/index.json" },
+            { "C:dir@localhost//a b", "localhost//a b", "localhost//a b" },
+            { "C:Dir@localhost/path", "localhost/path", "localhost/path" },
+            { "c:pkg@foo.bar/path", "foo.bar/path", "foo.bar/path" },
+            { "c:pkg@localhost/path", "localhost/path", "localhost/path" },
+            { "c:PKG@foo.bar/index.json", "foo.bar/index.json", "foo.bar/index.json" },
+            { "c:pkg@123/path", "123/path", "123/path" },
+            { "c:PKG@localhost/path", "localhost/path", "localhost/path" },
+            { "d:pkg@foo.bar/path", "foo.bar/path", "foo.bar/path" },
+            { "D:PKG@123/path", "123/path", "123/path" },
             { "foo//a@v1.2/#pkg", "foo//a@v1.2/#pkg", "foo//a@v1.2/" },
         };
 
@@ -4936,7 +4945,7 @@ public sealed class MirrorTests
 
         Assert.Equal(
             addressExpected,
-            Assert.Single(new SeikoClient().ListSources(fixture.Root)).Index
+            Urls.RedactAddress(Assert.Single(new SeikoClient().ListSources(fixture.Root)).Index)
         );
     }
 
@@ -5192,12 +5201,10 @@ public sealed class MirrorTests
         params string[] values
     )
     {
+        var residual = output.Replace(expected, string.Empty, StringComparison.Ordinal);
         foreach (var value in values)
         {
-            if (!expected.Contains(value, StringComparison.Ordinal))
-            {
-                Assert.DoesNotContain(value, output);
-            }
+            Assert.DoesNotContain(value, residual);
         }
     }
 
@@ -5685,10 +5692,10 @@ public sealed class MirrorTests
         Assert.Contains("${base}", text);
         File.WriteAllText(
             path,
-            text.Replace(
+            ReplaceFirst(
+                text,
                 "one = { id = x, index = x }",
-                "one = { id = x, index = changed }",
-                StringComparison.Ordinal
+                "one = { id = x, index = changed }"
             )
         );
         var remaining = Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
@@ -5816,16 +5823,23 @@ public sealed class MirrorTests
         Assert.Equal(before, File.ReadAllBytes(path));
         File.WriteAllText(
             path,
-            original.Replace(
+            ReplaceFirst(
+                original,
                 "sources = ",
-                "future = [{ id = f, index = f }]\nsources = ",
-                StringComparison.Ordinal
+                "future = [{ id = f, index = f }]\nsources = "
             )
         );
         Assert.Equal(
             futureOrder,
             new SeikoClient().ListSources(fixture.Root).Select(source => source.Id).ToArray()
         );
+    }
+
+    private static string ReplaceFirst(string text, string oldValue, string newValue)
+    {
+        var index = text.IndexOf(oldValue, StringComparison.Ordinal);
+        Assert.True(index >= 0, $"'{oldValue}' was not found");
+        return text[..index] + newValue + text[(index + oldValue.Length)..];
     }
 
     private static string MixedWholeObjectConfig(string layout, string baseIndex) =>
@@ -5861,10 +5875,10 @@ public sealed class MirrorTests
 
         File.WriteAllText(
             path,
-            addedText.Replace(
+            ReplaceFirst(
+                addedText,
                 "one = { id = x, index = x }",
-                "one = { id = x, index = changed }",
-                StringComparison.Ordinal
+                "one = { id = x, index = changed }"
             )
         );
         Assert.Equal(
@@ -5893,10 +5907,10 @@ public sealed class MirrorTests
 
         File.WriteAllText(
             path,
-            removedText.Replace(
+            ReplaceFirst(
+                removedText,
                 "one = { id = x, index = x }",
-                "one = { id = x, index = changed }",
-                StringComparison.Ordinal
+                "one = { id = x, index = changed }"
             )
         );
         Assert.Equal(
@@ -5942,10 +5956,10 @@ public sealed class MirrorTests
 
         File.WriteAllText(
             path,
-            text.Replace(
+            ReplaceFirst(
+                text,
                 "{ id = x, index = x }",
-                "{ id = x, index = changed }",
-                StringComparison.Ordinal
+                "{ id = x, index = changed }"
             )
         );
         Assert.Equal(
@@ -6015,10 +6029,10 @@ public sealed class MirrorTests
         Assert.Equal(before, File.ReadAllBytes(path));
         File.WriteAllText(
             path,
-            original.Replace(
+            ReplaceFirst(
+                original,
                 "{ id = x, index = x }",
-                "{ id = x, index = changed }",
-                StringComparison.Ordinal
+                "{ id = x, index = changed }"
             )
         );
         Assert.Equal(
@@ -6692,7 +6706,7 @@ public sealed class MirrorTests
     [Theory]
     [InlineData("ftp://u:pass@127.0.0.1/a?key=SECRET", "ftp://127.0.0.1/a")]
     [InlineData("//u:pass@127.0.0.1/a?key=SECRET", "//127.0.0.1/a")]
-    [InlineData("u:pass@127.0.0.1/a?key=SECRET", "u:pass@127.0.0.1/a")]
+    [InlineData("u:pass@127.0.0.1/a?key=SECRET", "127.0.0.1/a")]
     [InlineData("127.0.0.1/a?sig=SECRET", "127.0.0.1/a")]
     public void SourceStatus_RedactsCredentialsInLocalAndInvalidAddressErrors(
         string indexPath,
