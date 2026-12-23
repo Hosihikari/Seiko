@@ -487,10 +487,9 @@ public sealed class HttpSource : ISeiSource, IDisposable
                         () =>
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            currentHave =
-                                File.Exists(segmentPath)
-                                    ? new FileInfo(segmentPath).Length
-                                    : 0;
+                            currentHave = File.Exists(segmentPath)
+                                ? new FileInfo(segmentPath).Length
+                                : 0;
                             if (end < 0 && currentHave > 0)
                             {
                                 // Without a known total length we cannot issue
@@ -524,8 +523,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
                         async (response, token) =>
                         {
                             if (
-                                response.StatusCode
-                                    == HttpStatusCode.RequestedRangeNotSatisfiable
+                                response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable
                                 && expectedLength >= 0
                                 && currentHave == expectedLength
                             )
@@ -1084,10 +1082,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
     {
         if (_offline)
         {
-            var (location, cached) = SourceUrls.FindFirstCachedLocation(
-                _metadataRoot,
-                locations
-            );
+            var (location, cached) = SourceUrls.FindFirstCachedLocation(_metadataRoot, locations);
             return new SelectedLocation(location, cached ?? ReadOfflineFallbackRoot(location));
         }
 
@@ -1196,10 +1191,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
                     return null;
                 }
 
-                catalog = JsonSerializer.Deserialize(
-                    bytes,
-                    SeikoJsonContext.Default.SeiCatalog
-                );
+                catalog = JsonSerializer.Deserialize(bytes, SeikoJsonContext.Default.SeiCatalog);
             }
             finally
             {

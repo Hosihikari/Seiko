@@ -5,11 +5,7 @@ namespace Seiko.Tests;
 
 internal static class TestMcp
 {
-    internal static JsonObject CallTool(
-        SeikoMcpServer server,
-        string name,
-        JsonObject arguments
-    )
+    internal static JsonObject CallTool(SeikoMcpServer server, string name, JsonObject arguments)
     {
         var request = new JsonObject
         {

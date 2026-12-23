@@ -59,10 +59,7 @@ internal static partial class Loc
                 "rebuild under a new version, or run `sk remove` and add the file again",
             ],
             ["hint.source-path"] = ["pass the index file or the directory that holds it"],
-            ["hint.origin-reserved"] =
-            [
-                "rename the source; `origin` is reserved for local files",
-            ],
+            ["hint.origin-reserved"] = ["rename the source; `origin` is reserved for local files"],
             ["hint.resolve"] =
             [
                 "relax the version range, or add a source that carries a satisfying version",

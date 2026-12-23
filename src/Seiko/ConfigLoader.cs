@@ -50,9 +50,7 @@ public static class ConfigLoader
     {
         ValidateTopLevelAliases(rawRoot, path);
 
-        var schemaText = HoconConfig.ReadScalar(
-            HoconConfig.FindTopLevel(rawRoot, "schemaVersion")
-        );
+        var schemaText = HoconConfig.ReadScalar(HoconConfig.FindTopLevel(rawRoot, "schemaVersion"));
         if (
             !int.TryParse(schemaText, out var schemaVersion)
             || schemaVersion != SeikoConfig.CurrentSchemaVersion
@@ -167,11 +165,7 @@ public static class ConfigLoader
         public List<string> StringList(string name)
         {
             var value = _fields.Find(name);
-            if (
-                value is null
-                || value.Type != HoconType.Array
-                || !value.TryGetArray(out var items)
-            )
+            if (value is null || value.Type != HoconType.Array || !value.TryGetArray(out var items))
             {
                 return [];
             }
@@ -231,10 +225,7 @@ public static class ConfigLoader
         public HoconFields Fields { get; } = new();
     }
 
-    private static void AccumulateEntries(
-        HoconValue value,
-        Dictionary<string, SectionEntry> byKey
-    )
+    private static void AccumulateEntries(HoconValue value, Dictionary<string, SectionEntry> byKey)
     {
         SectionEntry Entry(string key)
         {
@@ -291,10 +282,7 @@ public static class ConfigLoader
 
     private static List<SectionEntry> OrderEntries(Dictionary<string, SectionEntry> byKey) =>
         byKey
-            .Values.OrderBy(
-                entry => entry.Key,
-                Comparer<string>.Create(HoconConfig.CompareKeys)
-            )
+            .Values.OrderBy(entry => entry.Key, Comparer<string>.Create(HoconConfig.CompareKeys))
             .ToList();
 
     private static List<SectionEntry> ReadSection(HoconRoot root, string sectionName)
@@ -383,10 +371,7 @@ public static class ConfigLoader
                 for (var i = 0; i < items.Count; i++)
                 {
                     var key = i.ToString(CultureInfo.InvariantCulture);
-                    if (
-                        items[i].Type != HoconType.Object
-                        || !items[i].TryGetObject(out var item)
-                    )
+                    if (items[i].Type != HoconType.Object || !items[i].TryGetObject(out var item))
                     {
                         throw InvalidSelector(path, originName, key);
                     }
@@ -418,9 +403,7 @@ public static class ConfigLoader
             }
         }
 
-        return OrderEntries(byKey)
-            .Select(entry => (entry.Key, entry))
-            .ToList();
+        return OrderEntries(byKey).Select(entry => (entry.Key, entry)).ToList();
     }
 
     private static void ReadKeyedPrerequisites(
@@ -440,10 +423,7 @@ public static class ConfigLoader
             for (var i = 0; i < items.Count; i++)
             {
                 var key = i.ToString(CultureInfo.InvariantCulture);
-                if (
-                    items[i].Type != HoconType.Object
-                    || !items[i].TryGetObject(out var item)
-                )
+                if (items[i].Type != HoconType.Object || !items[i].TryGetObject(out var item))
                 {
                     throw InvalidPrerequisite(path, originName, key);
                 }
@@ -478,10 +458,7 @@ public static class ConfigLoader
         );
     }
 
-    private static SectionEntry SectionEntryFor(
-        Dictionary<string, SectionEntry> byKey,
-        string key
-    )
+    private static SectionEntry SectionEntryFor(Dictionary<string, SectionEntry> byKey, string key)
     {
         if (!byKey.TryGetValue(key, out var entry))
         {
@@ -502,15 +479,8 @@ public static class ConfigLoader
         return result != 0 ? result : StringComparer.Ordinal.Compare(x, y);
     }
 
-    private static SeikoException InvalidPrerequisite(
-        string path,
-        string originName,
-        string key
-    ) =>
-        new(
-            $"{path}: origin '{originName}' prerequisite '{key}' must be an object",
-            "config"
-        );
+    private static SeikoException InvalidPrerequisite(string path, string originName, string key) =>
+        new($"{path}: origin '{originName}' prerequisite '{key}' must be an object", "config");
 
     private static SeikoException InvalidSelector(string path, string originName, string key) =>
         new($"{path}: origin '{originName}' selector '{key}' must be an object", "config");
@@ -646,11 +616,7 @@ public static class ConfigLoader
                 );
             }
 
-            if (
-                pathEntries.Any(pathEntry =>
-                    !selectorsByKey.ContainsKey(pathEntry.Key)
-                )
-            )
+            if (pathEntries.Any(pathEntry => !selectorsByKey.ContainsKey(pathEntry.Key)))
             {
                 throw new SeikoException(
                     $"{path}: origin '{name}' paths and selectors must use matching keys",
@@ -659,9 +625,7 @@ public static class ConfigLoader
             }
 
             var selectors = pathEntries
-                .Select(pathEntry =>
-                    ReadSelector(selectorsByKey[pathEntry.Key], name, path)
-                )
+                .Select(pathEntry => ReadSelector(selectorsByKey[pathEntry.Key], name, path))
                 .ToList();
 
             config.Origin.Add(
@@ -675,11 +639,7 @@ public static class ConfigLoader
         }
     }
 
-    private static OriginSelector ReadSelector(
-        SectionEntry entry,
-        string originName,
-        string path
-    )
+    private static OriginSelector ReadSelector(SectionEntry entry, string originName, string path)
     {
         entry.Fields.EnsureUnique(path, $"origin '{originName}' selector '{entry.Key}'");
         var prerequisiteByKey = new Dictionary<string, SectionEntry>(
@@ -694,10 +654,7 @@ public static class ConfigLoader
         var prerequisites = OrderEntries(prerequisiteByKey)
             .Select(item =>
             {
-                item.Fields.EnsureUnique(
-                    path,
-                    $"origin '{originName}' prerequisite '{item.Key}'"
-                );
+                item.Fields.EnsureUnique(path, $"origin '{originName}' prerequisite '{item.Key}'");
                 var prerequisiteName = item.Fields.String("name");
                 if (string.IsNullOrWhiteSpace(prerequisiteName))
                 {
@@ -725,11 +682,7 @@ public static class ConfigLoader
         };
     }
 
-    private static string? ReadSelectorRid(
-        SectionEntry entry,
-        string originName,
-        string path
-    )
+    private static string? ReadSelectorRid(SectionEntry entry, string originName, string path)
     {
         var value = entry.Fields.Find("rid");
         if (value is null)
@@ -742,11 +695,7 @@ public static class ConfigLoader
             return value.Raw;
         }
 
-        if (
-            value.Type == HoconType.String
-            && value.TryGetString(out var text)
-            && text is not null
-        )
+        if (value.Type == HoconType.String && value.TryGetString(out var text) && text is not null)
         {
             return text;
         }

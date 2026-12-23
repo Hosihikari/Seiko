@@ -92,9 +92,7 @@ public static class Urls
             var trimmedCandidate = TrimTrailing(candidate, out var punctuation);
             builder.Append(RedactHttpCandidate(trimmedCandidate));
             builder.Append(punctuation);
-            cursor = hasQuery
-                ? SkipQueryTail(text, urlEnd, builder)
-                : urlEnd;
+            cursor = hasQuery ? SkipQueryTail(text, urlEnd, builder) : urlEnd;
         }
 
         return builder.ToString();
@@ -278,8 +276,11 @@ public static class Urls
 
     private static bool HasOpenCredential(ReadOnlySpan<char> token)
     {
-        if (token.IndexOf("://", StringComparison.Ordinal) < 0 && !token.StartsWith("https:/", StringComparison.OrdinalIgnoreCase)
-            && !token.StartsWith("http:/", StringComparison.OrdinalIgnoreCase))
+        if (
+            token.IndexOf("://", StringComparison.Ordinal) < 0
+            && !token.StartsWith("https:/", StringComparison.OrdinalIgnoreCase)
+            && !token.StartsWith("http:/", StringComparison.OrdinalIgnoreCase)
+        )
         {
             return false;
         }
@@ -320,10 +321,7 @@ public static class Urls
         }
 
         var host = authority[..colon];
-        if (
-            LooksLikeHost(host)
-            && IsAllAsciiDigits(authority[(colon + 1)..])
-        )
+        if (LooksLikeHost(host) && IsAllAsciiDigits(authority[(colon + 1)..]))
         {
             // A normal host:port authority is complete at whitespace.
             return false;
@@ -415,8 +413,7 @@ public static class Urls
             }
 
             if (
-                IsHttpMarkerAt(text, tokenStart)
-                || IsDiagnosticTailStart(text, tokenStart, lineEnd)
+                IsHttpMarkerAt(text, tokenStart) || IsDiagnosticTailStart(text, tokenStart, lineEnd)
             )
             {
                 builder.Append(text, whitespaceStart, tokenStart - whitespaceStart);
@@ -510,7 +507,8 @@ public static class Urls
 
         var first = words[0].TrimEnd('.', ',', ';', ':', '!', '?', ')', '\'', '"');
         if (
-            first is "done"
+            first
+            is "done"
                 or "econnreset"
                 or "retrylater"
                 or "retry"
@@ -796,10 +794,7 @@ public static class Urls
                         atToken = current;
                     }
                 }
-                else if (
-                    current + 1 < tokens.Count
-                    && tokens[current + 1].Line == tokenLine
-                )
+                else if (current + 1 < tokens.Count && tokens[current + 1].Line == tokenLine)
                 {
                     atToken = nextAt[current + 1];
                 }
@@ -821,7 +816,17 @@ public static class Urls
                 builder.Append(text[cursor..start]);
                 builder.Append(queryReplaced);
                 cursor = end;
-                if (SkipProseQueryTail(text, tokens, current, tokenLine, builder, out var nextToken, out var nextCursor))
+                if (
+                    SkipProseQueryTail(
+                        text,
+                        tokens,
+                        current,
+                        tokenLine,
+                        builder,
+                        out var nextToken,
+                        out var nextCursor
+                    )
+                )
                 {
                     cursor = nextCursor;
                     current = nextToken;
@@ -866,10 +871,7 @@ public static class Urls
         var rest = token.AsSpan(cut + 1);
         if (
             rest.Length == 0
-            || (
-                token[cut] == '#'
-                && !rest.Contains('=')
-            )
+            || (token[cut] == '#' && !rest.Contains('='))
             || (
                 !rest.Contains('=')
                 && !prefix.Contains('@')
@@ -893,11 +895,7 @@ public static class Urls
             return -1;
         }
 
-        if (
-            IsDrivePath(token)
-            && token.Length > 2
-            && token[2] is '/' or '\\'
-        )
+        if (IsDrivePath(token) && token.Length > 2 && token[2] is '/' or '\\')
         {
             var driveColon = token.IndexOf(':', 2);
             return driveColon > 0 && driveColon < token.Length - 1 ? driveColon : -1;
@@ -907,26 +905,17 @@ public static class Urls
         return value > 0 && value < token.Length - 1 ? value : -1;
     }
 
-    private static bool TryStripQuotedNetworkCredential(
-        string token,
-        out string replaced
-    )
+    private static bool TryStripQuotedNetworkCredential(string token, out string replaced)
     {
         replaced = token;
         var lead = 0;
-        while (
-            lead < token.Length
-            && token[lead] is '\'' or '"' or '(' or '['
-        )
+        while (lead < token.Length && token[lead] is '\'' or '"' or '(' or '[')
         {
             lead++;
         }
 
         var trail = token.Length;
-        while (
-            trail > lead
-            && token[trail - 1] is '\'' or '"' or ')' or ']'
-        )
+        while (trail > lead && token[trail - 1] is '\'' or '"' or ')' or ']')
         {
             trail--;
         }
@@ -938,9 +927,10 @@ public static class Urls
 
         var core = token[lead..trail];
         if (
-            !(core.StartsWith("//", StringComparison.Ordinal)
-                || core.StartsWith("\\\\", StringComparison.Ordinal))
-            || !core.Contains('@', StringComparison.Ordinal)
+            !(
+                core.StartsWith("//", StringComparison.Ordinal)
+                || core.StartsWith("\\\\", StringComparison.Ordinal)
+            ) || !core.Contains('@', StringComparison.Ordinal)
         )
         {
             return false;
@@ -959,11 +949,7 @@ public static class Urls
         return cut < 0 ? visible : visible[..cut];
     }
 
-    private static bool TryFindCredentialSpan(
-        string value,
-        out int start,
-        out int end
-    )
+    private static bool TryFindCredentialSpan(string value, out int start, out int end)
     {
         start = -1;
         end = -1;
@@ -977,11 +963,7 @@ public static class Urls
         if (schemeColon >= 0)
         {
             var index = schemeColon + 1;
-            if (
-                index + 1 < value.Length
-                && value[index] == '/'
-                && value[index + 1] == '/'
-            )
+            if (index + 1 < value.Length && value[index] == '/' && value[index + 1] == '/')
             {
                 index += 2;
             }
@@ -1079,10 +1061,7 @@ public static class Urls
         var index = 1;
         while (
             index < value.Length
-            && (
-                char.IsAsciiLetterOrDigit(value[index])
-                || value[index] is '+' or '-' or '.'
-            )
+            && (char.IsAsciiLetterOrDigit(value[index]) || value[index] is '+' or '-' or '.')
         )
         {
             index++;
@@ -1100,12 +1079,7 @@ public static class Urls
         return index;
     }
 
-    private static int LastIndexOfChar(
-        string value,
-        char marker,
-        int from,
-        int minimum
-    )
+    private static int LastIndexOfChar(string value, char marker, int from, int minimum)
     {
         for (var index = from; index >= minimum; index--)
         {
@@ -1173,10 +1147,7 @@ public static class Urls
         while (segmentStart < value.Length)
         {
             var segmentEnd = segmentStart;
-            while (
-                segmentEnd < value.Length
-                && !IsSeparator(value[segmentEnd])
-            )
+            while (segmentEnd < value.Length && !IsSeparator(value[segmentEnd]))
             {
                 segmentEnd++;
             }
@@ -1261,10 +1232,7 @@ public static class Urls
 
         if (!trimmed.Any(char.IsWhiteSpace))
         {
-            if (
-                !trimmed.Contains(':', StringComparison.Ordinal)
-                && IsLocalPathValue(trimmed)
-            )
+            if (!trimmed.Contains(':', StringComparison.Ordinal) && IsLocalPathValue(trimmed))
             {
                 return RedactStructuredAddress(text, allowLocalPath: true);
             }
@@ -1439,10 +1407,7 @@ public static class Urls
 
         var hostStart = lastAt + 1;
         var hostEnd = hostStart;
-        while (
-            hostEnd < token.Length
-            && token[hostEnd] is not ('/' or '\\' or '?' or '#')
-        )
+        while (hostEnd < token.Length && token[hostEnd] is not ('/' or '\\' or '?' or '#'))
         {
             hostEnd++;
         }
@@ -1479,10 +1444,7 @@ public static class Urls
             }
 
             var at = LastIndexOfChar(token, '@', authorityEnd - 1, authorityStart);
-            if (
-                at >= authorityStart
-                && LooksLikeHost(token.AsSpan(at + 1, authorityEnd - at - 1))
-            )
+            if (at >= authorityStart && LooksLikeHost(token.AsSpan(at + 1, authorityEnd - at - 1)))
             {
                 builder ??= new StringBuilder(token.Length);
                 builder.Append(token, cursor, authorityStart - cursor);
@@ -1507,11 +1469,7 @@ public static class Urls
     {
         var end = authority.Length;
         var colon = authority.LastIndexOf(':');
-        if (
-            colon > 0
-            && colon < end - 1
-            && IsAllAsciiDigits(authority[(colon + 1)..])
-        )
+        if (colon > 0 && colon < end - 1 && IsAllAsciiDigits(authority[(colon + 1)..]))
         {
             end = colon;
         }
@@ -1578,23 +1536,11 @@ public static class Urls
             _nextNewline[length] = length;
             for (var index = length - 1; index >= 0; index--)
             {
-                _nextNewline[index] = text[index] is '\r' or '\n'
-                    ? index
-                    : _nextNewline[index + 1];
+                _nextNewline[index] = text[index] is '\r' or '\n' ? index : _nextNewline[index + 1];
             }
 
-            Build(
-                '\'',
-                out _nextQuoteSingle,
-                out _nextValidSingle,
-                out _validResultSingle
-            );
-            Build(
-                '"',
-                out _nextQuoteDouble,
-                out _nextValidDouble,
-                out _validResultDouble
-            );
+            Build('\'', out _nextQuoteSingle, out _nextValidSingle, out _validResultSingle);
+            Build('"', out _nextQuoteDouble, out _nextValidDouble, out _validResultDouble);
         }
 
         public int FindEnd(int start, char quote)
@@ -1637,10 +1583,7 @@ public static class Urls
             for (var index = length - 1; index >= 0; index--)
             {
                 var value = text[index];
-                if (
-                    value is '\r' or '\n'
-                    || value is '(' or ')' or '[' or ']' or '{' or '}'
-                )
+                if (value is '\r' or '\n' || value is '(' or ')' or '[' or ']' or '{' or '}')
                 {
                     nearest = -1;
                     nextCloser[index] = -1;
@@ -1747,11 +1690,7 @@ public static class Urls
             return -1;
         }
 
-        private static int Next(
-            int start,
-            char quote,
-            int[] single,
-            int[] quoted
-        ) => start < single.Length ? (quote == '\'' ? single[start] : quoted[start]) : -1;
+        private static int Next(int start, char quote, int[] single, int[] quoted) =>
+            start < single.Length ? (quote == '\'' ? single[start] : quoted[start]) : -1;
     }
 }

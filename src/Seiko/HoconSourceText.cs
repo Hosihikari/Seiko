@@ -107,8 +107,7 @@ internal sealed class HoconRawSourceMap
     public bool IsObjectShape { get; set; }
     public string DeclarationSpelling { get; set; } = "sources";
     public List<string> DeclarationSpellings { get; } = [];
-    public Dictionary<string, bool> DeclarationObjectShapes { get; } =
-        new(StringComparer.Ordinal);
+    public Dictionary<string, bool> DeclarationObjectShapes { get; } = new(StringComparer.Ordinal);
     public string? WholeExpression { get; set; }
     public List<HoconSourceExpression> Expressions { get; } = [];
     public List<string> WholeObjectKeys { get; } = [];
@@ -203,10 +202,7 @@ internal static class HoconSourceText
 
     private sealed class ArrayContribution : RawContribution
     {
-        public ArrayContribution(
-            List<RawItemDefinition> items,
-            List<string> trailingComments
-        )
+        public ArrayContribution(List<RawItemDefinition> items, List<string> trailingComments)
         {
             Items = items;
             TrailingComments = trailingComments;
@@ -340,9 +336,7 @@ internal static class HoconSourceText
                     }
 
                     bool? expressionShape = null;
-                    var expressionKeys = new HashSet<string>(
-                        StringComparer.OrdinalIgnoreCase
-                    );
+                    var expressionKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     if (
                         TryResolveWholeExpressionContribution(
                             document,
@@ -369,9 +363,7 @@ internal static class HoconSourceText
                             map.DeclarationObjectShapes[spelling] = false;
                             for (var i = 0; i < arrayContribution.Items.Count; i++)
                             {
-                                expressionKeys.Add(
-                                    i.ToString(CultureInfo.InvariantCulture)
-                                );
+                                expressionKeys.Add(i.ToString(CultureInfo.InvariantCulture));
                             }
                         }
 
@@ -433,10 +425,7 @@ internal static class HoconSourceText
         return map;
     }
 
-    private static bool IsMaterializedEntry(
-        HoconRawSourceEntry entry,
-        SourceEvaluation evaluation
-    )
+    private static bool IsMaterializedEntry(HoconRawSourceEntry entry, SourceEvaluation evaluation)
     {
         if (entry.Parts.Count == 0)
         {
@@ -466,8 +455,7 @@ internal static class HoconSourceText
     private sealed class SourceEvaluation
     {
         private readonly HoconRoot? _root;
-        private readonly Dictionary<string, bool> _resolved =
-            new(StringComparer.Ordinal);
+        private readonly Dictionary<string, bool> _resolved = new(StringComparer.Ordinal);
 
         public SourceEvaluation(HoconDocument document, HoconRoot? parsed)
         {
@@ -488,9 +476,7 @@ internal static class HoconSourceText
         }
 
         public bool IsMaterialized(HoconRawExpressionPart expression) =>
-            expression.Node is null
-                ? true
-                : EvaluateNode(expression.Node, expression.SourceText);
+            expression.Node is null ? true : EvaluateNode(expression.Node, expression.SourceText);
 
         public bool EvaluateNode(HoconValueNode node, string text)
         {
@@ -511,8 +497,7 @@ internal static class HoconSourceText
                     return false;
                 case HoconScalarNode:
                     var raw = node.Raw(text).Trim();
-                    return !IsOptionalSubstitutionRaw(raw)
-                        || IsSubstitutionPresent(raw);
+                    return !IsOptionalSubstitutionRaw(raw) || IsSubstitutionPresent(raw);
                 default:
                     return true;
             }
@@ -616,11 +601,7 @@ internal static class HoconSourceText
             var segments = member.Key.Segments;
             if (
                 segments.Count == 0
-                || !string.Equals(
-                    segments[0],
-                    "sources",
-                    StringComparison.OrdinalIgnoreCase
-                )
+                || !string.Equals(segments[0], "sources", StringComparison.OrdinalIgnoreCase)
             )
             {
                 continue;
@@ -684,10 +665,7 @@ internal static class HoconSourceText
     public static bool IsPureOptionalSubstitution(string expression) =>
         IsOptionalSubstitutionRaw(expression);
 
-    public static bool TryGetWholeSubstitution(
-        string expression,
-        out string rawSubstitution
-    )
+    public static bool TryGetWholeSubstitution(string expression, out string rawSubstitution)
     {
         rawSubstitution = "";
         var trimmed = expression.Trim();
@@ -704,10 +682,7 @@ internal static class HoconSourceText
         return true;
     }
 
-    public static bool TryParseSubstitutionPath(
-        string raw,
-        out List<string> segments
-    )
+    public static bool TryParseSubstitutionPath(string raw, out List<string> segments)
     {
         segments = [];
         var trimmed = raw.Trim();
@@ -771,15 +746,8 @@ internal static class HoconSourceText
     public static bool PathExists(HoconDocument document, IReadOnlyList<string> path) =>
         ProbePath(document, path) == HoconPathPresence.Present;
 
-    public static HoconPathPresence ProbePath(
-        HoconDocument document,
-        IReadOnlyList<string> path
-    ) =>
-        ProbePathInDocument(
-            document,
-            path,
-            new HashSet<string>(StringComparer.Ordinal)
-        );
+    public static HoconPathPresence ProbePath(HoconDocument document, IReadOnlyList<string> path) =>
+        ProbePathInDocument(document, path, new HashSet<string>(StringComparer.Ordinal));
 
     private static HoconPathPresence ProbePathInDocument(
         HoconDocument document,
@@ -800,13 +768,7 @@ internal static class HoconSourceText
 
         try
         {
-            return ProbeMembers(
-                document.Members,
-                document.Text,
-                path,
-                document,
-                active
-            );
+            return ProbeMembers(document.Members, document.Text, path, document, active);
         }
         finally
         {
@@ -836,10 +798,7 @@ internal static class HoconSourceText
 
             if (
                 segments.Count < path.Count
-                && segments.SequenceEqual(
-                    path.Take(segments.Count),
-                    StringComparer.Ordinal
-                )
+                && segments.SequenceEqual(path.Take(segments.Count), StringComparer.Ordinal)
             )
             {
                 var presence = ProbeNode(
@@ -938,11 +897,7 @@ internal static class HoconSourceText
             case HoconScalarNode:
                 if (TryResolveSimpleSubstitution(node.Raw(text), out var segments))
                 {
-                    return ProbePathInDocument(
-                        document,
-                        segments.Concat(path).ToList(),
-                        active
-                    );
+                    return ProbePathInDocument(document, segments.Concat(path).ToList(), active);
                 }
 
                 return HoconPathPresence.Absent;
@@ -981,12 +936,7 @@ internal static class HoconSourceText
                     return true;
                 }
 
-                if (
-                    !segments.SequenceEqual(
-                        path.Take(segments.Count),
-                        StringComparer.Ordinal
-                    )
-                )
+                if (!segments.SequenceEqual(path.Take(segments.Count), StringComparer.Ordinal))
                 {
                     continue;
                 }
@@ -1037,11 +987,7 @@ internal static class HoconSourceText
             return result;
         }
 
-        CollectTopLevelSubstitutions(
-            document.Members[0].Value,
-            document.Text,
-            result
-        );
+        CollectTopLevelSubstitutions(document.Members[0].Value, document.Text, result);
         return result;
     }
 
@@ -1131,17 +1077,11 @@ internal static class HoconSourceText
                 foreach (var member in obj.Members)
                 {
                     var segments = member.Key.Segments;
-                    if (
-                        segments.Count > 0
-                        && removedKeys.Contains(segments[0])
-                    )
+                    if (segments.Count > 0 && removedKeys.Contains(segments[0]))
                     {
                         foundKeys.Add(segments[0]);
                         offsets.Add(
-                            (
-                                member.Key.Start - prefix.Length,
-                                member.Value.End - prefix.Length
-                            )
+                            (member.Key.Start - prefix.Length, member.Value.End - prefix.Length)
                         );
                     }
                 }
@@ -1183,9 +1123,7 @@ internal static class HoconSourceText
         }
 
         Collect(document.Members[0].Value);
-        var missing = removed
-            .Where(item => !foundKeys.Contains(item.Key))
-            .ToList();
+        var missing = removed.Where(item => !foundKeys.Contains(item.Key)).ToList();
         if (missing.Count > 0)
         {
             if (!objectShape)
@@ -1197,9 +1135,7 @@ internal static class HoconSourceText
 
             var overrides = string.Join(
                 ", ",
-                missing.Select(item =>
-                    $"{HoconConfig.FormatKey(item.Key)} = null"
-                )
+                missing.Select(item => $"{HoconConfig.FormatKey(item.Key)} = null")
             );
             var combined = expression + $" {{ {overrides} }}";
             try
@@ -1334,10 +1270,7 @@ internal static class HoconSourceText
         while (trailingOptionalStart > 0)
         {
             var part = concat.Parts[trailingOptionalStart - 1];
-            if (
-                part is HoconScalarNode scalar
-                && IsOptionalSubstitutionRaw(scalar.Raw(synthetic))
-            )
+            if (part is HoconScalarNode scalar && IsOptionalSubstitutionRaw(scalar.Raw(synthetic)))
             {
                 trailingOptionalStart--;
                 continue;
@@ -1380,8 +1313,7 @@ internal static class HoconSourceText
 
             if (target is null)
             {
-                reason =
-                    "trailing optional source expression has no literal array to extend";
+                reason = "trailing optional source expression has no literal array to extend";
                 return false;
             }
 
@@ -1436,8 +1368,7 @@ internal static class HoconSourceText
             && TryResolveSimpleSubstitution(trailingScalar.Raw(synthetic), out _)
         )
         {
-            reason =
-                "cannot append sources after a trailing collection expression safely";
+            reason = "cannot append sources after a trailing collection expression safely";
             return false;
         }
 
@@ -1445,22 +1376,15 @@ internal static class HoconSourceText
         return false;
     }
 
-    private static bool ContainsOptionalSubstitution(
-        HoconValueNode node,
-        string text
-    ) =>
-        node is HoconScalarNode scalar
-        && IsOptionalSubstitutionRaw(scalar.Raw(text));
+    private static bool ContainsOptionalSubstitution(HoconValueNode node, string text) =>
+        node is HoconScalarNode scalar && IsOptionalSubstitutionRaw(scalar.Raw(text));
 
     private static bool IsOptionalSourceResolvedNonEmpty(
         HoconDocument? sourceDocument,
         string optionalRaw
     )
     {
-        if (
-            sourceDocument is null
-            || !TryResolveSimpleSubstitution(optionalRaw, out var segments)
-        )
+        if (sourceDocument is null || !TryResolveSimpleSubstitution(optionalRaw, out var segments))
         {
             return false;
         }
@@ -1530,11 +1454,7 @@ internal static class HoconSourceText
         }
     }
 
-    private static (int Start, int End, string Text) RemovalSpan(
-        string text,
-        int start,
-        int end
-    )
+    private static (int Start, int End, string Text) RemovalSpan(string text, int start, int end)
     {
         var lineStart = start == 0 ? 0 : text.LastIndexOf('\n', start - 1) + 1;
         var lineEnd = text.IndexOf('\n', end);
@@ -1543,10 +1463,7 @@ internal static class HoconSourceText
             lineEnd = text.Length;
         }
 
-        if (
-            text[lineStart..start].Trim().Length == 0
-            && text[end..lineEnd].Trim().Length == 0
-        )
+        if (text[lineStart..start].Trim().Length == 0 && text[end..lineEnd].Trim().Length == 0)
         {
             start = lineStart;
             end = lineEnd < text.Length ? lineEnd + 1 : lineEnd;
@@ -1606,7 +1523,9 @@ internal static class HoconSourceText
             MergeEntry(map, entry);
             if (trackPhysicalOrder)
             {
-                map.ArrayEntries.Add(map.Entries.TryGetValue(entry.Key, out var merged) ? merged : entry);
+                map.ArrayEntries.Add(
+                    map.Entries.TryGetValue(entry.Key, out var merged) ? merged : entry
+                );
             }
         }
     }
@@ -1637,11 +1556,7 @@ internal static class HoconSourceText
         var member = expressionDocument.Members[0];
         if (
             member.Key.Segments.Count != 1
-            || !string.Equals(
-                member.Key.Segments[0],
-                "sources",
-                StringComparison.OrdinalIgnoreCase
-            )
+            || !string.Equals(member.Key.Segments[0], "sources", StringComparison.OrdinalIgnoreCase)
         )
         {
             return false;
@@ -1660,12 +1575,7 @@ internal static class HoconSourceText
         {
             contribution = new ObjectContribution(
                 definitions,
-                ResolveObjectTrailingComments(
-                    member.Value,
-                    synthetic,
-                    document,
-                    state
-                )
+                ResolveObjectTrailingComments(member.Value, synthetic, document, state)
             );
             return true;
         }
@@ -1688,10 +1598,7 @@ internal static class HoconSourceText
         return false;
     }
 
-    private static bool TryResolveSimpleSubstitution(
-        string raw,
-        out List<string> segments
-    )
+    private static bool TryResolveSimpleSubstitution(string raw, out List<string> segments)
     {
         segments = [];
         var trimmed = raw.Trim();
@@ -1710,10 +1617,7 @@ internal static class HoconSourceText
             inner = inner[1..].Trim();
         }
 
-        if (
-            inner.Length == 0
-            || !HoconPath.TryParse(inner, out var path)
-        )
+        if (inner.Length == 0 || !HoconPath.TryParse(inner, out var path))
         {
             return false;
         }
@@ -1725,8 +1629,7 @@ internal static class HoconSourceText
     private sealed class PathResolutionState
     {
         public HashSet<string> Active { get; } = new(StringComparer.Ordinal);
-        public Dictionary<string, RawContribution?> Cached { get; } =
-            new(StringComparer.Ordinal);
+        public Dictionary<string, RawContribution?> Cached { get; } = new(StringComparer.Ordinal);
     }
 
     private static RawContribution? CloneContribution(RawContribution? contribution) =>
@@ -1740,9 +1643,7 @@ internal static class HoconSourceText
                 array.Items.ToList(),
                 array.TrailingComments.ToList()
             ),
-            ExpressionContribution expression => new ExpressionContribution(
-                expression.RawText
-            ),
+            ExpressionContribution expression => new ExpressionContribution(expression.RawText),
             _ => null,
         };
 
@@ -1775,13 +1676,7 @@ internal static class HoconSourceText
 
         try
         {
-            var result = ResolveFromMembers(
-                document.Members,
-                document.Text,
-                path,
-                document,
-                state
-            );
+            var result = ResolveFromMembers(document.Members, document.Text, path, document, state);
             state.Cached[key] = CloneContribution(result);
             return result;
         }
@@ -1810,23 +1705,14 @@ internal static class HoconSourceText
             {
                 result = CombineContributions(
                     result,
-                    ResolveNodeContribution(
-                        member.Value,
-                        text,
-                        document,
-                        state,
-                        member.Operator
-                    )
+                    ResolveNodeContribution(member.Value, text, document, state, member.Operator)
                 );
                 continue;
             }
 
             if (
                 segments.Count < path.Count
-                && segments.SequenceEqual(
-                    path.Take(segments.Count),
-                    StringComparer.Ordinal
-                )
+                && segments.SequenceEqual(path.Take(segments.Count), StringComparer.Ordinal)
             )
             {
                 result = CombineContributions(
@@ -1856,10 +1742,7 @@ internal static class HoconSourceText
                     member.LeadingComments.ToList(),
                     member.TrailingComment
                 );
-                result = CombineContributions(
-                    result,
-                    new ObjectContribution([definition])
-                );
+                result = CombineContributions(result, new ObjectContribution([definition]));
             }
         }
 
@@ -1944,10 +1827,7 @@ internal static class HoconSourceText
 
             if (
                 segments.Count < path.Count
-                && segments.SequenceEqual(
-                    path.Take(segments.Count),
-                    StringComparer.Ordinal
-                )
+                && segments.SequenceEqual(path.Take(segments.Count), StringComparer.Ordinal)
             )
             {
                 result = CombineContributions(
@@ -1970,19 +1850,17 @@ internal static class HoconSourceText
             {
                 result = CombineContributions(
                     result,
-                    new ObjectContribution(
-                        [
-                            new RawEntryDefinition(
-                                segments.Skip(path.Count).ToList(),
-                                definition.Operator,
-                                definition.ValueNode,
-                                definition.ValueText,
-                                definition.SourceText,
-                                definition.LeadingComments,
-                                definition.TrailingComment
-                            ),
-                        ]
-                    )
+                    new ObjectContribution([
+                        new RawEntryDefinition(
+                            segments.Skip(path.Count).ToList(),
+                            definition.Operator,
+                            definition.ValueNode,
+                            definition.ValueText,
+                            definition.SourceText,
+                            definition.LeadingComments,
+                            definition.TrailingComment
+                        ),
+                    ])
                 );
             }
         }
@@ -2000,23 +1878,11 @@ internal static class HoconSourceText
     {
         if (op == "+=")
         {
-            var item = new RawItemDefinition(
-                BuildItemParts(node, text),
-                [],
-                null
-            );
+            var item = new RawItemDefinition(BuildItemParts(node, text), [], null);
             return new ArrayContribution([item], []);
         }
 
-        if (
-            TryFoldResolvedObjectDefinitions(
-                node,
-                text,
-                document,
-                state,
-                out var definitions
-            )
-        )
+        if (TryFoldResolvedObjectDefinitions(node, text, document, state, out var definitions))
         {
             return new ObjectContribution(
                 definitions,
@@ -2024,16 +1890,7 @@ internal static class HoconSourceText
             );
         }
 
-        if (
-            TryFoldResolvedArrayItems(
-                node,
-                text,
-                document,
-                state,
-                out var items,
-                out var trailing
-            )
-        )
+        if (TryFoldResolvedArrayItems(node, text, document, state, out var items, out var trailing))
         {
             return new ArrayContribution(items, trailing);
         }
@@ -2058,9 +1915,7 @@ internal static class HoconSourceText
             var comments = new List<string>();
             foreach (var part in concat.Parts)
             {
-                comments.AddRange(
-                    ResolveObjectTrailingComments(part, text, document, state)
-                );
+                comments.AddRange(ResolveObjectTrailingComments(part, text, document, state));
             }
 
             return comments;
@@ -2122,10 +1977,7 @@ internal static class HoconSourceText
             && TryResolveSimpleSubstitution(node.Raw(text), out var segments)
         )
         {
-            if (
-                ResolvePathContribution(document, segments, state)
-                is ObjectContribution obj
-            )
+            if (ResolvePathContribution(document, segments, state) is ObjectContribution obj)
             {
                 definitions = obj.Definitions;
                 return true;
@@ -2189,10 +2041,7 @@ internal static class HoconSourceText
             && TryResolveSimpleSubstitution(node.Raw(text), out var segments)
         )
         {
-            if (
-                ResolvePathContribution(document, segments, state)
-                is ArrayContribution array
-            )
+            if (ResolvePathContribution(document, segments, state) is ArrayContribution array)
             {
                 items = array.Items;
                 trailingComments = array.TrailingComments;
@@ -2245,11 +2094,7 @@ internal static class HoconSourceText
         return false;
     }
 
-    private static void ApplyMember(
-        GroupState group,
-        HoconMember member,
-        HoconDocument document
-    )
+    private static void ApplyMember(GroupState group, HoconMember member, HoconDocument document)
     {
         var segments = member.Key.Segments;
         if (segments.Count > 1)
@@ -2263,10 +2108,7 @@ internal static class HoconSourceText
                 member.LeadingComments.ToList(),
                 member.TrailingComment
             );
-            ApplyNormal(
-                group,
-                new ObjectContribution([definition])
-            );
+            ApplyNormal(group, new ObjectContribution([definition]));
             return;
         }
 
@@ -2304,14 +2146,7 @@ internal static class HoconSourceText
                 )
             );
         }
-        else if (
-            TryFoldArrayItems(
-                member.Value,
-                document.Text,
-                out var items,
-                out var trailing
-            )
-        )
+        else if (TryFoldArrayItems(member.Value, document.Text, out var items, out var trailing))
         {
             contribution = new ArrayContribution(items, trailing);
         }
@@ -2338,9 +2173,7 @@ internal static class HoconSourceText
         group.Value = contribution;
     }
 
-    private static HoconRawSourceEntry ConvertDefinition(
-        RawEntryDefinition definition
-    )
+    private static HoconRawSourceEntry ConvertDefinition(RawEntryDefinition definition)
     {
         var entry = new HoconRawSourceEntry(definition.KeySegments[0]);
         if (definition.KeySegments.Count > 1)
@@ -2376,10 +2209,7 @@ internal static class HoconSourceText
         return entry;
     }
 
-    private static void MergeEntry(
-        HoconRawSourceMap map,
-        HoconRawSourceEntry entry
-    )
+    private static void MergeEntry(HoconRawSourceMap map, HoconRawSourceEntry entry)
     {
         if (!map.Entries.TryGetValue(entry.Key, out var existing))
         {
@@ -2392,10 +2222,7 @@ internal static class HoconSourceText
         existing.TrailingComment = entry.TrailingComment ?? existing.TrailingComment;
     }
 
-    private static void MergeLiteral(
-        HoconRawSourceMap map,
-        HoconRawSourceEntry entry
-    )
+    private static void MergeLiteral(HoconRawSourceMap map, HoconRawSourceEntry entry)
     {
         if (!map.LiteralEntries.TryGetValue(entry.Key, out var existing))
         {
@@ -2408,10 +2235,7 @@ internal static class HoconSourceText
         existing.TrailingComment = entry.TrailingComment ?? existing.TrailingComment;
     }
 
-    private static List<HoconRawPart> BuildItemParts(
-        HoconValueNode node,
-        string text
-    )
+    private static List<HoconRawPart> BuildItemParts(HoconValueNode node, string text)
     {
         if (TryFoldEntryFields(node, text, out var fields))
         {
@@ -2500,14 +2324,7 @@ internal static class HoconSourceText
             trailingComments = [];
             foreach (var part in concat.Parts)
             {
-                if (
-                    !TryFoldArrayItems(
-                        part,
-                        text,
-                        out var partItems,
-                        out var partTrailing
-                    )
-                )
+                if (!TryFoldArrayItems(part, text, out var partItems, out var partTrailing))
                 {
                     items = [];
                     trailingComments = [];

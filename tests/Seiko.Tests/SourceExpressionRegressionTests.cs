@@ -68,10 +68,7 @@ public sealed class SourceExpressionRegressionTests
             new SeikoClient().ListSources(fixture.Root).Select(source => source.Id).ToArray()
         );
 
-        File.AppendAllText(
-            path,
-            "\nfutureMirrors = [\"https://127.0.0.1/m\"]\n"
-        );
+        File.AppendAllText(path, "\nfutureMirrors = [\"https://127.0.0.1/m\"]\n");
         var source = new SeikoClient().ListSources(fixture.Root).Single(item => item.Id == "x");
         Assert.Equal(["https://127.0.0.1/m"], source.Mirrors);
     }
@@ -144,31 +141,31 @@ public sealed class SourceExpressionRegressionTests
             layout switch
             {
                 "version" => """
-                  schemaVersion = 2
-                  base = {
-                    one = {
-                      id = x
-                      index = x
-                      version = "1.2"
-                    }
+                schemaVersion = 2
+                base = {
+                  one = {
+                    id = x
+                    index = x
+                    version = "1.2"
                   }
-                  sources = ${base}
-                  sei = [{ name = p, version = ${?sources.one.version} }]
-                  """,
+                }
+                sources = ${base}
+                sei = [{ name = p, version = ${?sources.one.version} }]
+                """,
                 "id-ref" => """
-                  schemaVersion = 2
-                  base = { one = { id = x, index = x } }
-                  sources = ${base}
-                  foo = ${sources.one.id}
-                  sei = []
-                  """,
+                schemaVersion = 2
+                base = { one = { id = x, index = x } }
+                sources = ${base}
+                foo = ${sources.one.id}
+                sei = []
+                """,
                 _ => """
-                  schemaVersion = 2
-                  base = { one = { id = x, index = x } }
-                  sources = { one = ${base.one} }
-                  foo = ${sources.one.id}
-                  sei = []
-                  """,
+                schemaVersion = 2
+                base = { one = { id = x, index = x } }
+                sources = { one = ${base.one} }
+                foo = ${sources.one.id}
+                sei = []
+                """,
             }
         );
 
@@ -187,7 +184,11 @@ public sealed class SourceExpressionRegressionTests
     [Theory]
     [InlineData("expression-array", new[] { "x", "added" }, new[] { "x", "f", "added" })]
     [InlineData("expression-array-swapped", new[] { "x", "added" }, new[] { "x", "f", "added" })]
-    [InlineData("expression-array-effective", new[] { "x", "y", "added" }, new[] { "x", "y", "f", "added" })]
+    [InlineData(
+        "expression-array-effective",
+        new[] { "x", "y", "added" },
+        new[] { "x", "y", "f", "added" }
+    )]
     [InlineData("literal-array", new[] { "x", "added" }, new[] { "x", "f", "added" })]
     [InlineData("literal-array-swapped", new[] { "x", "added" }, new[] { "x", "f", "added" })]
     public void SourceAdd_PreservesMixedUnmaterializedObjectMember(
@@ -202,41 +203,41 @@ public sealed class SourceExpressionRegressionTests
             layout switch
             {
                 "expression-array" => """
-                  schemaVersion = 2
-                  base = [{ id = x, index = x }]
-                  sources = ${base}
-                  Sources = { two = ${?future} }
-                  sei = []
-                  """,
+                schemaVersion = 2
+                base = [{ id = x, index = x }]
+                sources = ${base}
+                Sources = { two = ${?future} }
+                sei = []
+                """,
                 "expression-array-swapped" => """
-                  schemaVersion = 2
-                  base = [{ id = x, index = x }]
-                  Sources = { two = ${?future} }
-                  sources = ${base}
-                  sei = []
-                  """,
+                schemaVersion = 2
+                base = [{ id = x, index = x }]
+                Sources = { two = ${?future} }
+                sources = ${base}
+                sei = []
+                """,
                 "expression-array-effective" => """
-                  schemaVersion = 2
-                  base = [{ id = x, index = x }]
-                  sources = ${base}
-                  Sources = {
-                    two = ${?future}
-                    three = { id = y, index = y }
-                  }
-                  sei = []
-                  """,
+                schemaVersion = 2
+                base = [{ id = x, index = x }]
+                sources = ${base}
+                Sources = {
+                  two = ${?future}
+                  three = { id = y, index = y }
+                }
+                sei = []
+                """,
                 "literal-array-swapped" => """
-                  schemaVersion = 2
-                  Sources = { two = ${?future} }
-                  sources = [{ id = x, index = x }]
-                  sei = []
-                  """,
+                schemaVersion = 2
+                Sources = { two = ${?future} }
+                sources = [{ id = x, index = x }]
+                sei = []
+                """,
                 _ => """
-                  schemaVersion = 2
-                  sources = [{ id = x, index = x }]
-                  Sources = { two = ${?future} }
-                  sei = []
-                  """,
+                schemaVersion = 2
+                sources = [{ id = x, index = x }]
+                Sources = { two = ${?future} }
+                sei = []
+                """,
             }
         );
 
@@ -272,39 +273,36 @@ public sealed class SourceExpressionRegressionTests
             layout switch
             {
                 "expression-array" => """
-                  schemaVersion = 2
-                  base = [{ id = x, index = x }]
-                  sources = ${base}
-                  Sources = {
-                    a = ${?future}
-                    z = { id = y, index = y }
-                  }
-                  sei = []
-                  """,
+                schemaVersion = 2
+                base = [{ id = x, index = x }]
+                sources = ${base}
+                Sources = {
+                  a = ${?future}
+                  z = { id = y, index = y }
+                }
+                sei = []
+                """,
                 "literal-array" => """
-                  schemaVersion = 2
-                  sources = [{ id = x, index = x }]
-                  Sources = {
-                    a = ${?future}
-                    z = { id = y, index = y }
-                  }
-                  sei = []
-                  """,
+                schemaVersion = 2
+                sources = [{ id = x, index = x }]
+                Sources = {
+                  a = ${?future}
+                  z = { id = y, index = y }
+                }
+                sei = []
+                """,
                 _ => """
-                  schemaVersion = 2
-                  base = { one = { id = x, index = x } }
-                  sources = ${base}
-                  Sources = [${?future}]
-                  sei = []
-                  """,
+                schemaVersion = 2
+                base = { one = { id = x, index = x } }
+                sources = ${base}
+                Sources = [${?future}]
+                sei = []
+                """,
             }
         );
         var client = new SeikoClient();
         var before = client.ListSources(fixture.Root).Select(source => source.Id).ToArray();
-        Assert.Equal(
-            layout == "expression-object-array" ? ["x"] : ["x", "y"],
-            before
-        );
+        Assert.Equal(layout == "expression-object-array" ? ["x"] : ["x", "y"], before);
 
         client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
 
@@ -316,9 +314,7 @@ public sealed class SourceExpressionRegressionTests
 
         File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
         Assert.Equal(
-            layout == "expression-object-array"
-                ? ["f", "x", "added"]
-                : ["x", "f", "y", "added"],
+            layout == "expression-object-array" ? ["f", "x", "added"] : ["x", "f", "y", "added"],
             client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
         );
     }
@@ -333,26 +329,26 @@ public sealed class SourceExpressionRegressionTests
             fixture,
             layout == "expression-array"
                 ? """
-                  schemaVersion = 2
-                  base = [{ id = x, index = x }]
-                  sources = ${base}
-                  Sources = {
-                    a = ${?future}
-                    z = { id = y, index = y }
-                    zzz = { id = r, index = r }
-                  }
-                  sei = []
-                  """
+                schemaVersion = 2
+                base = [{ id = x, index = x }]
+                sources = ${base}
+                Sources = {
+                  a = ${?future}
+                  z = { id = y, index = y }
+                  zzz = { id = r, index = r }
+                }
+                sei = []
+                """
                 : """
-                  schemaVersion = 2
-                  sources = [{ id = x, index = x }]
-                  Sources = {
-                    a = ${?future}
-                    z = { id = y, index = y }
-                    zzz = { id = r, index = r }
-                  }
-                  sei = []
-                  """
+                schemaVersion = 2
+                sources = [{ id = x, index = x }]
+                Sources = {
+                  a = ${?future}
+                  z = { id = y, index = y }
+                  zzz = { id = r, index = r }
+                }
+                sei = []
+                """
         );
         var client = new SeikoClient();
         Assert.Equal(
@@ -424,10 +420,7 @@ public sealed class SourceExpressionRegressionTests
         var client = new SeikoClient();
         client.SourceRemove(fixture.Root, "y");
 
-        Assert.Equal(
-            ["x"],
-            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
-        );
+        Assert.Equal(["x"], client.ListSources(fixture.Root).Select(source => source.Id).ToArray());
         File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
         Assert.Equal(
             ["x", "f"],
@@ -495,10 +488,7 @@ public sealed class SourceExpressionRegressionTests
 
         Assert.Contains("${base}", File.ReadAllText(path));
         Assert.Contains("${?future}", File.ReadAllText(path));
-        Assert.Equal(
-            ["x"],
-            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
-        );
+        Assert.Equal(["x"], client.ListSources(fixture.Root).Select(source => source.Id).ToArray());
         File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
         Assert.Equal(
             ["f", "x"],
@@ -562,10 +552,7 @@ public sealed class SourceExpressionRegressionTests
         client.SourceRemove(fixture.Root, "y");
 
         Assert.Contains("${?future}", File.ReadAllText(path));
-        Assert.Equal(
-            ["x"],
-            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
-        );
+        Assert.Equal(["x"], client.ListSources(fixture.Root).Select(source => source.Id).ToArray());
         File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
         Assert.Equal(
             ["f", "x"],
@@ -810,25 +797,25 @@ public sealed class SourceExpressionRegressionTests
     private static string CrossContainerOptionalConfig(string layout) =>
         layout == "object"
             ? """
-              schemaVersion = 2
-              sources = {
-                a = ${?future}
-                b = { id = y, index = y }
-                c = { id = x, index = x }
-              }
-              Sources = {
-                a = ${?later}
-              }
-              sei = []
-              """
+                schemaVersion = 2
+                sources = {
+                  a = ${?future}
+                  b = { id = y, index = y }
+                  c = { id = x, index = x }
+                }
+                Sources = {
+                  a = ${?later}
+                }
+                sei = []
+                """
             : """
-              schemaVersion = 2
-              sources.a = ${?future}
-              sources.b = { id = y, index = y }
-              sources.c = { id = x, index = x }
-              Sources.a = ${?later}
-              sei = []
-              """;
+                schemaVersion = 2
+                sources.a = ${?future}
+                sources.b = { id = y, index = y }
+                sources.c = { id = x, index = x }
+                Sources.a = ${?later}
+                sei = []
+                """;
 
     [Theory]
     [InlineData("object", "add", "future", new[] { "f", "y", "x", "added" })]
@@ -928,20 +915,9 @@ public sealed class SourceExpressionRegressionTests
         }
         else if (exit == "cli")
         {
-            var env = new Dictionary<string, string>
-            {
-                ["SEIKO_STORE"] = fixture.StoreDirectory,
-            };
+            var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
             var cli = Cli.Run(
-                [
-                    "source",
-                    "add",
-                    "added",
-                    "http://127.0.0.1/y",
-                    "--root",
-                    fixture.Root,
-                    "--json",
-                ],
+                ["source", "add", "added", "http://127.0.0.1/y", "--root", fixture.Root, "--json"],
                 env
             );
             Assert.NotEqual(0, cli.ExitCode);

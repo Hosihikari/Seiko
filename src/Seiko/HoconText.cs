@@ -92,6 +92,7 @@ internal abstract class HoconValueNode
 
     public int Start { get; }
     public int End { get; }
+
     public string Raw(string text) => text[Start..End];
 }
 
@@ -244,11 +245,7 @@ internal static class HoconText
         }
     }
 
-    private static HoconMember ParseMember(
-        string text,
-        ref int index,
-        List<string> leadingComments
-    )
+    private static HoconMember ParseMember(string text, ref int index, List<string> leadingComments)
     {
         var key = ParseKeyPath(text, ref index);
         index = SkipSpaces(text, index);
@@ -310,8 +307,7 @@ internal static class HoconText
                     var current = text[index];
                     if (
                         char.IsWhiteSpace(current)
-                        || current is '.' or '=' or ':' or '{' or '}' or '[' or ']' or ','
-                            or '#'
+                        || current is '.' or '=' or ':' or '{' or '}' or '[' or ']' or ',' or '#'
                         || IsLineComment(text, index)
                     )
                     {
@@ -360,10 +356,7 @@ internal static class HoconText
             }
 
             var current = text[look];
-            if (
-                current is '\n' or '\r' or ',' or '}' or ']' or '#'
-                || IsLineComment(text, look)
-            )
+            if (current is '\n' or '\r' or ',' or '}' or ']' or '#' || IsLineComment(text, look))
             {
                 break;
             }
@@ -372,9 +365,7 @@ internal static class HoconText
         }
 
         index = parts[^1].End;
-        return parts.Count == 1
-            ? parts[0]
-            : new HoconConcatNode(start, parts[^1].End, parts);
+        return parts.Count == 1 ? parts[0] : new HoconConcatNode(start, parts[^1].End, parts);
     }
 
     private static HoconValueNode ParseValueTerm(string text, ref int index)
@@ -420,10 +411,7 @@ internal static class HoconText
 
             if (
                 current is '"' or '$'
-                && (
-                    current == '"'
-                    || (index + 1 < text.Length && text[index + 1] == '{')
-                )
+                && (current == '"' || (index + 1 < text.Length && text[index + 1] == '{'))
             )
             {
                 break;
@@ -488,11 +476,7 @@ internal static class HoconText
         return new HoconArrayNode(start, index, items, trailing);
     }
 
-    private static void CaptureTrailingComment(
-        string text,
-        ref int index,
-        out string? comment
-    )
+    private static void CaptureTrailingComment(string text, ref int index, out string? comment)
     {
         comment = null;
         var look = SkipSpaces(text, index);

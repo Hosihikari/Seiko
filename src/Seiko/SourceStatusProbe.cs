@@ -92,9 +92,7 @@ internal static class SourceStatusProbe
     )
     {
         var problems =
-            selectedIndex >= 0
-                ? new List<string>(locations[selectedIndex].Problems)
-                : [];
+            selectedIndex >= 0 ? new List<string>(locations[selectedIndex].Problems) : [];
         for (var i = 0; i < locations.Count; i++)
         {
             if (i == selectedIndex)

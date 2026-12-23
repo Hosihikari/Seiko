@@ -30,10 +30,7 @@ public sealed class UrlRedactionTests
             "source 'x' index http://demo:PASS@example.invalid/a.json?a=1 done"
         );
 
-        Assert.Equal(
-            "source 'x' index http://example.invalid/a.json done",
-            result
-        );
+        Assert.Equal("source 'x' index http://example.invalid/a.json done", result);
     }
 
     [Fact]
@@ -86,447 +83,216 @@ public sealed class UrlRedactionTests
         Assert.DoesNotContain("QUERY", result);
     }
 
-    public static TheoryData<string, string> StructuredAddressRedactions => new()
-    {
+    public static TheoryData<string, string> StructuredAddressRedactions =>
+        new()
         {
-            "https://127.0.0.1/a?sig=FIRST SECRETTAIL https://127.0.0.1/b",
-            "https://127.0.0.1/a"
-        },
-        {
-            "https://127.0.0.1/a?x=A SECRETTAIL foo:bar@baz",
-            "https://127.0.0.1/a"
-        },
-        {
-            "https://127.0.0.1/a?token=FIRST SECRETTAIL",
-            "https://127.0.0.1/a"
-        },
-        {
-            "https://127.0.0.1/a?sig=FIRST'SECRET",
-            "https://127.0.0.1/a"
-        },
-        {
-            "https://127.0.0.1/p q:a@v/r?key=SECRET",
-            "https://127.0.0.1/p%20q:a@v/r"
-        },
-        {
-            "https://127.0.0.1/p /q:a@v/r?key=SECRET",
-            "https://127.0.0.1/p%20/q:a@v/r"
-        },
-        {
-            "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
-            "https://127.0.0.1/my%20folder/pkg@v1/index.json"
-        },
-        {
-            "http://user:PASS WORD@127.0.0.1/a?sig=SEC",
-            "http://127.0.0.1/a"
-        },
-        {
-            "user:PASS WORD@127.0.0.1/a?sig=SEC",
-            "127.0.0.1/a"
-        },
-        {
-            "//user:PASS WORD@127.0.0.1/a?sig=SEC",
-            "//127.0.0.1/a"
-        },
-        {
-            "https:/user:PASS WORD@127.0.0.1/a?sig=SEC",
-            "https:/127.0.0.1/a"
-        },
-        {
-            "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC",
-            "https:/127.0.0.1/a"
-        },
-        {
-            "https:/user:PASS/a:b/c@127.0.0.1/q",
-            "https:/127.0.0.1/q"
-        },
-        {
-            "https:/user:PASS/a:b/@127.0.0.1/q",
-            "https:/127.0.0.1/q"
-        },
-        {
-            "https://127.0.0.1/p@a /q:a@v/r?key=SECRET",
-            "https://127.0.0.1/p@a%20/q:a@v/r"
-        },
-        {
-            "https:/user:PASS?extra@127.0.0.1/a",
-            "https:/127.0.0.1/a"
-        },
-        {
-            "user:PASS#WORD@127.0.0.1/a",
-            "127.0.0.1/a"
-        },
-        {
-            "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC",
-            "/prefix/127.0.0.1/path"
-        },
-        {
-            "/user:PASS/WORD@127.0.0.1/a",
-            "/127.0.0.1/a"
-        },
-        {
-            "C:/user:PASS/a/b@127.0.0.1/path?sig=SEC",
-            "C:/127.0.0.1/path"
-        },
-        {
-            "https://127.0.0.1/a https://127.0.0.1/b",
-            "https://127.0.0.1/a%20https://127.0.0.1/b"
-        },
-        { "\\\\user:PASS@127.0.0.1\\a?sig=SECRET", "\\\\127.0.0.1\\a" },
-        {
-            "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
-            "https://127.0.0.1/a%20https://127.0.0.1/b"
-        },
-        {
-            "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET",
-            "https:/127.0.0.1/a"
-        },
-        { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
-        {
-            "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET",
-            "https:/127.0.0.1/a"
-        },
-        {
-            "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
-            "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
-        },
-        {
-            "https://127.0.0.1/redirect/http://localhost:80",
-            "https://127.0.0.1/redirect/http://localhost:80"
-        },
-        {
-            "https://127.0.0.1/redirect/http://localhost/",
-            "https://127.0.0.1/redirect/http://localhost/"
-        },
-        {
-            "https://127.0.0.1/pkg http://AbCd:80/a",
-            "https://127.0.0.1/pkg%20http://AbCd:80/a"
-        },
-        {
-            "https://127.0.0.1/p  https://EXAMPLE.invalid:443/path",
-            "https://127.0.0.1/p%20%20https://EXAMPLE.invalid:443/path"
-        },
-        {
-            "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-            "https://127.0.0.1/p%20https://127.0.0.1/b"
-        },
-        {
-            "https://127.0.0.1/a failed b/c?sig=SECRET",
-            "https://127.0.0.1/a%20failed%20b/c"
-        },
-        {
-            "https:/user:PASS failed WORD@127.0.0.1/x",
-            "https:/127.0.0.1/x"
-        },
-        {
-            "https://127.0.0.1/p 123 a?sig=SECRET",
-            "https://127.0.0.1/p%20123%20a"
-        },
-    };
+            {
+                "https://127.0.0.1/a?sig=FIRST SECRETTAIL https://127.0.0.1/b",
+                "https://127.0.0.1/a"
+            },
+            { "https://127.0.0.1/a?x=A SECRETTAIL foo:bar@baz", "https://127.0.0.1/a" },
+            { "https://127.0.0.1/a?token=FIRST SECRETTAIL", "https://127.0.0.1/a" },
+            { "https://127.0.0.1/a?sig=FIRST'SECRET", "https://127.0.0.1/a" },
+            { "https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:a@v/r" },
+            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p%20/q:a@v/r" },
+            {
+                "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
+                "https://127.0.0.1/my%20folder/pkg@v1/index.json"
+            },
+            { "http://user:PASS WORD@127.0.0.1/a?sig=SEC", "http://127.0.0.1/a" },
+            { "user:PASS WORD@127.0.0.1/a?sig=SEC", "127.0.0.1/a" },
+            { "//user:PASS WORD@127.0.0.1/a?sig=SEC", "//127.0.0.1/a" },
+            { "https:/user:PASS WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
+            { "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
+            { "https:/user:PASS/a:b/c@127.0.0.1/q", "https:/127.0.0.1/q" },
+            { "https:/user:PASS/a:b/@127.0.0.1/q", "https:/127.0.0.1/q" },
+            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/q:a@v/r" },
+            { "https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a" },
+            { "user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a" },
+            { "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC", "/prefix/127.0.0.1/path" },
+            { "/user:PASS/WORD@127.0.0.1/a", "/127.0.0.1/a" },
+            { "C:/user:PASS/a/b@127.0.0.1/path?sig=SEC", "C:/127.0.0.1/path" },
+            {
+                "https://127.0.0.1/a https://127.0.0.1/b",
+                "https://127.0.0.1/a%20https://127.0.0.1/b"
+            },
+            { "\\\\user:PASS@127.0.0.1\\a?sig=SECRET", "\\\\127.0.0.1\\a" },
+            {
+                "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
+                "https://127.0.0.1/a%20https://127.0.0.1/b"
+            },
+            { "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
+            { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
+            { "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
+            {
+                "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
+                "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
+            },
+            {
+                "https://127.0.0.1/redirect/http://localhost:80",
+                "https://127.0.0.1/redirect/http://localhost:80"
+            },
+            {
+                "https://127.0.0.1/redirect/http://localhost/",
+                "https://127.0.0.1/redirect/http://localhost/"
+            },
+            {
+                "https://127.0.0.1/pkg http://AbCd:80/a",
+                "https://127.0.0.1/pkg%20http://AbCd:80/a"
+            },
+            {
+                "https://127.0.0.1/p  https://EXAMPLE.invalid:443/path",
+                "https://127.0.0.1/p%20%20https://EXAMPLE.invalid:443/path"
+            },
+            {
+                "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
+                "https://127.0.0.1/p%20https://127.0.0.1/b"
+            },
+            { "https://127.0.0.1/a failed b/c?sig=SECRET", "https://127.0.0.1/a%20failed%20b/c" },
+            { "https:/user:PASS failed WORD@127.0.0.1/x", "https:/127.0.0.1/x" },
+            { "https://127.0.0.1/p 123 a?sig=SECRET", "https://127.0.0.1/p%20123%20a" },
+        };
 
-    public static TheoryData<string, string> FreeTextRedactions => new()
-    {
+    public static TheoryData<string, string> FreeTextRedactions =>
+        new()
         {
-            "https://127.0.0.1/a?sig=FIRST SECRETTAIL https://127.0.0.1/b",
-            "https://127.0.0.1/a https://127.0.0.1/b"
-        },
-        {
-            "https://127.0.0.1/a?x=A SECRETTAIL foo:bar@baz",
-            "https://127.0.0.1/a"
-        },
-        {
-            "https://127.0.0.1/a?token=FIRST SECRETTAIL",
-            "https://127.0.0.1/a"
-        },
-        {
-            "https://127.0.0.1/a?sig=FIRST'SECRET",
-            "https://127.0.0.1/a"
-        },
-        {
-            "https://127.0.0.1/p q:a@v/r?key=SECRET",
-            "https://127.0.0.1/p v/r"
-        },
-        {
-            "https://127.0.0.1/p /q:a@v/r?key=SECRET",
-            "https://127.0.0.1/p /q:a@v/r"
-        },
-        {
-            "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
-            "https://127.0.0.1/my folder/pkg@v1/index.json"
-        },
-        {
-            "http://user:PASS WORD@127.0.0.1/a?sig=SEC",
-            "http://127.0.0.1/a"
-        },
-        {
-            "user:PASS WORD@127.0.0.1/a?sig=SEC",
-            "127.0.0.1/a"
-        },
-        {
-            "//user:PASS WORD@127.0.0.1/a?sig=SEC",
-            "//127.0.0.1/a"
-        },
-        {
-            "https:/user:PASS WORD@127.0.0.1/a?sig=SEC",
-            "https:/127.0.0.1/a"
-        },
-        {
-            "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC",
-            "https:/127.0.0.1/a"
-        },
-        {
-            "https:/user:PASS/a:b/c@127.0.0.1/q",
-            "https:/127.0.0.1/q"
-        },
-        {
-            "https:/user:PASS/a:b/@127.0.0.1/q",
-            "https:/127.0.0.1/q"
-        },
-        {
-            "https://127.0.0.1/p@a /q:a@v/r?key=SECRET",
-            "https://127.0.0.1/p@a /q:a@v/r"
-        },
-        {
-            "https:/user:PASS?extra@127.0.0.1/a",
-            "https:/127.0.0.1/a"
-        },
-        {
-            "user:PASS#WORD@127.0.0.1/a",
-            "127.0.0.1/a"
-        },
-        {
-            "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC",
-            "/prefix/127.0.0.1/path"
-        },
-        {
-            "/user:PASS/WORD@127.0.0.1/a",
-            "/127.0.0.1/a"
-        },
-        {
-            "C:/user:PASS/a/b@127.0.0.1/path?sig=SEC",
-            "C:/127.0.0.1/path"
-        },
-        {
-            "https://127.0.0.1/a https://127.0.0.1/b",
-            "https://127.0.0.1/a https://127.0.0.1/b"
-        },
-        {
-            "\\\\user:PASS@127.0.0.1\\a?sig=SECRET",
-            "\\\\127.0.0.1\\a"
-        },
-        {
-            "u:PASS@127.0.0.1/a",
-            "127.0.0.1/a"
-        },
-        {
-            "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
-            "https://127.0.0.1/a https://127.0.0.1/b"
-        },
-        {
-            "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET",
-            "https:/127.0.0.1/a"
-        },
-        {
-            "//ACCESSKEY@127.0.0.1/a",
-            "//127.0.0.1/a"
-        },
-        {
-            "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET",
-            "https:/127.0.0.1/a"
-        },
-        {
-            "U:PASS@127.0.0.1/path",
-            "127.0.0.1/path"
-        },
-        {
-            "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
-            "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
-        },
-        {
-            "https://127.0.0.1/redirect/http://localhost:80",
-            "https://127.0.0.1/redirect/http://localhost:80"
-        },
-        {
-            "https://127.0.0.1/redirect/http://localhost/",
-            "https://127.0.0.1/redirect/http://localhost/"
-        },
-        {
-            "https://127.0.0.1/pkg http://AbCd:80/a",
-            "https://127.0.0.1/pkg http://abcd/a"
-        },
-        {
-            "https://127.0.0.1/p  https://EXAMPLE.invalid:443/path",
-            "https://127.0.0.1/p  https://example.invalid/path"
-        },
-        {
-            "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-            "https://127.0.0.1/p%20https://127.0.0.1/b"
-        },
-        {
-            "https://127.0.0.1/a failed b/c?sig=SECRET",
-            "https://127.0.0.1/a failed b/c"
-        },
-        {
-            "https:/user:PASS failed WORD@127.0.0.1/x",
-            "https:/127.0.0.1/x"
-        },
-        {
-            "https://127.0.0.1/p 123 a?sig=SECRET",
-            "https://127.0.0.1/p 123 a"
-        },
-    };
+            {
+                "https://127.0.0.1/a?sig=FIRST SECRETTAIL https://127.0.0.1/b",
+                "https://127.0.0.1/a https://127.0.0.1/b"
+            },
+            { "https://127.0.0.1/a?x=A SECRETTAIL foo:bar@baz", "https://127.0.0.1/a" },
+            { "https://127.0.0.1/a?token=FIRST SECRETTAIL", "https://127.0.0.1/a" },
+            { "https://127.0.0.1/a?sig=FIRST'SECRET", "https://127.0.0.1/a" },
+            { "https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p v/r" },
+            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p /q:a@v/r" },
+            {
+                "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
+                "https://127.0.0.1/my folder/pkg@v1/index.json"
+            },
+            { "http://user:PASS WORD@127.0.0.1/a?sig=SEC", "http://127.0.0.1/a" },
+            { "user:PASS WORD@127.0.0.1/a?sig=SEC", "127.0.0.1/a" },
+            { "//user:PASS WORD@127.0.0.1/a?sig=SEC", "//127.0.0.1/a" },
+            { "https:/user:PASS WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
+            { "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
+            { "https:/user:PASS/a:b/c@127.0.0.1/q", "https:/127.0.0.1/q" },
+            { "https:/user:PASS/a:b/@127.0.0.1/q", "https:/127.0.0.1/q" },
+            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a /q:a@v/r" },
+            { "https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a" },
+            { "user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a" },
+            { "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC", "/prefix/127.0.0.1/path" },
+            { "/user:PASS/WORD@127.0.0.1/a", "/127.0.0.1/a" },
+            { "C:/user:PASS/a/b@127.0.0.1/path?sig=SEC", "C:/127.0.0.1/path" },
+            {
+                "https://127.0.0.1/a https://127.0.0.1/b",
+                "https://127.0.0.1/a https://127.0.0.1/b"
+            },
+            { "\\\\user:PASS@127.0.0.1\\a?sig=SECRET", "\\\\127.0.0.1\\a" },
+            { "u:PASS@127.0.0.1/a", "127.0.0.1/a" },
+            {
+                "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
+                "https://127.0.0.1/a https://127.0.0.1/b"
+            },
+            { "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
+            { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
+            { "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
+            { "U:PASS@127.0.0.1/path", "127.0.0.1/path" },
+            {
+                "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
+                "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
+            },
+            {
+                "https://127.0.0.1/redirect/http://localhost:80",
+                "https://127.0.0.1/redirect/http://localhost:80"
+            },
+            {
+                "https://127.0.0.1/redirect/http://localhost/",
+                "https://127.0.0.1/redirect/http://localhost/"
+            },
+            { "https://127.0.0.1/pkg http://AbCd:80/a", "https://127.0.0.1/pkg http://abcd/a" },
+            {
+                "https://127.0.0.1/p  https://EXAMPLE.invalid:443/path",
+                "https://127.0.0.1/p  https://example.invalid/path"
+            },
+            {
+                "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
+                "https://127.0.0.1/p%20https://127.0.0.1/b"
+            },
+            { "https://127.0.0.1/a failed b/c?sig=SECRET", "https://127.0.0.1/a failed b/c" },
+            { "https:/user:PASS failed WORD@127.0.0.1/x", "https:/127.0.0.1/x" },
+            { "https://127.0.0.1/p 123 a?sig=SECRET", "https://127.0.0.1/p 123 a" },
+        };
 
-    public static TheoryData<string, string> ValueRedactions => new()
-    {
+    public static TheoryData<string, string> ValueRedactions =>
+        new()
         {
-            "https://127.0.0.1/a?sig=FIRST SECRETTAIL https://127.0.0.1/b",
-            "https://127.0.0.1/a"
-        },
-        {
-            "https://127.0.0.1/a?x=A SECRETTAIL foo:bar@baz",
-            "https://127.0.0.1/a"
-        },
-        {
-            "https://127.0.0.1/a?token=FIRST SECRETTAIL",
-            "https://127.0.0.1/a"
-        },
-        {
-            "https://127.0.0.1/a?sig=FIRST'SECRET",
-            "https://127.0.0.1/a"
-        },
-        {
-            "https://127.0.0.1/p q:a@v/r?key=SECRET",
-            "https://127.0.0.1/p%20q:a@v/r"
-        },
-        {
-            "https://127.0.0.1/p /q:a@v/r?key=SECRET",
-            "https://127.0.0.1/p%20/q:a@v/r"
-        },
-        {
-            "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
-            "https://127.0.0.1/my%20folder/pkg@v1/index.json"
-        },
-        {
-            "http://user:PASS WORD@127.0.0.1/a?sig=SEC",
-            "http://127.0.0.1/a"
-        },
-        {
-            "user:PASS WORD@127.0.0.1/a?sig=SEC",
-            "127.0.0.1/a"
-        },
-        {
-            "//user:PASS WORD@127.0.0.1/a?sig=SEC",
-            "//127.0.0.1/a"
-        },
-        {
-            "https:/user:PASS WORD@127.0.0.1/a?sig=SEC",
-            "https:/127.0.0.1/a"
-        },
-        {
-            "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC",
-            "https:/127.0.0.1/a"
-        },
-        {
-            "https:/user:PASS/a:b/c@127.0.0.1/q",
-            "https:/127.0.0.1/q"
-        },
-        {
-            "https:/user:PASS/a:b/@127.0.0.1/q",
-            "https:/127.0.0.1/q"
-        },
-        {
-            "https://127.0.0.1/p@a /q:a@v/r?key=SECRET",
-            "https://127.0.0.1/p@a%20/q:a@v/r"
-        },
-        {
-            "https:/user:PASS?extra@127.0.0.1/a",
-            "https:/127.0.0.1/a"
-        },
-        {
-            "user:PASS#WORD@127.0.0.1/a",
-            "127.0.0.1/a"
-        },
-        {
-            "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC",
-            "/prefix/127.0.0.1/path"
-        },
-        {
-            "/user:PASS/WORD@127.0.0.1/a",
-            "/127.0.0.1/a"
-        },
-        {
-            "C:/user:PASS/a/b@127.0.0.1/path?sig=SEC",
-            "C:/127.0.0.1/path"
-        },
-        {
-            "https://127.0.0.1/a https://127.0.0.1/b",
-            "https://127.0.0.1/a%20https://127.0.0.1/b"
-        },
-        {
-            "\\\\user:PASS@127.0.0.1\\a?sig=SECRET",
-            "\\\\127.0.0.1\\a"
-        },
-        {
-            "u:PASS@127.0.0.1/a",
-            "127.0.0.1/a"
-        },
-        {
-            "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
-            "https://127.0.0.1/a%20https://127.0.0.1/b"
-        },
-        {
-            "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET",
-            "https:/127.0.0.1/a"
-        },
-        {
-            "//ACCESSKEY@127.0.0.1/a",
-            "//127.0.0.1/a"
-        },
-        {
-            "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET",
-            "https:/127.0.0.1/a"
-        },
-        {
-            "U:PASS@127.0.0.1/path",
-            "127.0.0.1/path"
-        },
-        {
-            "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
-            "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
-        },
-        {
-            "https://127.0.0.1/redirect/http://localhost:80",
-            "https://127.0.0.1/redirect/http://localhost:80"
-        },
-        {
-            "https://127.0.0.1/redirect/http://localhost/",
-            "https://127.0.0.1/redirect/http://localhost/"
-        },
-        {
-            "https://127.0.0.1/pkg http://AbCd:80/a",
-            "https://127.0.0.1/pkg%20http://AbCd:80/a"
-        },
-        {
-            "https://127.0.0.1/p  https://EXAMPLE.invalid:443/path",
-            "https://127.0.0.1/p%20%20https://EXAMPLE.invalid:443/path"
-        },
-        {
-            "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-            "https://127.0.0.1/p%20https://127.0.0.1/b"
-        },
-        {
-            "https://127.0.0.1/a failed b/c?sig=SECRET",
-            "https://127.0.0.1/a%20failed%20b/c"
-        },
-        {
-            "https:/user:PASS failed WORD@127.0.0.1/x",
-            "https:/127.0.0.1/x"
-        },
-        {
-            "https://127.0.0.1/p 123 a?sig=SECRET",
-            "https://127.0.0.1/p%20123%20a"
-        },
-    };
+            {
+                "https://127.0.0.1/a?sig=FIRST SECRETTAIL https://127.0.0.1/b",
+                "https://127.0.0.1/a"
+            },
+            { "https://127.0.0.1/a?x=A SECRETTAIL foo:bar@baz", "https://127.0.0.1/a" },
+            { "https://127.0.0.1/a?token=FIRST SECRETTAIL", "https://127.0.0.1/a" },
+            { "https://127.0.0.1/a?sig=FIRST'SECRET", "https://127.0.0.1/a" },
+            { "https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:a@v/r" },
+            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p%20/q:a@v/r" },
+            {
+                "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
+                "https://127.0.0.1/my%20folder/pkg@v1/index.json"
+            },
+            { "http://user:PASS WORD@127.0.0.1/a?sig=SEC", "http://127.0.0.1/a" },
+            { "user:PASS WORD@127.0.0.1/a?sig=SEC", "127.0.0.1/a" },
+            { "//user:PASS WORD@127.0.0.1/a?sig=SEC", "//127.0.0.1/a" },
+            { "https:/user:PASS WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
+            { "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
+            { "https:/user:PASS/a:b/c@127.0.0.1/q", "https:/127.0.0.1/q" },
+            { "https:/user:PASS/a:b/@127.0.0.1/q", "https:/127.0.0.1/q" },
+            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/q:a@v/r" },
+            { "https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a" },
+            { "user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a" },
+            { "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC", "/prefix/127.0.0.1/path" },
+            { "/user:PASS/WORD@127.0.0.1/a", "/127.0.0.1/a" },
+            { "C:/user:PASS/a/b@127.0.0.1/path?sig=SEC", "C:/127.0.0.1/path" },
+            {
+                "https://127.0.0.1/a https://127.0.0.1/b",
+                "https://127.0.0.1/a%20https://127.0.0.1/b"
+            },
+            { "\\\\user:PASS@127.0.0.1\\a?sig=SECRET", "\\\\127.0.0.1\\a" },
+            { "u:PASS@127.0.0.1/a", "127.0.0.1/a" },
+            {
+                "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
+                "https://127.0.0.1/a%20https://127.0.0.1/b"
+            },
+            { "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
+            { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
+            { "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
+            { "U:PASS@127.0.0.1/path", "127.0.0.1/path" },
+            {
+                "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
+                "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
+            },
+            {
+                "https://127.0.0.1/redirect/http://localhost:80",
+                "https://127.0.0.1/redirect/http://localhost:80"
+            },
+            {
+                "https://127.0.0.1/redirect/http://localhost/",
+                "https://127.0.0.1/redirect/http://localhost/"
+            },
+            {
+                "https://127.0.0.1/pkg http://AbCd:80/a",
+                "https://127.0.0.1/pkg%20http://AbCd:80/a"
+            },
+            {
+                "https://127.0.0.1/p  https://EXAMPLE.invalid:443/path",
+                "https://127.0.0.1/p%20%20https://EXAMPLE.invalid:443/path"
+            },
+            {
+                "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
+                "https://127.0.0.1/p%20https://127.0.0.1/b"
+            },
+            { "https://127.0.0.1/a failed b/c?sig=SECRET", "https://127.0.0.1/a%20failed%20b/c" },
+            { "https:/user:PASS failed WORD@127.0.0.1/x", "https:/127.0.0.1/x" },
+            { "https://127.0.0.1/p 123 a?sig=SECRET", "https://127.0.0.1/p%20123%20a" },
+        };
 
     [Theory]
     [MemberData(nameof(StructuredAddressRedactions))]
@@ -557,54 +323,21 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData(
-        "error https://127.0.0.1/a?token=FIRST SECRETTAIL",
-        "error https://127.0.0.1/a"
-    )]
+    [InlineData("error https://127.0.0.1/a?token=FIRST SECRETTAIL", "error https://127.0.0.1/a")]
     [InlineData(
         "error https://127.0.0.1/a?sig=FIRST SECRETTAIL https://127.0.0.1/b",
         "error https://127.0.0.1/a https://127.0.0.1/b"
     )]
-    [InlineData(
-        "error 'https://127.0.0.1/a?sig=FIRST'SECRET'",
-        "error 'https://127.0.0.1/a'"
-    )]
-    [InlineData(
-        "failed user:PASS WORD@127.0.0.1/a?sig=SEC",
-        "failed 127.0.0.1/a"
-    )]
-    [InlineData(
-        "failed //user:PASS WORD@127.0.0.1/a?sig=SEC",
-        "failed //127.0.0.1/a"
-    )]
-    [InlineData(
-        "failed 'https:/user:PASS/a:b/c@127.0.0.1/q'",
-        "failed 'https:/127.0.0.1/q'"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?sig=FIRST; SECRETTAIL",
-        "error https://127.0.0.1/a;"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?sig=FIRST, SECRETTAIL",
-        "error https://127.0.0.1/a,"
-    )]
-    [InlineData(
-        "error 'https://127.0.0.1/a?sig=FIRST' SECRETTAIL'",
-        "error 'https://127.0.0.1/a'"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=FIRST^SECRETTAIL",
-        "error https://127.0.0.1/a"
-    )]
-    [InlineData(
-        "failed user:PASS WORD THREE@127.0.0.1/a?sig=SEC",
-        "failed 127.0.0.1/a"
-    )]
-    [InlineData(
-        "failed //user:PASS WORD THREE@127.0.0.1/a?sig=SEC",
-        "failed //127.0.0.1/a"
-    )]
+    [InlineData("error 'https://127.0.0.1/a?sig=FIRST'SECRET'", "error 'https://127.0.0.1/a'")]
+    [InlineData("failed user:PASS WORD@127.0.0.1/a?sig=SEC", "failed 127.0.0.1/a")]
+    [InlineData("failed //user:PASS WORD@127.0.0.1/a?sig=SEC", "failed //127.0.0.1/a")]
+    [InlineData("failed 'https:/user:PASS/a:b/c@127.0.0.1/q'", "failed 'https:/127.0.0.1/q'")]
+    [InlineData("error https://127.0.0.1/a?sig=FIRST; SECRETTAIL", "error https://127.0.0.1/a;")]
+    [InlineData("error https://127.0.0.1/a?sig=FIRST, SECRETTAIL", "error https://127.0.0.1/a,")]
+    [InlineData("error 'https://127.0.0.1/a?sig=FIRST' SECRETTAIL'", "error 'https://127.0.0.1/a'")]
+    [InlineData("error https://127.0.0.1/a?x=FIRST^SECRETTAIL", "error https://127.0.0.1/a")]
+    [InlineData("failed user:PASS WORD THREE@127.0.0.1/a?sig=SEC", "failed 127.0.0.1/a")]
+    [InlineData("failed //user:PASS WORD THREE@127.0.0.1/a?sig=SEC", "failed //127.0.0.1/a")]
     [InlineData("Note: @alice", "Note: @alice")]
     [InlineData("error: pkg@v1.2", "error: pkg@v1.2")]
     [InlineData("failed: @team/pkg", "failed: @team/pkg")]
@@ -617,34 +350,16 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData(
-        "error user:PASS @127.0.0.1/a",
-        "error 127.0.0.1/a"
-    )]
-    [InlineData(
-        "error https:/user:PASS WORD THREE@127.0.0.1/q",
-        "error https:/127.0.0.1/q"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?sig=FIRST; secret123",
-        "error https://127.0.0.1/a;"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?token=xx lowercase123",
-        "error https://127.0.0.1/a"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?token=xx lowercase",
-        "error https://127.0.0.1/a"
-    )]
+    [InlineData("error user:PASS @127.0.0.1/a", "error 127.0.0.1/a")]
+    [InlineData("error https:/user:PASS WORD THREE@127.0.0.1/q", "error https:/127.0.0.1/q")]
+    [InlineData("error https://127.0.0.1/a?sig=FIRST; secret123", "error https://127.0.0.1/a;")]
+    [InlineData("error https://127.0.0.1/a?token=xx lowercase123", "error https://127.0.0.1/a")]
+    [InlineData("error https://127.0.0.1/a?token=xx lowercase", "error https://127.0.0.1/a")]
     [InlineData(
         "error https://127.0.0.1/a?token=xx Failed to open",
         "error https://127.0.0.1/a Failed to open"
     )]
-    [InlineData(
-        "error https://127.0.0.1/a b c/d?sig=SECRET",
-        "error https://127.0.0.1/a b c/d"
-    )]
+    [InlineData("error https://127.0.0.1/a b c/d?sig=SECRET", "error https://127.0.0.1/a b c/d")]
     [InlineData(
         "error 'https://127.0.0.1/a?sig=FIRST' WORD SECRETTAIL'",
         "error 'https://127.0.0.1/a'"
@@ -670,26 +385,11 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData(
-        "error https://127.0.0.1/a?token=xx secret done",
-        "error https://127.0.0.1/a done"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?token=xx secret tail",
-        "error https://127.0.0.1/a"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?token=123 SECRET",
-        "error https://127.0.0.1/a"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?sig=first moreSecret",
-        "error https://127.0.0.1/a"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?token=abc 123456",
-        "error https://127.0.0.1/a"
-    )]
+    [InlineData("error https://127.0.0.1/a?token=xx secret done", "error https://127.0.0.1/a done")]
+    [InlineData("error https://127.0.0.1/a?token=xx secret tail", "error https://127.0.0.1/a")]
+    [InlineData("error https://127.0.0.1/a?token=123 SECRET", "error https://127.0.0.1/a")]
+    [InlineData("error https://127.0.0.1/a?sig=first moreSecret", "error https://127.0.0.1/a")]
+    [InlineData("error https://127.0.0.1/a?token=abc 123456", "error https://127.0.0.1/a")]
     [InlineData(
         "error https://127.0.0.1/a?x=abc request timed out",
         "error https://127.0.0.1/a request timed out"
@@ -698,10 +398,7 @@ public sealed class UrlRedactionTests
         "error https://127.0.0.1/a?sig=abc connection lost",
         "error https://127.0.0.1/a connection lost"
     )]
-    [InlineData(
-        "error https://127.0.0.1/a missing file",
-        "error https://127.0.0.1/a missing file"
-    )]
+    [InlineData("error https://127.0.0.1/a missing file", "error https://127.0.0.1/a missing file")]
     [InlineData(
         "error https://127.0.0.1/a failed https://user:PASS@127.0.0.1/b?sig=SECRET",
         "error https://127.0.0.1/a failed https://127.0.0.1/b"
@@ -722,42 +419,18 @@ public sealed class UrlRedactionTests
         "error https://127.0.0.1/a beta.v1 c/d?sig=SECRET",
         "error https://127.0.0.1/a beta.v1 c/d"
     )]
-    [InlineData(
-        "error https:/user:PASS a.b word@127.0.0.1/x",
-        "error https:/127.0.0.1/x"
-    )]
-    [InlineData(
-        "error https://user:PASS a.b word@127.0.0.1/x",
-        "error https://127.0.0.1/x"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?token=123; SECRET",
-        "error https://127.0.0.1/a;"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?key=abc done",
-        "error https://127.0.0.1/a done"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc HTTP 503",
-        "error https://127.0.0.1/a HTTP 503"
-    )]
+    [InlineData("error https:/user:PASS a.b word@127.0.0.1/x", "error https:/127.0.0.1/x")]
+    [InlineData("error https://user:PASS a.b word@127.0.0.1/x", "error https://127.0.0.1/x")]
+    [InlineData("error https://127.0.0.1/a?token=123; SECRET", "error https://127.0.0.1/a;")]
+    [InlineData("error https://127.0.0.1/a?key=abc done", "error https://127.0.0.1/a done")]
+    [InlineData("error https://127.0.0.1/a?x=abc HTTP 503", "error https://127.0.0.1/a HTTP 503")]
     [InlineData(
         "error https://127.0.0.1/a?x=abc status: timeout",
         "error https://127.0.0.1/a status: timeout"
     )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc done now",
-        "error https://127.0.0.1/a done now"
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc done.",
-        "error https://127.0.0.1/a done."
-    )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc DONE",
-        "error https://127.0.0.1/a DONE"
-    )]
+    [InlineData("error https://127.0.0.1/a?x=abc done now", "error https://127.0.0.1/a done now")]
+    [InlineData("error https://127.0.0.1/a?x=abc done.", "error https://127.0.0.1/a done.")]
+    [InlineData("error https://127.0.0.1/a?x=abc DONE", "error https://127.0.0.1/a DONE")]
     [InlineData(
         "error https://127.0.0.1/a?sig=first HTTP 404",
         "error https://127.0.0.1/a HTTP 404"
@@ -766,22 +439,10 @@ public sealed class UrlRedactionTests
         "error https://127.0.0.1/a?token=abc Failed to open",
         "error https://127.0.0.1/a Failed to open"
     )]
-    [InlineData(
-        "error https://127.0.0.1/a?x=abc 503",
-        "error https://127.0.0.1/a 503"
-    )]
-    [InlineData(
-        "error C:pkg@v1.2/index.json",
-        "error v1.2/index.json"
-    )]
-    [InlineData(
-        "error c:pkg@v1/index.json",
-        "error v1/index.json"
-    )]
-    public void RedactText_RemovesLexicalSecretsAndKeepsDiagnostics(
-        string input,
-        string expected
-    )
+    [InlineData("error https://127.0.0.1/a?x=abc 503", "error https://127.0.0.1/a 503")]
+    [InlineData("error C:pkg@v1.2/index.json", "error v1.2/index.json")]
+    [InlineData("error c:pkg@v1/index.json", "error v1/index.json")]
+    public void RedactText_RemovesLexicalSecretsAndKeepsDiagnostics(string input, string expected)
     {
         Assert.Equal(expected, Urls.RedactText(input));
     }
@@ -789,10 +450,7 @@ public sealed class UrlRedactionTests
     [Fact]
     public void RedactText_HandlesDeepNestedHttpMarkersLinearly()
     {
-        var text =
-            "https://127.0.0.1/"
-            + string.Concat(Enumerable.Repeat("http://a/", 8000))
-            + "z";
+        var text = "https://127.0.0.1/" + string.Concat(Enumerable.Repeat("http://a/", 8000)) + "z";
         var watch = System.Diagnostics.Stopwatch.StartNew();
 
         var result = Urls.RedactText(text);
@@ -882,34 +540,15 @@ public sealed class UrlRedactionTests
         "https://127.0.0.1/my%20folder/pkg@v1/index.json"
     )]
     [InlineData("https://127.0.0.1/a /b?key=SECRET", "https://127.0.0.1/a%20/b")]
-    [InlineData(
-        "error https://127.0.0.1/a?x=PREFIX{SECRETTAIL}",
-        "error https://127.0.0.1/a"
-    )]
-    [InlineData(
-        "http://user:PASS WORD@127.0.0.1/a?sig=SEC",
-        "http://127.0.0.1/a"
-    )]
-    [InlineData(
-        "https:/user:PASS WORD@127.0.0.1/a?sig=SEC",
-        "https:/127.0.0.1/a"
-    )]
-    [InlineData(
-        "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC",
-        "https:/127.0.0.1/a"
-    )]
-    [InlineData(
-        "https:/user:PASS/@127.0.0.1/a?sig=SEC",
-        "https:/127.0.0.1/a"
-    )]
-    public void RedactValue_RedactsSpacePathsAndMalformedCredentials(
-        string input,
-        string expected
-    )
+    [InlineData("error https://127.0.0.1/a?x=PREFIX{SECRETTAIL}", "error https://127.0.0.1/a")]
+    [InlineData("http://user:PASS WORD@127.0.0.1/a?sig=SEC", "http://127.0.0.1/a")]
+    [InlineData("https:/user:PASS WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a")]
+    [InlineData("https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a")]
+    [InlineData("https:/user:PASS/@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a")]
+    public void RedactValue_RedactsSpacePathsAndMalformedCredentials(string input, string expected)
     {
         Assert.Equal(expected, Urls.RedactValue(input));
     }
-
 
     [Fact]
     public void RedactUrlAddress_HandlesRepeatedPortColonsLinearly()
@@ -959,9 +598,17 @@ public sealed class UrlRedactionTests
     [InlineData("U:pAsS@intranet/a", "intranet/a", "intranet/a")]
     [InlineData("u:pass@127.0.0.1/path", "127.0.0.1/path", "127.0.0.1/path")]
     [InlineData("d:pkg@foo.bar/path", "foo.bar/path", "foo.bar/path")]
-    [InlineData("file:///user:PASS@localhost/a?sig=SECRET", "file:///localhost/a", "file:///localhost/a")]
+    [InlineData(
+        "file:///user:PASS@localhost/a?sig=SECRET",
+        "file:///localhost/a",
+        "file:///localhost/a"
+    )]
     [InlineData("file:///user:pass@localhost/a", "file:///localhost/a", "file:///localhost/a")]
-    [InlineData("FILE:///User:PaSs@localhost/a?sig=SECRET", "FILE:///localhost/a", "FILE:///localhost/a")]
+    [InlineData(
+        "FILE:///User:PaSs@localhost/a?sig=SECRET",
+        "FILE:///localhost/a",
+        "FILE:///localhost/a"
+    )]
     [InlineData("file:///user:abc123@localhost/a", "file:///localhost/a", "file:///localhost/a")]
     public void Redaction_UsesUriStructureNotPasswordShape(
         string input,
@@ -976,11 +623,26 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData("error https://127.0.0.1/a failed user:PASS@127.0.0.1", "error https://127.0.0.1/a failed 127.0.0.1")]
-    [InlineData("error https://127.0.0.1/a failed //user:PASS@127.0.0.1", "error https://127.0.0.1/a failed //127.0.0.1")]
-    [InlineData("error https://127.0.0.1/a failed /user:PASS/WORD@127.0.0.1", "error https://127.0.0.1/a failed /127.0.0.1")]
-    [InlineData("error https://127.0.0.1/a failed u:Pass@localhost/a", "error https://127.0.0.1/a failed localhost/a")]
-    public void RedactText_AndValue_RedactFollowingAddressTokensIndependently(string input, string expected)
+    [InlineData(
+        "error https://127.0.0.1/a failed user:PASS@127.0.0.1",
+        "error https://127.0.0.1/a failed 127.0.0.1"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a failed //user:PASS@127.0.0.1",
+        "error https://127.0.0.1/a failed //127.0.0.1"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a failed /user:PASS/WORD@127.0.0.1",
+        "error https://127.0.0.1/a failed /127.0.0.1"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a failed u:Pass@localhost/a",
+        "error https://127.0.0.1/a failed localhost/a"
+    )]
+    public void RedactText_AndValue_RedactFollowingAddressTokensIndependently(
+        string input,
+        string expected
+    )
     {
         Assert.Equal(expected, Urls.RedactText(input));
         Assert.Equal(expected, Urls.RedactValue(input));
@@ -989,11 +651,26 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData("https://127.0.0.1/a failed user:PASS@127.0.0.1", "https://127.0.0.1/a%20failed%20127.0.0.1")]
-    [InlineData("https://127.0.0.1/a //ACCESSKEY@localhost/a", "https://127.0.0.1/a%20//localhost/a")]
-    [InlineData("https://127.0.0.1/a failed //user:PASS@127.0.0.1", "https://127.0.0.1/a%20failed%20//127.0.0.1")]
-    [InlineData("https://127.0.0.1/a failed /user:PASS/WORD@127.0.0.1", "https://127.0.0.1/a%20failed%20/127.0.0.1")]
-    [InlineData("https://127.0.0.1/a failed u:Pass@localhost/a", "https://127.0.0.1/a%20failed%20localhost/a")]
+    [InlineData(
+        "https://127.0.0.1/a failed user:PASS@127.0.0.1",
+        "https://127.0.0.1/a%20failed%20127.0.0.1"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a //ACCESSKEY@localhost/a",
+        "https://127.0.0.1/a%20//localhost/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a failed //user:PASS@127.0.0.1",
+        "https://127.0.0.1/a%20failed%20//127.0.0.1"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a failed /user:PASS/WORD@127.0.0.1",
+        "https://127.0.0.1/a%20failed%20/127.0.0.1"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a failed u:Pass@localhost/a",
+        "https://127.0.0.1/a%20failed%20localhost/a"
+    )]
     public void StructuredAddress_RedactsFollowingCredentialTokens(string input, string expected)
     {
         Assert.Equal(expected, Urls.RedactAddress(input));
@@ -1007,11 +684,23 @@ public sealed class UrlRedactionTests
     [InlineData("error https://127.0.0.1/a?x=abc Secrettail", "error https://127.0.0.1/a")]
     [InlineData("error https://127.0.0.1/a?x=abc done", "error https://127.0.0.1/a done")]
     [InlineData("error https://127.0.0.1/a?x=abc DONE", "error https://127.0.0.1/a DONE")]
-    [InlineData("error https://127.0.0.1/a?x=abc ECONNRESET", "error https://127.0.0.1/a ECONNRESET")]
-    [InlineData("error https://127.0.0.1/a?x=abc status=404", "error https://127.0.0.1/a status=404")]
-    [InlineData("error https://127.0.0.1/a?x=abc RetryLater", "error https://127.0.0.1/a RetryLater")]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc ECONNRESET",
+        "error https://127.0.0.1/a ECONNRESET"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc status=404",
+        "error https://127.0.0.1/a status=404"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc RetryLater",
+        "error https://127.0.0.1/a RetryLater"
+    )]
     [InlineData("error https://127.0.0.1/a?x=abc HTTP 503", "error https://127.0.0.1/a HTTP 503")]
-    [InlineData("error https://127.0.0.1/a?x=abc status: timeout", "error https://127.0.0.1/a status: timeout")]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc status: timeout",
+        "error https://127.0.0.1/a status: timeout"
+    )]
     public void RedactText_PreservesProseAfterQueryWithoutSpellingHeuristics(
         string input,
         string expected
@@ -1087,26 +776,11 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData(
-        "error https://user:abc word@127.0.0.1/a",
-        "error https://127.0.0.1/a"
-    )]
-    [InlineData(
-        "error https://user:123 word@127.0.0.1/a",
-        "error https://127.0.0.1/a"
-    )]
-    [InlineData(
-        "error https://user:123/ word@127.0.0.1/a",
-        "error https://127.0.0.1/a"
-    )]
-    [InlineData(
-        "error https://user:123 abc@localhost/a",
-        "error https://localhost/a"
-    )]
-    [InlineData(
-        "error https:/user:123 abc@localhost/a",
-        "error https:/localhost/a"
-    )]
+    [InlineData("error https://user:abc word@127.0.0.1/a", "error https://127.0.0.1/a")]
+    [InlineData("error https://user:123 word@127.0.0.1/a", "error https://127.0.0.1/a")]
+    [InlineData("error https://user:123/ word@127.0.0.1/a", "error https://127.0.0.1/a")]
+    [InlineData("error https://user:123 abc@localhost/a", "error https://localhost/a")]
+    [InlineData("error https:/user:123 abc@localhost/a", "error https:/localhost/a")]
     public void RedactText_OpenCredentialIncludesNumericPassword(string input, string expected)
     {
         Assert.Equal(expected, Urls.RedactText(input));
@@ -1149,10 +823,7 @@ public sealed class UrlRedactionTests
         Assert.Equal("https://127.0.0.1/a", Urls.RedactAddress(input));
         Assert.Equal("https://127.0.0.1/a", Urls.RedactUrlAddress(input));
         Assert.Equal("https://127.0.0.1/a", Urls.RedactValue(input));
-        Assert.Equal(
-            "https://127.0.0.1/a https://localhost/SECRET",
-            Urls.RedactText(input)
-        );
+        Assert.Equal("https://127.0.0.1/a https://localhost/SECRET", Urls.RedactText(input));
     }
 
     [Theory]
@@ -1188,14 +859,8 @@ public sealed class UrlRedactionTests
         "error https://127.0.0.1:8080 HTTP 503 retry https://127.0.0.1/a@v1",
         "error https://127.0.0.1:8080/ HTTP 503 retry https://127.0.0.1/a@v1"
     )]
-    [InlineData(
-        "error https://user:PASS/WORD abc@127.0.0.1/a",
-        "error https://127.0.0.1/a"
-    )]
-    public void RedactText_DoesNotTreatHostPortAsOpenCredential(
-        string input,
-        string expected
-    )
+    [InlineData("error https://user:PASS/WORD abc@127.0.0.1/a", "error https://127.0.0.1/a")]
+    public void RedactText_DoesNotTreatHostPortAsOpenCredential(string input, string expected)
     {
         Assert.Equal(expected, Urls.RedactText(input));
         Assert.Equal(expected, Urls.RedactValue(input));
@@ -1216,17 +881,11 @@ public sealed class UrlRedactionTests
         "error https://127.0.0.1/a?x=abc other https://localhost/SECRET",
         "error https://127.0.0.1/a https://localhost/SECRET"
     )]
-    public void RedactText_QueryTailPreservesEachFollowingAddress(
-        string input,
-        string expected
-    )
+    public void RedactText_QueryTailPreservesEachFollowingAddress(string input, string expected)
     {
         Assert.Equal(expected, Urls.RedactText(input));
         Assert.Equal(expected, Urls.RedactValue(input));
-        Assert.Equal(
-            input.Split("http").Length - 1,
-            expected.Split("http").Length - 1
-        );
+        Assert.Equal(input.Split("http").Length - 1, expected.Split("http").Length - 1);
     }
 
     [Theory]
@@ -1234,9 +893,7 @@ public sealed class UrlRedactionTests
     [InlineData("http://127.0.0.1/a%20http://lib:1@v1/path")]
     [InlineData("http://127.0.0.1/pkg/http://lib:1@v1/index.json")]
     [InlineData("http://127.0.0.1/a%20p:q@v1/index.json")]
-    public void Redaction_PreservesLegalHttpPathsAcrossSegmentsAndEncodedSpace(
-        string input
-    )
+    public void Redaction_PreservesLegalHttpPathsAcrossSegmentsAndEncodedSpace(string input)
     {
         Assert.Equal(input, Urls.RedactAddress(input));
         Assert.Equal(input, Urls.RedactUrlAddress(input));
@@ -1250,10 +907,7 @@ public sealed class UrlRedactionTests
         "http://127.0.0.1/pkg:channel/v@preview/index.json",
         "http://127.0.0.1/preview/index.json"
     )]
-    [InlineData(
-        "http://127.0.0.1/a%20http://lib:1@v1/path",
-        "http://127.0.0.1/a%20http://v1/path"
-    )]
+    [InlineData("http://127.0.0.1/a%20http://lib:1@v1/path", "http://127.0.0.1/a%20http://v1/path")]
     public void Redaction_DoesNotCollideLegalHttpPaths(string first, string second)
     {
         Assert.NotEqual(Urls.RedactAddress(first), Urls.RedactAddress(second));
@@ -1266,33 +920,21 @@ public sealed class UrlRedactionTests
     [Fact]
     public void RedactText_PreservesNotFoundDiagnosticAfterQuery()
     {
-        const string input =
-            "error https://127.0.0.1/a?token=123 SECRET not found";
+        const string input = "error https://127.0.0.1/a?token=123 SECRET not found";
 
-        Assert.Equal(
-            "error https://127.0.0.1/a not found",
-            Urls.RedactText(input)
-        );
-        Assert.Equal(
-            "error https://127.0.0.1/a not found",
-            Urls.RedactValue(input)
-        );
+        Assert.Equal("error https://127.0.0.1/a not found", Urls.RedactText(input));
+        Assert.Equal("error https://127.0.0.1/a not found", Urls.RedactValue(input));
     }
 
     [Fact]
     public void RedactText_HandlesManyQueryUrlsWithinTimeBound()
     {
-        var text = string.Concat(
-            Enumerable.Repeat("http://a/a?q=x ", 4000)
-        );
+        var text = string.Concat(Enumerable.Repeat("http://a/a?q=x ", 4000));
         var watch = System.Diagnostics.Stopwatch.StartNew();
 
         var result = Urls.RedactText(text);
 
-        Assert.Equal(
-            string.Join(" ", Enumerable.Repeat("http://a/a", 4000)),
-            result
-        );
+        Assert.Equal(string.Join(" ", Enumerable.Repeat("http://a/a", 4000)), result);
         Assert.DoesNotContain("q=x", result);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2));
     }
@@ -1300,17 +942,12 @@ public sealed class UrlRedactionTests
     [Fact]
     public void RedactText_HandlesManyOpenCredentialsWithinTimeBound()
     {
-        var text = string.Concat(
-            Enumerable.Repeat("http://a:pass ", 4000)
-        );
+        var text = string.Concat(Enumerable.Repeat("http://a:pass ", 4000));
         var watch = System.Diagnostics.Stopwatch.StartNew();
 
         var result = Urls.RedactText(text);
 
-        Assert.Equal(
-            string.Concat(Enumerable.Repeat("http://a:pass ", 4000)),
-            result
-        );
+        Assert.Equal(string.Concat(Enumerable.Repeat("http://a:pass ", 4000)), result);
         Assert.Equal(4000, result.Split("http://a:pass").Length - 1);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2));
     }

@@ -78,11 +78,7 @@ internal static class SourceUrls
         {
             if (!IsTokenHost(host))
             {
-                throw Fail(
-                    source,
-                    context,
-                    $"invalid token host '{Urls.RedactUrlAddress(host)}'"
-                );
+                throw Fail(source, context, $"invalid token host '{Urls.RedactUrlAddress(host)}'");
             }
         }
 
@@ -125,11 +121,7 @@ internal static class SourceUrls
 
             if (!seen.Add(parsed!.AbsoluteUri))
             {
-                throw Fail(
-                    source,
-                    context,
-                    $"duplicate source address '{Urls.Redact(parsed)}'"
-                );
+                throw Fail(source, context, $"duplicate source address '{Urls.Redact(parsed)}'");
             }
         }
     }

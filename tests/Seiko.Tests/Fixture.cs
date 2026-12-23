@@ -620,8 +620,12 @@ internal sealed class Fixture : IDisposable
         File.WriteAllText(Path.Combine(Root, "seiko.conf"), string.Join("\n", lines) + "\n");
     }
 
-    private void WriteConfigCore(string sourceId, string indexUrl, string rid, SpecFixture[] specs) =>
-        WriteSourcesConfig([SourceBlock(sourceId, indexUrl)], rid, specs);
+    private void WriteConfigCore(
+        string sourceId,
+        string indexUrl,
+        string rid,
+        SpecFixture[] specs
+    ) => WriteSourcesConfig([SourceBlock(sourceId, indexUrl)], rid, specs);
 
     public void CorruptChecksum(string name)
     {

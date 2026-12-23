@@ -1405,8 +1405,7 @@ static int SourceRemoveCommand(string? rootOption, string id, bool json)
 
 static void PrintSources(string command, IReadOnlyList<SourceConfig> sources, bool json)
 {
-    static string JoinList(List<string>? values) =>
-        values is null ? "" : string.Join(",", values);
+    static string JoinList(List<string>? values) => values is null ? "" : string.Join(",", values);
 
     var items = sources
         .Select(source => new SourceItem(

@@ -52,11 +52,7 @@ internal static class HoconConfig
     // A declared version must be a scalar. Arrays, objects and explicit null
     // would otherwise read as absent and silently widen the constraint to
     // every version.
-    public static string? ReadVersion(
-        HoconFields fields,
-        string? path,
-        string? context
-    )
+    public static string? ReadVersion(HoconFields fields, string? path, string? context)
     {
         var value = fields.Find("version");
         if (value is null)
@@ -69,19 +65,12 @@ internal static class HoconConfig
             return value.Raw;
         }
 
-        if (
-            value.Type == HoconType.String
-            && value.TryGetString(out var text)
-            && text is not null
-        )
+        if (value.Type == HoconType.String && value.TryGetString(out var text) && text is not null)
         {
             return text;
         }
 
-        throw new SeikoException(
-            $"{path}: {context}: version must be a scalar",
-            "config"
-        );
+        throw new SeikoException($"{path}: {context}: version must be a scalar", "config");
     }
 
     public static SeikoException DuplicateField(

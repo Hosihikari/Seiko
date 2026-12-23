@@ -83,10 +83,7 @@ public sealed class ConfigLoaderTests
         var origin = Assert.Single(ConfigLoader.Load(fixture.Root).Origin);
 
         Assert.Equal(["a", "b"], origin.Paths);
-        Assert.Equal(
-            ["win", "linux"],
-            origin.Selectors.Select(item => item.Rid ?? "").ToArray()
-        );
+        Assert.Equal(["win", "linux"], origin.Selectors.Select(item => item.Rid ?? "").ToArray());
     }
 
     [Fact]
@@ -200,9 +197,7 @@ public sealed class ConfigLoaderTests
 
         var origin = Assert.Single(ConfigLoader.Load(fixture.Root).Origin);
 
-        var prerequisite = Assert.Single(
-            Assert.Single(origin.Selectors).Prerequisites
-        );
+        var prerequisite = Assert.Single(Assert.Single(origin.Selectors).Prerequisites);
         Assert.Equal("1.2", prerequisite.Version);
     }
 
@@ -292,34 +287,16 @@ public sealed class ConfigLoaderTests
     }
 
     [Theory]
-    [InlineData(
-        "\"01\" = a\n  1 = b",
-        "1 = { rid = win }\n  \"01\" = { rid = linux }"
-    )]
-    [InlineData(
-        "1 = b\n  \"01\" = a",
-        "\"01\" = { rid = linux }\n  1 = { rid = win }"
-    )]
+    [InlineData("\"01\" = a\n  1 = b", "1 = { rid = win }\n  \"01\" = { rid = linux }")]
+    [InlineData("1 = b\n  \"01\" = a", "\"01\" = { rid = linux }\n  1 = { rid = win }")]
     [InlineData(
         "\"x::2\" = b\n  \"x:2\" = a",
         "\"x:2\" = { rid = linux }\n  \"x::2\" = { rid = win }"
     )]
-    [InlineData(
-        "\"x:\" = b\n  x = a",
-        "x = { rid = linux }\n  \"x:\" = { rid = win }"
-    )]
-    [InlineData(
-        "\"0\" = b\n  \"-1\" = a",
-        "\"-1\" = { rid = linux }\n  \"0\" = { rid = win }"
-    )]
-    [InlineData(
-        "\"1a\" = b\n  \"10\" = a",
-        "\"10\" = { rid = linux }\n  \"1a\" = { rid = win }"
-    )]
-    public void Load_PairsOriginEquivalentSortKeysByKeyIdentity(
-        string paths,
-        string selectors
-    )
+    [InlineData("\"x:\" = b\n  x = a", "x = { rid = linux }\n  \"x:\" = { rid = win }")]
+    [InlineData("\"0\" = b\n  \"-1\" = a", "\"-1\" = { rid = linux }\n  \"0\" = { rid = win }")]
+    [InlineData("\"1a\" = b\n  \"10\" = a", "\"10\" = { rid = linux }\n  \"1a\" = { rid = win }")]
+    public void Load_PairsOriginEquivalentSortKeysByKeyIdentity(string paths, string selectors)
     {
         using var fixture = new Fixture();
         File.WriteAllText(
@@ -343,10 +320,7 @@ public sealed class ConfigLoaderTests
         var origin = Assert.Single(ConfigLoader.Load(fixture.Root).Origin);
 
         Assert.Equal(["a", "b"], origin.Paths);
-        Assert.Equal(
-            ["linux", "win"],
-            origin.Selectors.Select(item => item.Rid ?? "").ToArray()
-        );
+        Assert.Equal(["linux", "win"], origin.Selectors.Select(item => item.Rid ?? "").ToArray());
     }
 
     [Theory]
@@ -455,10 +429,7 @@ public sealed class ConfigLoaderTests
         var origin = Assert.Single(ConfigLoader.Load(fixture.Root).Origin);
 
         Assert.Equal(["a", "b"], origin.Paths);
-        Assert.Equal(
-            ["win", "linux"],
-            origin.Selectors.Select(item => item.Rid ?? "").ToArray()
-        );
+        Assert.Equal(["win", "linux"], origin.Selectors.Select(item => item.Rid ?? "").ToArray());
     }
 
     [Theory]

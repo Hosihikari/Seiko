@@ -112,17 +112,17 @@ sei = []
         using var fixture = new Fixture();
         var path = Path.Combine(fixture.Root, "seiko.conf");
         var original = string.Join(
-                "\r\n",
-                [
-                    $"schemaVersion = {SeikoConfig.CurrentSchemaVersion}",
-                    "meta = { url = ${base} }",
-                    "base = hello",
-                    "sources = [{ id = \"local\", index = \"source/index.json\" }]",
-                    "rid = \"win-x64\"",
-                    "sei = []",
-                    "",
-                ]
-            );
+            "\r\n",
+            [
+                $"schemaVersion = {SeikoConfig.CurrentSchemaVersion}",
+                "meta = { url = ${base} }",
+                "base = hello",
+                "sources = [{ id = \"local\", index = \"source/index.json\" }]",
+                "rid = \"win-x64\"",
+                "sei = []",
+                "",
+            ]
+        );
         File.WriteAllText(path, original);
 
         ConfigWriter.WriteSources(
@@ -262,10 +262,7 @@ sei = []
     {
         using var fixture = new Fixture();
         var path = Path.Combine(fixture.Root, "seiko.conf");
-        File.WriteAllText(
-            path,
-            """{schemaVersion=2,sources=[{id=x,index=x}],sei=[]}"""
-        );
+        File.WriteAllText(path, """{schemaVersion=2,sources=[{id=x,index=x}],sei=[]}""");
 
         ConfigWriter.WriteSpecs(
             fixture.Root,

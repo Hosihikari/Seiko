@@ -2246,9 +2246,7 @@ public sealed class SeikoClient
             .Where(host => host.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var mirrorList = mirrors is null
-            ? null
-            : mirrors.Select(mirror => mirror.Trim()).ToList();
+        var mirrorList = mirrors is null ? null : mirrors.Select(mirror => mirror.Trim()).ToList();
         var added = new SourceConfig
         {
             Id = id,

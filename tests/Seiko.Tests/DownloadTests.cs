@@ -193,7 +193,9 @@ public sealed class DownloadTests
     [Theory]
     [InlineData("")]
     [InlineData("FAIL")]
-    public async Task HttpSource_RejectsPersistent503ForArtifactWithoutRetryingTwice(string errorBody)
+    public async Task HttpSource_RejectsPersistent503ForArtifactWithoutRetryingTwice(
+        string errorBody
+    )
     {
         using var fixture = new Fixture();
         using var handler = new StatusHandler(4, errorBody);
@@ -672,10 +674,7 @@ public sealed class DownloadTests
         using var fixture = new Fixture();
         var downloadDirectory = Path.Combine(fixture.Root, "download");
         Directory.CreateDirectory(downloadDirectory);
-        using var handler = new DiskLockHandler(
-            4,
-            Path.Combine(downloadDirectory, "seg-0")
-        );
+        using var handler = new DiskLockHandler(4, Path.Combine(downloadDirectory, "seg-0"));
         using var session = new DownloadSession(1, CancellationToken.None);
         using var source = new HttpSource(
             new SourceConfig { Id = "test", Index = "http://example.test/index.json" },
@@ -692,7 +691,8 @@ public sealed class DownloadTests
                 new ArtifactLocation
                 {
                     Url = "artifacts/blob.bin",
-                    Sha256 = Convert.ToHexString(SHA256.HashData("DATA"u8.ToArray()))
+                    Sha256 = Convert
+                        .ToHexString(SHA256.HashData("DATA"u8.ToArray()))
                         .ToLowerInvariant(),
                     Size = 4,
                 },
@@ -890,8 +890,7 @@ public sealed class DownloadTests
         }
     }
 
-    private sealed class DiskLockHandler(int artifactSize, string segmentPath)
-        : HttpMessageHandler
+    private sealed class DiskLockHandler(int artifactSize, string segmentPath) : HttpMessageHandler
     {
         private FileStream? _lock;
 
