@@ -1446,12 +1446,13 @@ internal static class HoconSourceText
             return false;
         }
 
+        var state = new PathResolutionState();
         if (
             TryFoldResolvedObjectDefinitions(
                 member.Value,
                 synthetic,
                 document,
-                new PathResolutionState(),
+                state,
                 out var definitions
             )
         )
@@ -1462,7 +1463,7 @@ internal static class HoconSourceText
                     member.Value,
                     synthetic,
                     document,
-                    new PathResolutionState()
+                    state
                 )
             );
             return true;
@@ -1473,7 +1474,7 @@ internal static class HoconSourceText
                 member.Value,
                 synthetic,
                 document,
-                new PathResolutionState(),
+                state,
                 out var items,
                 out var trailing
             )
@@ -1523,7 +1524,26 @@ internal static class HoconSourceText
     private sealed class PathResolutionState
     {
         public HashSet<string> Active { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, RawContribution?> Cached { get; } =
+            new(StringComparer.Ordinal);
     }
+
+    private static RawContribution? CloneContribution(RawContribution? contribution) =>
+        contribution switch
+        {
+            ObjectContribution obj => new ObjectContribution(
+                obj.Definitions.ToList(),
+                obj.TrailingComments.ToList()
+            ),
+            ArrayContribution array => new ArrayContribution(
+                array.Items.ToList(),
+                array.TrailingComments.ToList()
+            ),
+            ExpressionContribution expression => new ExpressionContribution(
+                expression.RawText
+            ),
+            _ => null,
+        };
 
     private static RawContribution? ResolvePathContribution(
         HoconDocument document,
@@ -1542,6 +1562,11 @@ internal static class HoconSourceText
         }
 
         var key = string.Join('\u001e', path);
+        if (state.Cached.TryGetValue(key, out var cached))
+        {
+            return CloneContribution(cached);
+        }
+
         if (!state.Active.Add(key))
         {
             return null;
@@ -1549,13 +1574,15 @@ internal static class HoconSourceText
 
         try
         {
-            return ResolveFromMembers(
+            var result = ResolveFromMembers(
                 document.Members,
                 document.Text,
                 path,
                 document,
                 state
             );
+            state.Cached[key] = CloneContribution(result);
+            return result;
         }
         finally
         {

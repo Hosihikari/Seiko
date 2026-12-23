@@ -438,6 +438,7 @@ public sealed class SourceExpressionRegressionTests
     [Theory]
     [InlineData(16)]
     [InlineData(18)]
+    [InlineData(40)]
     public void SourceAdd_PreservesDeepWholeAliasChain(int depth)
     {
         using var fixture = new Fixture();
