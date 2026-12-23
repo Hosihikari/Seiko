@@ -2167,6 +2167,23 @@ public static class ConfigWriter
             throw UnsafeLayout("sources", "source order changed");
         }
 
+        var beforeUnmaterializedSignatures =
+            HoconSourceText.UnmaterializedDeclarationSignatures(beforeDoc, beforeRoot);
+        var afterUnmaterializedSignatures =
+            HoconSourceText.UnmaterializedDeclarationSignatures(afterDoc, afterRoot);
+        if (
+            !beforeUnmaterializedSignatures.SequenceEqual(
+                afterUnmaterializedSignatures,
+                StringComparer.Ordinal
+            )
+        )
+        {
+            throw UnsafeLayout(
+                "sources",
+                "unmaterialized optional source declarations changed"
+            );
+        }
+
         if (beforeAligned.Unmaterialized.Count != afterAligned.Unmaterialized.Count)
         {
             throw UnsafeLayout(
@@ -2463,6 +2480,28 @@ public static class ConfigWriter
 
     private static string RawEntrySyntax(HoconRawSourceEntry entry)
     {
+        if (
+            entry.Parts.Count > 0
+            && entry.Parts.All(part => part is HoconRawExpressionPart)
+        )
+        {
+            return "E:"
+                + string.Join(
+                    " ",
+                    entry.Parts
+                        .Cast<HoconRawExpressionPart>()
+                        .Select(expression =>
+                            string.Join(
+                                " ",
+                                expression.RawText.Split(
+                                    (char[]?)null,
+                                    StringSplitOptions.RemoveEmptyEntries
+                                )
+                            )
+                        )
+                );
+        }
+
         var lines = new List<string>();
         foreach (var part in entry.Parts)
         {

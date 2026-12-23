@@ -452,8 +452,14 @@ public sealed class SourceExpressionRegressionTests
         aliases.Append($"sources = ${{base{depth}}}\nsei = []\n");
         File.WriteAllText(path, aliases.ToString());
 
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+        watch.Stop();
 
+        Assert.True(
+            watch.Elapsed < TimeSpan.FromSeconds(10),
+            $"deep alias depth {depth} took {watch.Elapsed}"
+        );
         var text = File.ReadAllText(path);
         Assert.Contains($"${{base{depth}}}", text);
         Assert.Equal(
@@ -702,18 +708,183 @@ public sealed class SourceExpressionRegressionTests
             );
         }
 
-        var text = File.ReadAllText(path);
-        Assert.Contains(layout == "indirect" ? "${?opt}" : "${?future}", text);
-        if (layout == "indirect")
-        {
-            Assert.Contains("opt = ${?future}", text);
-        }
-
         File.AppendAllText(path, "\nfuture = { id = f, index = \"http://127.0.0.1/f\" }\n");
         Assert.Equal(
             operation == "add" ? ["x", "f", "y", "added"] : ["x", "f"],
             client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
         );
+
+        var text = File.ReadAllText(path);
+        Assert.Contains(layout == "indirect" ? "${?opt}" : "${?future}", text);
+        if (layout is "concat" or "base-array")
+        {
+            Assert.Contains("${?later}", text);
+        }
+
+        if (layout == "indirect")
+        {
+            Assert.Contains("opt = ${?future}", text);
+        }
+    }
+
+    [Theory]
+    [InlineData("concat")]
+    [InlineData("base-array")]
+    public void SourceAdd_PreservesLaterOptionalConcatTermIndependently(string layout)
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(fixture, OptionalExpressionConfig(layout));
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+
+        File.AppendAllText(
+            path,
+            "\nfuture = { id = f, index = f }\n"
+                + "later = { id = l, index = \"http://127.0.0.1/l\" }\n"
+        );
+        Assert.Equal(
+            ["x", "l", "y", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+        Assert.Contains("${?later}", File.ReadAllText(path));
+    }
+
+    [Theory]
+    [InlineData("__seiko_optional_probe__ = \"hello\"", "add")]
+    [InlineData("__seiko_optional_probe__ = { id = p, index = p }", "remove")]
+    [InlineData("__SEIKO_OPTIONAL_PROBE__ = 123", "add")]
+    public void SourceEdits_PreserveOptionalSourceWithCollidingExtensionField(
+        string extensionField,
+        string operation
+    )
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            $$"""
+            schemaVersion = 2
+            {{extensionField}}
+            sources = [{ id = x, index = x }]
+            Sources = {
+              a = ${?future}
+              b = { id = y, index = y }
+            }
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        Assert.Equal(
+            ["x", "y"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        if (operation == "add")
+        {
+            client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+            Assert.Equal(
+                ["x", "y", "added"],
+                client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+            );
+            File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
+            Assert.Equal(
+                ["x", "f", "y", "added"],
+                client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+            );
+        }
+        else
+        {
+            client.SourceRemove(fixture.Root, "y");
+            Assert.Equal(
+                ["x"],
+                client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+            );
+            File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
+            Assert.Equal(
+                ["x", "f"],
+                client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+            );
+        }
+    }
+
+    private static string CrossContainerOptionalConfig(string layout) =>
+        layout == "object"
+            ? """
+              schemaVersion = 2
+              sources = {
+                a = ${?future}
+                b = { id = y, index = y }
+                c = { id = x, index = x }
+              }
+              Sources = {
+                a = ${?later}
+              }
+              sei = []
+              """
+            : """
+              schemaVersion = 2
+              sources.a = ${?future}
+              sources.b = { id = y, index = y }
+              sources.c = { id = x, index = x }
+              Sources.a = ${?later}
+              sei = []
+              """;
+
+    [Theory]
+    [InlineData("object", "add", "future", new[] { "f", "y", "x", "added" })]
+    [InlineData("object", "add", "both", new[] { "l", "y", "x", "added" })]
+    [InlineData("object", "remove", "future", new[] { "f", "x" })]
+    [InlineData("object", "remove", "both", new[] { "l", "x" })]
+    [InlineData("dotted", "add", "future", new[] { "f", "y", "x", "added" })]
+    [InlineData("dotted", "add", "both", new[] { "l", "y", "x", "added" })]
+    [InlineData("dotted", "remove", "future", new[] { "f", "x" })]
+    [InlineData("dotted", "remove", "both", new[] { "l", "x" })]
+    public void SourceEdits_PreserveOptionalContributionsAcrossCaseContainers(
+        string layout,
+        string operation,
+        string definition,
+        string[] expectedAfterDefinition
+    )
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(fixture, CrossContainerOptionalConfig(layout));
+        var client = new SeikoClient();
+        Assert.Equal(
+            ["y", "x"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        if (operation == "add")
+        {
+            client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+            Assert.Equal(
+                ["y", "x", "added"],
+                client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+            );
+        }
+        else
+        {
+            client.SourceRemove(fixture.Root, "y");
+            Assert.Equal(
+                ["x"],
+                client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+            );
+        }
+
+        File.AppendAllText(
+            path,
+            definition == "both"
+                ? "\nfuture = { id = f, index = f }\nlater = { id = l, index = l }\n"
+                : "\nfuture = { id = f, index = f }\n"
+        );
+        Assert.Equal(
+            expectedAfterDefinition,
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("${?future}", text);
+        Assert.Contains("${?later}", text);
     }
 
     private static void AssertSecretFree(string output)

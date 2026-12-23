@@ -44,12 +44,20 @@ internal sealed class HoconRawFieldsPart : HoconRawPart
 
 internal sealed class HoconRawExpressionPart : HoconRawPart
 {
-    public HoconRawExpressionPart(string rawText)
+    public HoconRawExpressionPart(
+        string rawText,
+        HoconValueNode? node = null,
+        string? sourceText = null
+    )
     {
         RawText = rawText;
+        Node = node;
+        SourceText = sourceText ?? rawText;
     }
 
     public string RawText { get; }
+    public HoconValueNode? Node { get; }
+    public string SourceText { get; }
 }
 
 internal sealed class HoconRawSourceEntry
@@ -404,71 +412,264 @@ internal static class HoconSourceText
             map.IsObjectShape = hasObject && !hasArray;
         }
 
+        var evaluation = new SourceEvaluation(document, parsed);
         foreach (var entry in map.ArrayEntries)
         {
-            entry.Unmaterialized = !IsMaterializedOptionalEntry(entry, document);
+            entry.Unmaterialized = !IsMaterializedEntry(entry, evaluation);
         }
 
         foreach (var entry in map.Entries.Values)
         {
-            if (!IsMaterializedOptionalEntry(entry, document))
-            {
-                entry.Unmaterialized = true;
-            }
+            entry.Unmaterialized = !IsMaterializedEntry(entry, evaluation);
         }
 
         foreach (var entry in map.LiteralEntries.Values)
         {
-            if (
-                map.Entries.TryGetValue(entry.Key, out var merged)
-                && merged.Unmaterialized
-            )
-            {
-                entry.Unmaterialized = true;
-            }
+            entry.Unmaterialized = map.Entries.TryGetValue(entry.Key, out var merged)
+                ? merged.Unmaterialized
+                : !IsMaterializedEntry(entry, evaluation);
         }
 
         return map;
     }
 
-    private const string OptionalProbeKey = "__seiko_optional_probe__";
-
-    private static bool IsMaterializedOptionalEntry(
+    private static bool IsMaterializedEntry(
         HoconRawSourceEntry entry,
-        HoconDocument document
+        SourceEvaluation evaluation
     )
     {
-        if (
-            entry.Parts.Count != 1
-            || entry.Parts[0] is not HoconRawExpressionPart expression
-        )
+        if (entry.Parts.Count == 0)
         {
             return true;
         }
 
-        var raw = expression.RawText.Trim();
-        try
+        foreach (var part in entry.Parts)
         {
-            // Evaluate the expression with the real parser in the full document
-            // context. Injecting it under a fresh key tells whether it currently
-            // materializes without relying on its spelling.
-            var probeText = document.RootBraced
-                ? document.Text[..document.RootClose]
-                    + "\n"
-                    + OptionalProbeKey
-                    + " = "
-                    + raw
-                    + "\n"
-                    + document.Text[document.RootClose..]
-                : document.Text + "\n" + OptionalProbeKey + " = " + raw + "\n";
-            var probe = HoconConfig.Parse(probeText);
-            return HoconConfig.FindTopLevel(probe, OptionalProbeKey) is not null;
+            if (part is not HoconRawExpressionPart expression)
+            {
+                return true;
+            }
+
+            if (evaluation.IsMaterialized(expression))
+            {
+                return true;
+            }
         }
-        catch (Exception ex) when (ex is FormatException or ArgumentException)
+
+        return false;
+    }
+
+    // Evaluates each raw contribution against the effective HOCON document that
+    // was already parsed for the configuration. Optional substitutions resolve
+    // in that document, with the parser's environment fallback, without any
+    // synthetic declaration or key that could collide with user fields.
+    private sealed class SourceEvaluation
+    {
+        private readonly HoconRoot? _root;
+        private readonly Dictionary<string, bool> _resolved =
+            new(StringComparer.Ordinal);
+
+        public SourceEvaluation(HoconDocument document, HoconRoot? parsed)
         {
-            // The entry stays in the raw model if its expression cannot be
-            // proven materialized; silently dropping it is never safe.
-            return false;
+            if (parsed is not null)
+            {
+                _root = parsed;
+                return;
+            }
+
+            try
+            {
+                _root = HoconConfig.Parse(document.Text);
+            }
+            catch (Exception ex) when (ex is FormatException or ArgumentException)
+            {
+                _root = null;
+            }
+        }
+
+        public bool IsMaterialized(HoconRawExpressionPart expression) =>
+            expression.Node is null
+                ? true
+                : EvaluateNode(expression.Node, expression.SourceText);
+
+        public bool EvaluateNode(HoconValueNode node, string text)
+        {
+            switch (node)
+            {
+                case HoconObjectNode:
+                case HoconArrayNode:
+                    return true;
+                case HoconConcatNode concat:
+                    foreach (var part in concat.Parts)
+                    {
+                        if (EvaluateNode(part, text))
+                        {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                case HoconScalarNode:
+                    var raw = node.Raw(text).Trim();
+                    return !IsOptionalSubstitutionRaw(raw)
+                        || IsSubstitutionPresent(raw);
+                default:
+                    return true;
+            }
+        }
+
+        private bool IsSubstitutionPresent(string raw)
+        {
+            var trimmed = raw.Trim();
+            var inner = trimmed[2..^1].Trim();
+            if (inner.StartsWith('?'))
+            {
+                inner = inner[1..].Trim();
+            }
+
+            if (_resolved.TryGetValue(inner, out var resolved))
+            {
+                return resolved;
+            }
+
+            try
+            {
+                if (HoconPath.TryParse(inner, out var path))
+                {
+                    resolved =
+                        (_root is not null && _root.HasPath(path))
+                        || Environment.GetEnvironmentVariable(path.Value) is not null;
+                }
+            }
+            catch (Exception ex) when (ex is FormatException or ArgumentException)
+            {
+                resolved = false;
+            }
+
+            _resolved[inner] = resolved;
+            return resolved;
+        }
+    }
+
+    // Independent syntax-level fingerprint of currently unmaterialized optional
+    // source declarations. The write guard compares it before and after an edit
+    // so a gap in the raw source model cannot silently drop a future source.
+    public static List<string> UnmaterializedDeclarationSignatures(
+        HoconDocument document,
+        HoconRoot root
+    )
+    {
+        var evaluation = new SourceEvaluation(document, root);
+        var signatures = new List<string>();
+        var text = document.Text;
+        void CollectEntry(HoconValueNode node)
+        {
+            if (!evaluation.EvaluateNode(node, text))
+            {
+                CollectOptionalSubstitutions(node, text, signatures);
+            }
+        }
+
+        void Walk(HoconValueNode node)
+        {
+            switch (node)
+            {
+                case HoconObjectNode obj:
+                    foreach (var child in obj.Members)
+                    {
+                        if (child.Key.Segments.Count == 1)
+                        {
+                            CollectEntry(child.Value);
+                        }
+                    }
+
+                    break;
+                case HoconArrayNode array:
+                    foreach (var item in array.Items)
+                    {
+                        CollectEntry(item.Value);
+                    }
+
+                    break;
+                case HoconConcatNode concat:
+                    foreach (var part in concat.Parts)
+                    {
+                        if (part is HoconObjectNode or HoconArrayNode or HoconConcatNode)
+                        {
+                            Walk(part);
+                        }
+                        else if (!evaluation.EvaluateNode(part, text))
+                        {
+                            CollectOptionalSubstitutions(part, text, signatures);
+                        }
+                    }
+
+                    break;
+                default:
+                    CollectEntry(node);
+                    break;
+            }
+        }
+
+        foreach (var member in document.Members)
+        {
+            var segments = member.Key.Segments;
+            if (
+                segments.Count == 0
+                || !string.Equals(
+                    segments[0],
+                    "sources",
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                continue;
+            }
+
+            if (segments.Count == 1)
+            {
+                Walk(member.Value);
+            }
+            else if (segments.Count == 2)
+            {
+                CollectEntry(member.Value);
+            }
+        }
+
+        signatures.Sort(StringComparer.Ordinal);
+        return signatures;
+    }
+
+    private static void CollectOptionalSubstitutions(
+        HoconValueNode node,
+        string text,
+        List<string> signatures
+    )
+    {
+        switch (node)
+        {
+            case HoconConcatNode concat:
+                foreach (var part in concat.Parts)
+                {
+                    CollectOptionalSubstitutions(part, text, signatures);
+                }
+
+                break;
+            case HoconScalarNode:
+                var raw = node.Raw(text).Trim();
+                if (!IsOptionalSubstitutionRaw(raw))
+                {
+                    break;
+                }
+
+                var inner = raw[2..^1].Trim();
+                if (inner.StartsWith('?'))
+                {
+                    inner = inner[1..].Trim();
+                }
+
+                signatures.Add(inner);
+                break;
         }
     }
 
@@ -2163,7 +2364,13 @@ internal static class HoconSourceText
         }
         else
         {
-            entry.Parts.Add(new HoconRawExpressionPart(definition.ValueText));
+            entry.Parts.Add(
+                new HoconRawExpressionPart(
+                    definition.ValueText,
+                    definition.ValueNode,
+                    definition.SourceText
+                )
+            );
         }
 
         return entry;
@@ -2211,7 +2418,7 @@ internal static class HoconSourceText
             return [new HoconRawFieldsPart(fields)];
         }
 
-        return [new HoconRawExpressionPart(node.Raw(text))];
+        return [new HoconRawExpressionPart(node.Raw(text), node, text)];
     }
 
     private static bool TryFoldObjectDefinitions(
