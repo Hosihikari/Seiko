@@ -630,6 +630,91 @@ public sealed class SourceExpressionRegressionTests
         );
     }
 
+    private static string OptionalExpressionConfig(string layout) =>
+        layout switch
+        {
+            "concat" => """
+                schemaVersion = 2
+                sources = [{ id = x, index = x }]
+                Sources = {
+                  a = ${?future} ${?later}
+                  b = { id = y, index = y }
+                }
+                sei = []
+                """,
+            "base-array" => """
+                schemaVersion = 2
+                base = [{ id = x, index = x }]
+                sources = ${base}
+                Sources = {
+                  a = ${?future} ${?later}
+                  b = { id = y, index = y }
+                }
+                sei = []
+                """,
+            _ => """
+                schemaVersion = 2
+                opt = ${?future}
+                sources = [{ id = x, index = x }]
+                Sources = {
+                  a = ${?opt}
+                  b = { id = y, index = y }
+                }
+                sei = []
+                """,
+        };
+
+    [Theory]
+    [InlineData("concat", "add")]
+    [InlineData("concat", "remove")]
+    [InlineData("base-array", "add")]
+    [InlineData("base-array", "remove")]
+    [InlineData("indirect", "add")]
+    [InlineData("indirect", "remove")]
+    public void SourceEdits_PreserveCombinedAndIndirectOptionalExpressions(
+        string layout,
+        string operation
+    )
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(fixture, OptionalExpressionConfig(layout));
+        var client = new SeikoClient();
+        Assert.Equal(
+            ["x", "y"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        if (operation == "add")
+        {
+            client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+            Assert.Equal(
+                ["x", "y", "added"],
+                client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+            );
+        }
+        else
+        {
+            client.SourceRemove(fixture.Root, "y");
+            Assert.Equal(
+                ["x"],
+                client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+            );
+        }
+
+        var text = File.ReadAllText(path);
+        Assert.Contains(layout == "indirect" ? "${?opt}" : "${?future}", text);
+        if (layout == "indirect")
+        {
+            Assert.Contains("opt = ${?future}", text);
+        }
+
+        File.AppendAllText(path, "\nfuture = { id = f, index = \"http://127.0.0.1/f\" }\n");
+        Assert.Equal(
+            operation == "add" ? ["x", "f", "y", "added"] : ["x", "f"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
     private static void AssertSecretFree(string output)
     {
         Assert.DoesNotContain("SECRET", output);

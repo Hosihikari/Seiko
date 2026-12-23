@@ -431,29 +431,9 @@ internal static class HoconSourceText
         return map;
     }
 
+    private const string OptionalProbeKey = "__seiko_optional_probe__";
+
     private static bool IsMaterializedOptionalEntry(
-        HoconRawSourceEntry entry,
-        HoconDocument document
-    )
-    {
-        if (!IsUnresolvedOptionalEntry(entry, document))
-        {
-            return true;
-        }
-
-        var raw = ((HoconRawExpressionPart)entry.Parts[0]).RawText.Trim();
-        try
-        {
-            var probe = HoconConfig.Parse("probe = " + raw);
-            return HoconConfig.FindTopLevel(probe, "probe") is not null;
-        }
-        catch (Exception ex) when (ex is FormatException or ArgumentException)
-        {
-            return false;
-        }
-    }
-
-    private static bool IsUnresolvedOptionalEntry(
         HoconRawSourceEntry entry,
         HoconDocument document
     )
@@ -463,23 +443,33 @@ internal static class HoconSourceText
             || entry.Parts[0] is not HoconRawExpressionPart expression
         )
         {
-            return false;
+            return true;
         }
 
         var raw = expression.RawText.Trim();
-        if (!IsOptionalSubstitutionRaw(raw))
+        try
         {
+            // Evaluate the expression with the real parser in the full document
+            // context. Injecting it under a fresh key tells whether it currently
+            // materializes without relying on its spelling.
+            var probeText = document.RootBraced
+                ? document.Text[..document.RootClose]
+                    + "\n"
+                    + OptionalProbeKey
+                    + " = "
+                    + raw
+                    + "\n"
+                    + document.Text[document.RootClose..]
+                : document.Text + "\n" + OptionalProbeKey + " = " + raw + "\n";
+            var probe = HoconConfig.Parse(probeText);
+            return HoconConfig.FindTopLevel(probe, OptionalProbeKey) is not null;
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            // The entry stays in the raw model if its expression cannot be
+            // proven materialized; silently dropping it is never safe.
             return false;
         }
-
-        var inner = raw[3..^1].Trim();
-        if (inner.Length == 0 || !HoconPath.TryParse(inner, out var path))
-        {
-            return false;
-        }
-
-        var segments = path.ToList();
-        return segments.Count > 0 && ResolvePathContribution(document, segments) is null;
     }
 
     private static bool IsOptionalSubstitutionRaw(string raw)
