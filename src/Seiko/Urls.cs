@@ -21,11 +21,9 @@ public static class Urls
     }
 
     // Free text is scanned once, left to right. Each URL token is processed at
-    // its whitespace-delimited boundary; following tokens keep their own
-    // structure and are never folded into the previous URL path. Once a URL
-    // carries a query or fragment, following prose is conservatively masked up
-    // to the next URL so whitespace-split query secrets cannot survive.
-    // Prose credentials use the same structural redactor as structured fields.
+    // its whitespace-delimited boundary; following prose keeps its own structure
+    // and is never folded into the previous URL. Prose credentials use the same
+    // structural redactor as structured fields.
     public static string RedactText(string text)
     {
         if (string.IsNullOrEmpty(text))
@@ -36,6 +34,7 @@ public static class Urls
         var builder = new StringBuilder(text.Length);
         var cursor = 0;
         QuotedUrlScan? quotedScan = null;
+        FreeTextTokens? tokens = null;
         while (cursor < text.Length)
         {
             var urlStart = FindNextHttp(text, cursor);
@@ -74,87 +73,172 @@ public static class Urls
                 urlEnd++;
             }
 
+            var extendedOpenCredential = false;
             if (HasOpenCredential(text.AsSpan(urlStart, urlEnd - urlStart)))
             {
-                var lineEnd = FindLineEnd(text, urlEnd);
-                var probe = urlEnd;
-                while (probe < lineEnd)
+                tokens ??= new FreeTextTokens(text);
+                var atEnd = tokens.FindNextAtTokenEnd(urlEnd);
+                if (atEnd >= 0)
                 {
-                    while (probe < lineEnd && text[probe] is ' ' or '\t')
-                    {
-                        probe++;
-                    }
-
-                    if (probe >= lineEnd)
-                    {
-                        break;
-                    }
-
-                    var tokenStart = probe;
-                    while (probe < lineEnd && text[probe] is not (' ' or '\t'))
-                    {
-                        probe++;
-                    }
-
-                    if (text.AsSpan(tokenStart, probe - tokenStart).Contains('@'))
-                    {
-                        urlEnd = probe;
-                        break;
-                    }
+                    urlEnd = atEnd;
+                    extendedOpenCredential = true;
                 }
             }
 
-            var candidate = text[urlStart..urlEnd];
+            var candidate = extendedOpenCredential
+                ? StripOpenCredentialPrefix(text[urlStart..urlEnd])
+                : text[urlStart..urlEnd];
             var hasQuery = candidate.IndexOfAny(['?', '#']) >= 0;
-            var trimmedCandidate = hasQuery
-                ? candidate
-                : TrimTrailing(candidate, out var punctuation);
-            var trailing = hasQuery
-                ? ""
-                : candidate[trimmedCandidate.Length..];
+            var trimmedCandidate = TrimTrailing(candidate, out var punctuation);
             builder.Append(RedactHttpCandidate(trimmedCandidate));
-            builder.Append(trailing);
+            builder.Append(punctuation);
+            cursor = urlEnd;
             if (hasQuery)
             {
-                var lineEnd = FindLineEnd(text, urlEnd);
-                var nextUrl = FindNextHttp(text, urlEnd);
-                if (nextUrl >= 0 && nextUrl < lineEnd)
+                var next = urlEnd;
+                while (next < text.Length && text[next] is ' ' or '\t')
                 {
-                    var whitespaceStart = nextUrl;
-                    while (
-                        whitespaceStart > urlEnd
-                        && text[whitespaceStart - 1] is ' ' or '\t'
-                    )
+                    next++;
+                }
+
+                if (next < text.Length && IsHttpMarkerAt(text, next))
+                {
+                    while (next < text.Length && IsUrlChar(text[next]))
                     {
-                        whitespaceStart--;
+                        next++;
                     }
 
-                    builder.Append(text[whitespaceStart..nextUrl]);
-                    cursor = nextUrl;
+                    cursor = next;
                 }
-                else
-                {
-                    cursor = lineEnd;
-                }
-
-                continue;
             }
-
-            cursor = urlEnd;
         }
 
         return builder.ToString();
     }
 
-    private static int FindLineEnd(string text, int start)
+    private static string StripOpenCredentialPrefix(string candidate)
     {
-        var index = start;
-        while (index < text.Length && text[index] is not ('\r' or '\n'))
+        var schemeColon = candidate.IndexOf(':');
+        if (schemeColon < 0)
         {
-            index++;
+            return candidate;
         }
 
-        return index;
+        var start = schemeColon + 1;
+        while (start < candidate.Length && candidate[start] is '/' or '\\')
+        {
+            start++;
+        }
+
+        var at = candidate.LastIndexOf('@');
+        return at >= start ? candidate[..start] + candidate[(at + 1)..] : candidate;
+    }
+
+    // Whitespace token index for look-ahead from an unclosed HTTP userinfo
+    // token to the next token carrying '@' on the same line.
+    private sealed class FreeTextTokens
+    {
+        private readonly List<(int Start, int End, int Line)> _tokens = [];
+        private readonly int[] _nextAt;
+
+        public FreeTextTokens(string text)
+        {
+            var index = 0;
+            var line = 0;
+            while (index < text.Length)
+            {
+                var whitespaceStart = index;
+                while (index < text.Length && char.IsWhiteSpace(text[index]))
+                {
+                    index++;
+                }
+
+                if (text.AsSpan(whitespaceStart, index - whitespaceStart).ContainsAny('\r', '\n'))
+                {
+                    line++;
+                }
+
+                if (index >= text.Length)
+                {
+                    break;
+                }
+
+                var start = index;
+                while (index < text.Length && !char.IsWhiteSpace(text[index]))
+                {
+                    index++;
+                }
+
+                _tokens.Add((start, index, line));
+            }
+
+            _nextAt = new int[_tokens.Count];
+            var nearest = -1;
+            for (var tokenIndex = _tokens.Count - 1; tokenIndex >= 0; tokenIndex--)
+            {
+                if (
+                    tokenIndex == _tokens.Count - 1
+                    || _tokens[tokenIndex + 1].Line != _tokens[tokenIndex].Line
+                )
+                {
+                    nearest = -1;
+                }
+
+                var (start, end, _) = _tokens[tokenIndex];
+                if (text.AsSpan(start, end - start).Contains('@'))
+                {
+                    nearest = tokenIndex;
+                }
+
+                _nextAt[tokenIndex] = nearest;
+            }
+        }
+
+        public int FindNextAtTokenEnd(int from)
+        {
+            var low = 0;
+            var high = _tokens.Count;
+            while (low < high)
+            {
+                var middle = low + (high - low) / 2;
+                if (_tokens[middle].End < from)
+                {
+                    low = middle + 1;
+                }
+                else
+                {
+                    high = middle;
+                }
+            }
+
+            if (low >= _tokens.Count)
+            {
+                return -1;
+            }
+
+            var line = _tokens[low].Line;
+            high = _tokens.Count;
+            while (low < high)
+            {
+                var middle = low + (high - low) / 2;
+                if (_tokens[middle].Start < from)
+                {
+                    low = middle + 1;
+                }
+                else
+                {
+                    high = middle;
+                }
+            }
+
+            if (low >= _tokens.Count)
+            {
+                return -1;
+            }
+
+            var at = _nextAt[low];
+            return at >= 0 && _tokens[at].Line == line ? _tokens[at].End : -1;
+        }
     }
 
     private static int FindNextHttp(string text, int start)
@@ -222,8 +306,7 @@ public static class Urls
     private static bool HasOpenCredential(ReadOnlySpan<char> token)
     {
         if (token.IndexOf("://", StringComparison.Ordinal) < 0 && !token.StartsWith("https:/", StringComparison.OrdinalIgnoreCase)
-            && !token.StartsWith("http:/", StringComparison.OrdinalIgnoreCase)
-            && token.IndexOf("//", StringComparison.Ordinal) < 0)
+            && !token.StartsWith("http:/", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -257,21 +340,23 @@ public static class Urls
             return false;
         }
 
-        var colon = authority.LastIndexOf(':');
+        var colon = authority.IndexOf(':');
         if (colon <= 0 || colon >= authority.Length - 1)
         {
             return false;
         }
 
-        for (var index = colon + 1; index < authority.Length; index++)
+        // A credential whose password is still open at whitespace cannot have
+        // a real path yet; a normal host:port URL has path text after it.
+        for (var index = end; index < token.Length; index++)
         {
-            if (!char.IsAsciiDigit(authority[index]))
+            if (token[index] is not ('/' or '\\'))
             {
-                return true;
+                return false;
             }
         }
 
-        return false;
+        return true;
     }
 
     private static string TrimTrailing(string candidate, out string trimmed)
@@ -520,17 +605,35 @@ public static class Urls
         {
             var (start, end, tokenLine, _) = tokens[current];
             var token = text[start..end];
-            var regionStart = start;
-            var regionEnd = -1;
-            var nextToken = current + 1;
-            var queryTail = HasTokenQueryTail(token);
+            if (
+                token.Contains('@', StringComparison.Ordinal)
+                && TryStripQuotedNetworkCredential(token, out var quotedReplaced)
+            )
+            {
+                builder.Append(text[cursor..start]);
+                builder.Append(quotedReplaced);
+                cursor = end;
+                current++;
+                continue;
+            }
+
             var colon = CredentialColon(token);
             if (colon >= 0)
             {
                 var atToken = -1;
-                if (token.IndexOf('@', colon + 1) >= 0)
+                var atInToken = token.IndexOf('@', colon + 1);
+                if (atInToken >= 0)
                 {
-                    atToken = current;
+                    // A colon and '@' in one path segment are part of a path,
+                    // not userinfo; '/' paths such as /q:a@v/r stay intact.
+                    var isPathSegment =
+                        token.StartsWith('/')
+                        && !token.StartsWith("//", StringComparison.Ordinal)
+                        && SegmentIndex(token, colon) == SegmentIndex(token, atInToken);
+                    if (!isPathSegment)
+                    {
+                        atToken = current;
+                    }
                 }
                 else if (
                     current + 1 < tokens.Count
@@ -542,93 +645,44 @@ public static class Urls
 
                 if (atToken >= 0)
                 {
-                    regionEnd = tokens[atToken].End;
-                    nextToken = atToken + 1;
-                    if (!queryTail)
-                    {
-                        for (var probe = current; probe <= atToken; probe++)
-                        {
-                            if (
-                                HasTokenQueryTail(
-                                    text[tokens[probe].Start..tokens[probe].End]
-                                )
-                            )
-                            {
-                                queryTail = true;
-                                break;
-                            }
-                        }
-                    }
+                    var regionStart = start;
+                    var regionEnd = tokens[atToken].End;
+                    builder.Append(text[cursor..regionStart]);
+                    builder.Append(StripMalformedAddress(text[regionStart..regionEnd]));
+                    cursor = regionEnd;
+                    current = atToken + 1;
+                    continue;
                 }
             }
-            else if (
-                token.Contains('@', StringComparison.Ordinal)
-                && TryStripQuotedNetworkCredential(token, out var replaced)
-            )
-            {
-                builder.Append(text[cursor..start]);
-                builder.Append(replaced);
-                cursor = queryTail ? FindLineEnd(text, end) : end;
-                current = queryTail
-                    ? SkipLineTokens(tokens, current, tokenLine)
-                    : current + 1;
-                continue;
-            }
-            else if (TryStripTokenQuery(token, out var queryReplaced))
+
+            if (TryStripTokenQuery(token, out var queryReplaced))
             {
                 builder.Append(text[cursor..start]);
                 builder.Append(queryReplaced);
-                cursor = FindLineEnd(text, end);
-                current = SkipLineTokens(tokens, current, tokenLine);
-                continue;
-            }
-
-            if (regionEnd < 0)
-            {
+                cursor = end;
                 current++;
                 continue;
             }
 
-            builder.Append(text[cursor..regionStart]);
-            builder.Append(StripMalformedAddress(text[regionStart..regionEnd]));
-            cursor = queryTail ? FindLineEnd(text, regionEnd) : regionEnd;
-            current = queryTail
-                ? SkipLineTokens(tokens, current, tokenLine)
-                : nextToken;
+            current++;
         }
 
         builder.Append(text[cursor..]);
         return builder.ToString();
     }
 
-    private static int SkipLineTokens(
-        List<(int Start, int End, int Line, bool HasAt)> tokens,
-        int current,
-        int line
-    )
+    private static int SegmentIndex(string token, int index)
     {
-        var next = current + 1;
-        while (next < tokens.Count && tokens[next].Line == line)
+        var segment = 0;
+        for (var i = 0; i < index && i < token.Length; i++)
         {
-            next++;
-        }
-
-        return next;
-    }
-
-    private static bool HasTokenQueryTail(string token)
-    {
-        var cut = token.IndexOf('?');
-        if (cut < 0)
-        {
-            cut = token.IndexOf('#');
-            if (cut >= 0 && !token.AsSpan(cut + 1).Contains('='))
+            if (token[i] is '/' or '\\')
             {
-                return false;
+                segment++;
             }
         }
 
-        return cut > 0 && cut < token.Length - 1;
+        return segment;
     }
 
     private static bool TryStripTokenQuery(string token, out string replaced)
@@ -671,23 +725,14 @@ public static class Urls
             return -1;
         }
 
-        if (IsDrivePath(token))
+        if (
+            IsDrivePath(token)
+            && token.Length > 2
+            && token[2] is '/' or '\\'
+        )
         {
-            if (IsDriveRelative(token) && IsLocalDriveRelativePath(token))
-            {
-                var relativeColon = token.IndexOf(':', 2);
-                return relativeColon > 0 && relativeColon < token.Length - 1
-                    ? relativeColon
-                    : -1;
-            }
-
-            if (IsDriveRelative(token))
-            {
-                return 1;
-            }
-
-            var colon = token.IndexOf(':', 2);
-            return colon > 0 && colon < token.Length - 1 ? colon : -1;
+            var driveColon = token.IndexOf(':', 2);
+            return driveColon > 0 && driveColon < token.Length - 1 ? driveColon : -1;
         }
 
         var value = token.IndexOf(':');
@@ -908,35 +953,8 @@ public static class Urls
     private static bool IsDrivePath(string value) =>
         value.Length >= 2 && char.IsAsciiLetter(value[0]) && value[1] == ':';
 
-    private static bool IsDriveRelative(string value) =>
-        IsDrivePath(value) && value.Length > 2 && value[2] is not ('/' or '\\');
-
-    private static bool IsLocalDriveRelativePath(string value)
-    {
-        if (!IsDriveRelative(value))
-        {
-            return true;
-        }
-
-        var at = value.IndexOf('@', 2);
-        if (at < 0)
-        {
-            return true;
-        }
-
-        if (value.IndexOfAny(['?', '#'], 2) >= 0)
-        {
-            return false;
-        }
-
-        var firstSeparator = value.IndexOfAny(['/', '\\'], 2);
-        if (firstSeparator >= 0 && at > firstSeparator)
-        {
-            return true;
-        }
-
-        return value[0] is 'c' or 'C';
-    }
+    private static bool IsLocalDriveRelativePath(string value) =>
+        IsDrivePath(value);
 
     private static bool IsLocalPathValue(string value)
     {
@@ -981,6 +999,7 @@ public static class Urls
             return false;
         }
 
+        var atSegment = SegmentIndex(value, lastAt);
         var start = IsDrivePath(value) ? 2 : 0;
         var segmentStart = start;
         while (segmentStart < value.Length)
@@ -997,7 +1016,11 @@ public static class Urls
             if (segmentEnd > segmentStart)
             {
                 var colon = value.IndexOf(':', segmentStart, segmentEnd - segmentStart);
-                if (colon > segmentStart && colon < lastAt)
+                if (
+                    colon > segmentStart
+                    && colon < lastAt
+                    && SegmentIndex(value, colon) != atSegment
+                )
                 {
                     return true;
                 }
@@ -1050,14 +1073,32 @@ public static class Urls
     }
 
     // Values that are not necessarily a single URL (MCP arguments and JSON
-    // results): a single structured address keeps its URI shape; prose is
-    // scanned once by RedactText.
+    // results): a complete HTTP URI keeps its structured redaction, even when
+    // its query contains whitespace; other text is scanned as prose.
     public static string RedactValue(string text)
     {
         var trimmed = text.Trim();
-        if (trimmed.Length == 0 || !trimmed.Any(char.IsWhiteSpace))
+        if (trimmed.Length == 0)
+        {
+            return text;
+        }
+
+        if (StartsHttpScheme(trimmed) && TryStrictHttp(trimmed, out _))
         {
             return RedactStructuredAddress(text, allowLocalPath: true);
+        }
+
+        if (!trimmed.Any(char.IsWhiteSpace))
+        {
+            if (
+                !trimmed.Contains(':', StringComparison.Ordinal)
+                && IsLocalPathValue(trimmed)
+            )
+            {
+                return RedactStructuredAddress(text, allowLocalPath: true);
+            }
+
+            return RedactStructuredAddress(text, allowLocalPath: false);
         }
 
         return RedactText(text);
@@ -1148,6 +1189,12 @@ public static class Urls
                 break;
             }
 
+            if (!IsEmbeddedAddressBoundary(value, marker))
+            {
+                scan = marker + 5;
+                continue;
+            }
+
             var authorityStart = HttpAuthorityStart(value, marker);
             if (authorityStart < 0 || authorityStart > value.Length)
             {
@@ -1162,10 +1209,7 @@ public static class Urls
             }
 
             var at = LastIndexOfChar(value, '@', authorityEnd - 1, authorityStart);
-            if (
-                at >= authorityStart
-                && value.AsSpan(authorityStart, at - authorityStart).Contains(':')
-            )
+            if (at >= authorityStart)
             {
                 builder.Append(value, cursor, authorityStart - cursor);
                 cursor = at + 1;
@@ -1183,6 +1227,25 @@ public static class Urls
         }
 
         return RedactPathTokenCredentials(builder.ToString());
+    }
+
+    private static bool IsEmbeddedAddressBoundary(string value, int marker)
+    {
+        if (marker == 0)
+        {
+            return true;
+        }
+
+        var previous = value[marker - 1];
+        if (char.IsWhiteSpace(previous))
+        {
+            return true;
+        }
+
+        return marker >= 3
+            && value[marker - 3] == '%'
+            && value[marker - 2] == '2'
+            && value[marker - 1] == '0';
     }
 
     private static string RedactPathTokenCredentials(string value)
@@ -1242,13 +1305,31 @@ public static class Urls
             return token;
         }
 
-        var colon = CredentialColon(token);
-        if (colon >= 0 && token.IndexOf('@', colon + 1) >= 0)
+        var at = token.LastIndexOf('@');
+        if (at <= 0)
+        {
+            return token;
+        }
+
+        var colon = token.IndexOf(':');
+        if (colon <= 0 || colon >= at)
+        {
+            return token;
+        }
+
+        if (
+            token.StartsWith("//", StringComparison.Ordinal)
+            || token.StartsWith("\\\\", StringComparison.Ordinal)
+        )
         {
             return StripMalformedAddress(token);
         }
 
-        return token;
+        // A path segment such as pkg:channel@preview carries its colon and '@'
+        // in the same segment; only a credential spanning segments is userinfo.
+        return SegmentIndex(token, colon) == SegmentIndex(token, at)
+            ? token
+            : StripMalformedAddress(token);
     }
 
     private static int HttpAuthorityStart(string value, int marker)

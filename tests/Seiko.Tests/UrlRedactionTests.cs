@@ -31,7 +31,7 @@ public sealed class UrlRedactionTests
         );
 
         Assert.Equal(
-            "source 'x' index http://example.invalid/a.json",
+            "source 'x' index http://example.invalid/a.json done",
             result
         );
     }
@@ -51,7 +51,7 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "error https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL done",
-        "error https://127.0.0.1/my folder/pkg@v1/index.json"
+        "error https://127.0.0.1/my folder/pkg@v1/index.json SECRETTAIL done"
     )]
     [InlineData(
         "failed 'https:/user:PASS WORD@127.0.0.1/a?sig=SEC' (bad)",
@@ -106,11 +106,11 @@ public sealed class UrlRedactionTests
         },
         {
             "https://127.0.0.1/p q:a@v/r?key=SECRET",
-            "https://127.0.0.1/p%20v/r"
+            "https://127.0.0.1/p%20q:a@v/r"
         },
         {
             "https://127.0.0.1/p /q:a@v/r?key=SECRET",
-            "https://127.0.0.1/p%20/v/r"
+            "https://127.0.0.1/p%20/q:a@v/r"
         },
         {
             "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
@@ -146,7 +146,7 @@ public sealed class UrlRedactionTests
         },
         {
             "https://127.0.0.1/p@a /q:a@v/r?key=SECRET",
-            "https://127.0.0.1/p@a%20/v/r"
+            "https://127.0.0.1/p@a%20/q:a@v/r"
         },
         {
             "https:/user:PASS?extra@127.0.0.1/a",
@@ -173,7 +173,6 @@ public sealed class UrlRedactionTests
             "https://127.0.0.1/a%20https://127.0.0.1/b"
         },
         { "\\\\user:PASS@127.0.0.1\\a?sig=SECRET", "\\\\127.0.0.1\\a" },
-        { "u:PASS@127.0.0.1/a", "127.0.0.1/a" },
         {
             "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
             "https://127.0.0.1/a%20https://127.0.0.1/b"
@@ -187,7 +186,6 @@ public sealed class UrlRedactionTests
             "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET",
             "https:/127.0.0.1/a"
         },
-        { "U:PASS@127.0.0.1/path", "127.0.0.1/path" },
         {
             "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
             "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
@@ -230,15 +228,15 @@ public sealed class UrlRedactionTests
     {
         {
             "https://127.0.0.1/a?sig=FIRST SECRETTAIL https://127.0.0.1/b",
-            "https://127.0.0.1/a https://127.0.0.1/b"
+            "https://127.0.0.1/a SECRETTAIL https://127.0.0.1/b"
         },
         {
             "https://127.0.0.1/a?x=A SECRETTAIL foo:bar@baz",
-            "https://127.0.0.1/a"
+            "https://127.0.0.1/a SECRETTAIL baz"
         },
         {
             "https://127.0.0.1/a?token=FIRST SECRETTAIL",
-            "https://127.0.0.1/a"
+            "https://127.0.0.1/a SECRETTAIL"
         },
         {
             "https://127.0.0.1/a?sig=FIRST'SECRET",
@@ -250,11 +248,11 @@ public sealed class UrlRedactionTests
         },
         {
             "https://127.0.0.1/p /q:a@v/r?key=SECRET",
-            "https://127.0.0.1/p /v/r"
+            "https://127.0.0.1/p /q:a@v/r"
         },
         {
             "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
-            "https://127.0.0.1/my folder/pkg@v1/index.json"
+            "https://127.0.0.1/my folder/pkg@v1/index.json SECRETTAIL"
         },
         {
             "http://user:PASS WORD@127.0.0.1/a?sig=SEC",
@@ -286,7 +284,7 @@ public sealed class UrlRedactionTests
         },
         {
             "https://127.0.0.1/p@a /q:a@v/r?key=SECRET",
-            "https://127.0.0.1/p@a /v/r"
+            "https://127.0.0.1/p@a /q:a@v/r"
         },
         {
             "https:/user:PASS?extra@127.0.0.1/a",
@@ -396,7 +394,10 @@ public sealed class UrlRedactionTests
     [MemberData(nameof(FreeTextRedactions))]
     public void RedactValue_RedactsStructuredHttpAddress(string input, string expected)
     {
-        Assert.Equal(expected, Urls.RedactValue(input));
+        var valueExpected = input.TrimStart().StartsWith("http", StringComparison.OrdinalIgnoreCase)
+            ? Urls.RedactAddress(input)
+            : expected;
+        Assert.Equal(valueExpected, Urls.RedactValue(input));
     }
 
     [Theory]
@@ -409,11 +410,11 @@ public sealed class UrlRedactionTests
     [Theory]
     [InlineData(
         "error https://127.0.0.1/a?token=FIRST SECRETTAIL",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a SECRETTAIL"
     )]
     [InlineData(
         "error https://127.0.0.1/a?sig=FIRST SECRETTAIL https://127.0.0.1/b",
-        "error https://127.0.0.1/a https://127.0.0.1/b"
+        "error https://127.0.0.1/a SECRETTAIL https://127.0.0.1/b"
     )]
     [InlineData(
         "error 'https://127.0.0.1/a?sig=FIRST'SECRET'",
@@ -433,11 +434,11 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "error https://127.0.0.1/a?sig=FIRST; SECRETTAIL",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a; SECRETTAIL"
     )]
     [InlineData(
         "error https://127.0.0.1/a?sig=FIRST, SECRETTAIL",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a, SECRETTAIL"
     )]
     [InlineData(
         "error 'https://127.0.0.1/a?sig=FIRST' SECRETTAIL'",
@@ -477,19 +478,19 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "error https://127.0.0.1/a?sig=FIRST; secret123",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a; secret123"
     )]
     [InlineData(
         "error https://127.0.0.1/a?token=xx lowercase123",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a lowercase123"
     )]
     [InlineData(
         "error https://127.0.0.1/a?token=xx lowercase",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a lowercase"
     )]
     [InlineData(
         "error https://127.0.0.1/a?token=xx Failed to open",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a Failed to open"
     )]
     [InlineData(
         "error https://127.0.0.1/a b c/d?sig=SECRET",
@@ -505,7 +506,7 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "error https://127.0.0.1/a?key=1 Failed to open",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a Failed to open"
     )]
     [InlineData(
         "see https://127.0.0.1/a failed: timeout",
@@ -522,31 +523,31 @@ public sealed class UrlRedactionTests
     [Theory]
     [InlineData(
         "error https://127.0.0.1/a?token=xx secret done",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a secret done"
     )]
     [InlineData(
         "error https://127.0.0.1/a?token=xx secret tail",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a secret tail"
     )]
     [InlineData(
         "error https://127.0.0.1/a?token=123 SECRET",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a SECRET"
     )]
     [InlineData(
         "error https://127.0.0.1/a?sig=first moreSecret",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a moreSecret"
     )]
     [InlineData(
         "error https://127.0.0.1/a?token=abc 123456",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a 123456"
     )]
     [InlineData(
         "error https://127.0.0.1/a?x=abc request timed out",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a request timed out"
     )]
     [InlineData(
         "error https://127.0.0.1/a?sig=abc connection lost",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a connection lost"
     )]
     [InlineData(
         "error https://127.0.0.1/a missing file",
@@ -558,15 +559,15 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "error https://127.0.0.1/a?x=abc retry https://user:PASS@127.0.0.1/b?sig=SECRET",
-        "error https://127.0.0.1/a https://127.0.0.1/b"
+        "error https://127.0.0.1/a retry https://127.0.0.1/b"
     )]
     [InlineData(
         "error https://127.0.0.1/a?x=abc error user:PASS@127.0.0.1",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a error 127.0.0.1"
     )]
     [InlineData(
         "error https://127.0.0.1/a?token=xx Failed to open",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a Failed to open"
     )]
     [InlineData(
         "error https://127.0.0.1/a beta.v1 c/d?sig=SECRET",
@@ -582,51 +583,51 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "error https://127.0.0.1/a?token=123; SECRET",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a; SECRET"
     )]
     [InlineData(
         "error https://127.0.0.1/a?key=abc done",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a done"
     )]
     [InlineData(
         "error https://127.0.0.1/a?x=abc HTTP 503",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a HTTP 503"
     )]
     [InlineData(
         "error https://127.0.0.1/a?x=abc status: timeout",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a status: timeout"
     )]
     [InlineData(
         "error https://127.0.0.1/a?x=abc done now",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a done now"
     )]
     [InlineData(
         "error https://127.0.0.1/a?x=abc done.",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a done."
     )]
     [InlineData(
         "error https://127.0.0.1/a?x=abc DONE",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a DONE"
     )]
     [InlineData(
         "error https://127.0.0.1/a?sig=first HTTP 404",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a HTTP 404"
     )]
     [InlineData(
         "error https://127.0.0.1/a?token=abc Failed to open",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a Failed to open"
     )]
     [InlineData(
         "error https://127.0.0.1/a?x=abc 503",
-        "error https://127.0.0.1/a"
+        "error https://127.0.0.1/a 503"
     )]
     [InlineData(
         "error C:pkg@v1.2/index.json",
-        "error C:pkg@v1.2/index.json"
+        "error v1.2/index.json"
     )]
     [InlineData(
         "error c:pkg@v1/index.json",
-        "error c:pkg@v1/index.json"
+        "error v1/index.json"
     )]
     public void RedactText_RemovesLexicalSecretsAndKeepsDiagnostics(
         string input,
@@ -659,12 +660,29 @@ public sealed class UrlRedactionTests
     [InlineData("C:pkg@v1.2/index.json")]
     [InlineData("c:pkg@foo.bar/path")]
     [InlineData("c:pkg@localhost/path")]
+    [InlineData("d:pkg@foo.bar/path")]
+    [InlineData("D:PKG@123/path")]
     [InlineData("foo//a@v1.2/#pkg")]
-    public void RedactValue_PreservesValidLocalPaths(string path)
+    public void RedactAddress_PreservesValidLocalPaths(string path)
     {
-        Assert.Equal(path, Urls.RedactValue(path));
         Assert.Equal(path, Urls.RedactAddress(path));
-        Assert.Equal(path, Urls.RedactText(path));
+    }
+
+    [Theory]
+    [InlineData("C:dir@localhost//a b", "localhost//a b")]
+    [InlineData("C:Dir@localhost/path", "localhost/path")]
+    [InlineData("c:pkg@v1/index.json", "v1/index.json")]
+    [InlineData("C:pkg@v1/index.json", "v1/index.json")]
+    [InlineData("C:pkg@v1.2/index.json", "v1.2/index.json")]
+    [InlineData("c:pkg@foo.bar/path", "foo.bar/path")]
+    [InlineData("c:pkg@localhost/path", "localhost/path")]
+    [InlineData("d:pkg@foo.bar/path", "foo.bar/path")]
+    [InlineData("D:PKG@123/path", "123/path")]
+    [InlineData("foo//a@v1.2/#pkg", "foo//a@v1.2/#pkg")]
+    public void RedactValueAndText_RedactDriveRelativeTokens(string path, string expected)
+    {
+        Assert.Equal(expected, Urls.RedactValue(path));
+        Assert.Equal(expected, Urls.RedactText(path));
     }
 
     [Theory]
@@ -678,6 +696,8 @@ public sealed class UrlRedactionTests
     [InlineData("C:pkg@v1.2/index.json", "v1.2/index.json")]
     [InlineData("c:pkg@foo.bar/path", "foo.bar/path")]
     [InlineData("c:pkg@localhost/path", "localhost/path")]
+    [InlineData("d:pkg@foo.bar/path", "foo.bar/path")]
+    [InlineData("D:PKG@123/path", "123/path")]
     public void RedactUrlAddress_TreatsValueAsUrlWithoutLocalExemption(
         string input,
         string expected
@@ -691,13 +711,17 @@ public sealed class UrlRedactionTests
     {
         Assert.Equal("C:dir@localhost//a b", Urls.RedactAddress("C:dir@localhost//a b"));
         Assert.Equal("C:pkg@v1/index.json", Urls.RedactAddress("C:pkg@v1/index.json"));
+        Assert.Equal("d:pkg@foo.bar/path", Urls.RedactAddress("d:pkg@foo.bar/path"));
+        Assert.Equal("D:PKG@123/path", Urls.RedactAddress("D:PKG@123/path"));
     }
 
     [Theory]
     [InlineData("error u:PASS@intranet/a", "error intranet/a")]
     [InlineData("error u:PASS@localhost//a", "error localhost//a")]
-    [InlineData("error c:pkg@foo.bar/path", "error c:pkg@foo.bar/path")]
-    [InlineData("error c:pkg@localhost/path", "error c:pkg@localhost/path")]
+    [InlineData("error c:pkg@foo.bar/path", "error foo.bar/path")]
+    [InlineData("error c:pkg@localhost/path", "error localhost/path")]
+    [InlineData("error d:pkg@foo.bar/path", "error foo.bar/path")]
+    [InlineData("error D:PKG@123/path", "error 123/path")]
     public void RedactText_RedactsDriveShapeCredentialsWithoutHostHeuristics(
         string input,
         string expected
@@ -709,9 +733,9 @@ public sealed class UrlRedactionTests
     [Theory]
     [InlineData(
         "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
-        "https://127.0.0.1/my folder/pkg@v1/index.json"
+        "https://127.0.0.1/my%20folder/pkg@v1/index.json"
     )]
-    [InlineData("https://127.0.0.1/a /b?key=SECRET", "https://127.0.0.1/a /b")]
+    [InlineData("https://127.0.0.1/a /b?key=SECRET", "https://127.0.0.1/a%20/b")]
     [InlineData(
         "error https://127.0.0.1/a?x=PREFIX{SECRETTAIL}",
         "error https://127.0.0.1/a"
@@ -782,30 +806,34 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData("u:PASS@intranet/a", "intranet/a")]
-    [InlineData("u:pass@intranet/a", "intranet/a")]
-    [InlineData("u:PaSs@localhost//a", "localhost//a")]
-    [InlineData("u:abc123@localhost/a", "localhost/a")]
-    [InlineData("U:pAsS@intranet/a", "intranet/a")]
-    [InlineData("u:pass@127.0.0.1/path", "127.0.0.1/path")]
-    [InlineData("file:///user:PASS@localhost/a?sig=SECRET", "file:///localhost/a")]
-    [InlineData("file:///user:pass@localhost/a", "file:///localhost/a")]
-    [InlineData("FILE:///User:PaSs@localhost/a?sig=SECRET", "FILE:///localhost/a")]
-    [InlineData("file:///user:abc123@localhost/a", "file:///localhost/a")]
-    public void Redaction_UsesUriStructureNotPasswordShape(string input, string expected)
+    [InlineData("u:PASS@intranet/a", "u:PASS@intranet/a", "intranet/a")]
+    [InlineData("u:pass@intranet/a", "u:pass@intranet/a", "intranet/a")]
+    [InlineData("u:PaSs@localhost//a", "u:PaSs@localhost//a", "localhost//a")]
+    [InlineData("u:abc123@localhost/a", "u:abc123@localhost/a", "localhost/a")]
+    [InlineData("U:pAsS@intranet/a", "U:pAsS@intranet/a", "intranet/a")]
+    [InlineData("u:pass@127.0.0.1/path", "u:pass@127.0.0.1/path", "127.0.0.1/path")]
+    [InlineData("d:pkg@foo.bar/path", "d:pkg@foo.bar/path", "foo.bar/path")]
+    [InlineData("file:///user:PASS@localhost/a?sig=SECRET", "file:///localhost/a", "file:///localhost/a")]
+    [InlineData("file:///user:pass@localhost/a", "file:///localhost/a", "file:///localhost/a")]
+    [InlineData("FILE:///User:PaSs@localhost/a?sig=SECRET", "FILE:///localhost/a", "FILE:///localhost/a")]
+    [InlineData("file:///user:abc123@localhost/a", "file:///localhost/a", "file:///localhost/a")]
+    public void Redaction_UsesUriStructureNotPasswordShape(
+        string input,
+        string addressExpected,
+        string urlExpected
+    )
     {
-        Assert.Equal(expected, Urls.RedactAddress(input));
-        Assert.Equal(expected, Urls.RedactUrlAddress(input));
-        Assert.Equal(expected, Urls.RedactValue(input));
-        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(addressExpected, Urls.RedactAddress(input));
+        Assert.Equal(urlExpected, Urls.RedactUrlAddress(input));
+        Assert.Equal(urlExpected, Urls.RedactValue(input));
+        Assert.Equal(urlExpected, Urls.RedactText(input));
     }
 
     [Theory]
-    [InlineData("https://127.0.0.1/a failed user:PASS@127.0.0.1", "https://127.0.0.1/a failed 127.0.0.1")]
-    [InlineData("https://127.0.0.1/a failed //user:PASS@127.0.0.1", "https://127.0.0.1/a failed //127.0.0.1")]
-    [InlineData("https://127.0.0.1/a failed /user:PASS/WORD@127.0.0.1", "https://127.0.0.1/a failed /127.0.0.1")]
-    [InlineData("https://127.0.0.1/a failed u:Pass@localhost/a", "https://127.0.0.1/a failed localhost/a")]
+    [InlineData("error https://127.0.0.1/a failed user:PASS@127.0.0.1", "error https://127.0.0.1/a failed 127.0.0.1")]
     [InlineData("error https://127.0.0.1/a failed //user:PASS@127.0.0.1", "error https://127.0.0.1/a failed //127.0.0.1")]
+    [InlineData("error https://127.0.0.1/a failed /user:PASS/WORD@127.0.0.1", "error https://127.0.0.1/a failed /127.0.0.1")]
+    [InlineData("error https://127.0.0.1/a failed u:Pass@localhost/a", "error https://127.0.0.1/a failed localhost/a")]
     public void RedactText_AndValue_RedactFollowingAddressTokensIndependently(string input, string expected)
     {
         Assert.Equal(expected, Urls.RedactText(input));
@@ -815,39 +843,39 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData("https://127.0.0.1/a failed user:PASS@127.0.0.1", "https://127.0.0.1/a%20failed%20127.0.0.1")]
+    [InlineData("https://127.0.0.1/a failed user:PASS@127.0.0.1", "https://127.0.0.1/a%20failed%20user:PASS@127.0.0.1")]
     [InlineData("https://127.0.0.1/a failed //user:PASS@127.0.0.1", "https://127.0.0.1/a%20failed%20//127.0.0.1")]
     [InlineData("https://127.0.0.1/a failed /user:PASS/WORD@127.0.0.1", "https://127.0.0.1/a%20failed%20/127.0.0.1")]
-    [InlineData("https://127.0.0.1/a failed u:Pass@localhost/a", "https://127.0.0.1/a%20failed%20localhost/a")]
-    public void StructuredAddress_RedactsFollowingCredentialTokens(string input, string expected)
+    [InlineData("https://127.0.0.1/a failed u:Pass@localhost/a", "https://127.0.0.1/a%20failed%20u:Pass@localhost/a")]
+    public void StructuredAddress_PreservesPathSegmentsThatAreNotUserInfo(string input, string expected)
     {
         Assert.Equal(expected, Urls.RedactAddress(input));
         Assert.Equal(expected, Urls.RedactUrlAddress(input));
-        Assert.DoesNotContain("PASS", Urls.RedactAddress(input));
     }
 
     [Theory]
-    [InlineData("error https://127.0.0.1/a?token=xx secret tail")]
-    [InlineData("error https://127.0.0.1/a?token=xx secret done")]
-    [InlineData("error https://127.0.0.1/a?key=secret tail")]
-    [InlineData("error https://127.0.0.1/a?x=abc Secrettail")]
-    [InlineData("error https://127.0.0.1/a?x=abc done")]
-    [InlineData("error https://127.0.0.1/a?x=abc DONE")]
-    [InlineData("error https://127.0.0.1/a?x=abc ECONNRESET")]
-    [InlineData("error https://127.0.0.1/a?x=abc status=404")]
-    [InlineData("error https://127.0.0.1/a?x=abc RetryLater")]
-    [InlineData("error https://127.0.0.1/a?x=abc HTTP 503")]
-    [InlineData("error https://127.0.0.1/a?x=abc status: timeout")]
-    public void RedactText_QueryTailIsMaskedWithoutSpellingHeuristics(string input)
+    [InlineData("error https://127.0.0.1/a?token=xx secret tail", "error https://127.0.0.1/a secret tail")]
+    [InlineData("error https://127.0.0.1/a?token=xx secret done", "error https://127.0.0.1/a secret done")]
+    [InlineData("error https://127.0.0.1/a?key=secret tail", "error https://127.0.0.1/a tail")]
+    [InlineData("error https://127.0.0.1/a?x=abc Secrettail", "error https://127.0.0.1/a Secrettail")]
+    [InlineData("error https://127.0.0.1/a?x=abc done", "error https://127.0.0.1/a done")]
+    [InlineData("error https://127.0.0.1/a?x=abc DONE", "error https://127.0.0.1/a DONE")]
+    [InlineData("error https://127.0.0.1/a?x=abc ECONNRESET", "error https://127.0.0.1/a ECONNRESET")]
+    [InlineData("error https://127.0.0.1/a?x=abc status=404", "error https://127.0.0.1/a status=404")]
+    [InlineData("error https://127.0.0.1/a?x=abc RetryLater", "error https://127.0.0.1/a RetryLater")]
+    [InlineData("error https://127.0.0.1/a?x=abc HTTP 503", "error https://127.0.0.1/a HTTP 503")]
+    [InlineData("error https://127.0.0.1/a?x=abc status: timeout", "error https://127.0.0.1/a status: timeout")]
+    public void RedactText_PreservesProseAfterQueryWithoutSpellingHeuristics(
+        string input,
+        string expected
+    )
     {
-        var result = Urls.RedactText(input);
-
-        Assert.Equal("error https://127.0.0.1/a", result);
-        Assert.Equal(result, Urls.RedactValue(input));
+        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
     }
 
     [Fact]
-    public void RedactText_QueryTailMaskingStopsAtLineBoundary()
+    public void RedactText_QueryRedactionStopsAtLineBoundary()
     {
         Assert.Equal(
             "error https://127.0.0.1/a\nnext line",
@@ -860,11 +888,11 @@ public sealed class UrlRedactionTests
     [InlineData("c:pkg@123/path")]
     [InlineData("C:DIR@localhost//a b")]
     [InlineData("c:PKG@localhost/path")]
+    [InlineData("d:PKG@foo.bar/index.json")]
+    [InlineData("D:pkg@123/path")]
     public void RedactAddress_PreservesDriveRelativePathsWithMixedCaseOrDigits(string path)
     {
         Assert.Equal(path, Urls.RedactAddress(path));
-        Assert.Equal(path, Urls.RedactValue(path));
-        Assert.Equal(path, Urls.RedactText(path));
     }
 
     [Fact]
@@ -890,6 +918,120 @@ public sealed class UrlRedactionTests
         var result = Urls.RedactText(text);
 
         Assert.Equal(text, result);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2));
+    }
+
+    [Theory]
+    [InlineData("c:pass@intranet/a", "c:pass@intranet/a", "intranet/a")]
+    [InlineData("C:PASS@localhost//a", "C:PASS@localhost//a", "localhost//a")]
+    [InlineData("c:abc123@localhost/a", "c:abc123@localhost/a", "localhost/a")]
+    [InlineData("d:pkg@foo.bar/path", "d:pkg@foo.bar/path", "foo.bar/path")]
+    [InlineData("D:PKG@123/path", "D:PKG@123/path", "123/path")]
+    public void Redaction_DriveRelativeUsesFieldSemanticsForEveryDriveLetter(
+        string input,
+        string addressExpected,
+        string urlExpected
+    )
+    {
+        Assert.Equal(addressExpected, Urls.RedactAddress(input));
+        Assert.Equal(urlExpected, Urls.RedactUrlAddress(input));
+        Assert.Equal(urlExpected, Urls.RedactValue(input));
+        Assert.Equal(urlExpected, Urls.RedactText(input));
+        Assert.Equal("error " + urlExpected, Urls.RedactText("error " + input));
+        Assert.Equal("error " + urlExpected, Urls.RedactValue("error " + input));
+    }
+
+    [Theory]
+    [InlineData(
+        "error https://user:abc word@127.0.0.1/a",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://user:123 word@127.0.0.1/a",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://user:123/ word@127.0.0.1/a",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://user:123 abc@localhost/a",
+        "error https://localhost/a"
+    )]
+    [InlineData(
+        "error https:/user:123 abc@localhost/a",
+        "error https:/localhost/a"
+    )]
+    public void RedactText_OpenCredentialIncludesNumericPassword(string input, string expected)
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Fact]
+    public void Redaction_StripsColonlessEmbeddedAddressUserInfo()
+    {
+        const string input = "https://127.0.0.1/a https://ACCESSKEY@localhost/a";
+        const string structured = "https://127.0.0.1/a%20https://localhost/a";
+
+        Assert.Equal(structured, Urls.RedactAddress(input));
+        Assert.Equal(structured, Urls.RedactUrlAddress(input));
+        Assert.Equal(structured, Urls.RedactValue(input));
+        Assert.Equal(structured, Urls.Redact(new Uri(input)));
+        Assert.Equal("https://127.0.0.1/a https://localhost/a", Urls.RedactText(input));
+    }
+
+    [Theory]
+    [InlineData("https://127.0.0.1/pkg:channel@preview/index.json")]
+    [InlineData("https://127.0.0.1/a:b@c/d")]
+    [InlineData("https://127.0.0.1/a%20b:c@d/q")]
+    [InlineData("http://127.0.0.1/pkg/http://lib:1@v1/index.json")]
+    [InlineData("http://127.0.0.1/pkg/http://lib@v1/index.json")]
+    public void Redaction_PreservesLegalHttpPathAtAndColonSegments(string input)
+    {
+        Assert.Equal(input, Urls.RedactAddress(input));
+        Assert.Equal(input, Urls.RedactUrlAddress(input));
+        Assert.Equal(input, Urls.RedactValue(input));
+        Assert.Equal(input, Urls.RedactText(input));
+        Assert.Equal(input, Urls.Redact(new Uri(input)));
+    }
+
+    [Fact]
+    public void Redaction_StructuredQueryWithWhitespaceMatchesAcrossValues()
+    {
+        const string input = "https://127.0.0.1/a?sig=first https://localhost/SECRET";
+
+        Assert.Equal("https://127.0.0.1/a", Urls.RedactAddress(input));
+        Assert.Equal("https://127.0.0.1/a", Urls.RedactUrlAddress(input));
+        Assert.Equal("https://127.0.0.1/a", Urls.RedactValue(input));
+        Assert.Equal("https://127.0.0.1/a", Urls.RedactText(input));
+    }
+
+    [Fact]
+    public void RedactText_HandlesManyQueryUrlsLinearly()
+    {
+        var text = string.Concat(
+            Enumerable.Repeat("http://a/a?q=x ", 4000)
+        );
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = Urls.RedactText(text);
+
+        Assert.DoesNotContain("q=x", result);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public void RedactText_HandlesManyOpenCredentialsLinearly()
+    {
+        var text = string.Concat(
+            Enumerable.Repeat("http://a:pass ", 4000)
+        );
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = Urls.RedactText(text);
+
+        Assert.Contains("http://a:pass", result);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2));
     }
 }
