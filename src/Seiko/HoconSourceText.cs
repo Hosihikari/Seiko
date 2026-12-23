@@ -406,39 +406,51 @@ internal static class HoconSourceText
 
         foreach (var entry in map.ArrayEntries)
         {
-            entry.Unmaterialized = IsUnresolvedOptionalEntry(entry, document);
+            entry.Unmaterialized = !IsMaterializedOptionalEntry(entry, document);
         }
 
-        if (parsed is not null)
+        foreach (var entry in map.Entries.Values)
         {
-            var effectiveKeys = ConfigLoader
-                .ReadRawSources(parsed)
-                .Select(source => source.Key)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var entry in map.Entries.Values)
+            if (!IsMaterializedOptionalEntry(entry, document))
             {
-                if (
-                    !effectiveKeys.Contains(entry.Key)
-                    && IsUnresolvedOptionalEntry(entry, document)
-                )
-                {
-                    entry.Unmaterialized = true;
-                }
+                entry.Unmaterialized = true;
             }
+        }
 
-            foreach (var entry in map.LiteralEntries.Values)
+        foreach (var entry in map.LiteralEntries.Values)
+        {
+            if (
+                map.Entries.TryGetValue(entry.Key, out var merged)
+                && merged.Unmaterialized
+            )
             {
-                if (
-                    map.Entries.TryGetValue(entry.Key, out var merged)
-                    && merged.Unmaterialized
-                )
-                {
-                    entry.Unmaterialized = true;
-                }
+                entry.Unmaterialized = true;
             }
         }
 
         return map;
+    }
+
+    private static bool IsMaterializedOptionalEntry(
+        HoconRawSourceEntry entry,
+        HoconDocument document
+    )
+    {
+        if (!IsUnresolvedOptionalEntry(entry, document))
+        {
+            return true;
+        }
+
+        var raw = ((HoconRawExpressionPart)entry.Parts[0]).RawText.Trim();
+        try
+        {
+            var probe = HoconConfig.Parse("probe = " + raw);
+            return HoconConfig.FindTopLevel(probe, "probe") is not null;
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            return false;
+        }
     }
 
     private static bool IsUnresolvedOptionalEntry(
@@ -467,7 +479,7 @@ internal static class HoconSourceText
         }
 
         var segments = path.ToList();
-        return segments.Count > 0 && ResolvePathContribution(document, segments, 0) is null;
+        return segments.Count > 0 && ResolvePathContribution(document, segments) is null;
     }
 
     private static bool IsOptionalSubstitutionRaw(string raw)
@@ -971,7 +983,7 @@ internal static class HoconSourceText
                 node is HoconScalarNode
                 && TryResolveSimpleSubstitution(node.Raw(synthetic), out var subSegments)
                 && sourceDocument is not null
-                && ResolvePathContribution(sourceDocument, subSegments, 0)
+                && ResolvePathContribution(sourceDocument, subSegments)
                     is ArrayContribution arrayContribution
             )
             {
@@ -1262,7 +1274,7 @@ internal static class HoconSourceText
             return false;
         }
 
-        return ResolvePathContribution(sourceDocument, segments, 0) switch
+        return ResolvePathContribution(sourceDocument, segments) switch
         {
             ArrayContribution array => array.Items.Count > 0,
             ObjectContribution obj => obj.Definitions.Count > 0,
@@ -1449,14 +1461,19 @@ internal static class HoconSourceText
                 member.Value,
                 synthetic,
                 document,
-                0,
+                new PathResolutionState(),
                 out var definitions
             )
         )
         {
             contribution = new ObjectContribution(
                 definitions,
-                ResolveObjectTrailingComments(member.Value, synthetic, document, 0)
+                ResolveObjectTrailingComments(
+                    member.Value,
+                    synthetic,
+                    document,
+                    new PathResolutionState()
+                )
             );
             return true;
         }
@@ -1466,7 +1483,7 @@ internal static class HoconSourceText
                 member.Value,
                 synthetic,
                 document,
-                0,
+                new PathResolutionState(),
                 out var items,
                 out var trailing
             )
@@ -1513,24 +1530,47 @@ internal static class HoconSourceText
         return segments.Count > 0;
     }
 
+    private sealed class PathResolutionState
+    {
+        public HashSet<string> Active { get; } = new(StringComparer.Ordinal);
+    }
+
+    private static RawContribution? ResolvePathContribution(
+        HoconDocument document,
+        IReadOnlyList<string> path
+    ) => ResolvePathContribution(document, path, new PathResolutionState());
+
     private static RawContribution? ResolvePathContribution(
         HoconDocument document,
         IReadOnlyList<string> path,
-        int depth
+        PathResolutionState state
     )
     {
-        if (depth >= 16 || path.Count == 0)
+        if (path.Count == 0)
         {
             return null;
         }
 
-        return ResolveFromMembers(
-            document.Members,
-            document.Text,
-            path,
-            document,
-            depth
-        );
+        var key = string.Join('\u001e', path);
+        if (!state.Active.Add(key))
+        {
+            return null;
+        }
+
+        try
+        {
+            return ResolveFromMembers(
+                document.Members,
+                document.Text,
+                path,
+                document,
+                state
+            );
+        }
+        finally
+        {
+            state.Active.Remove(key);
+        }
     }
 
     private static RawContribution? ResolveFromMembers(
@@ -1538,7 +1578,7 @@ internal static class HoconSourceText
         string text,
         IReadOnlyList<string> path,
         HoconDocument document,
-        int depth
+        PathResolutionState state
     )
     {
         RawContribution? result = null;
@@ -1556,7 +1596,7 @@ internal static class HoconSourceText
                         member.Value,
                         text,
                         document,
-                        depth,
+                        state,
                         member.Operator
                     )
                 );
@@ -1578,7 +1618,7 @@ internal static class HoconSourceText
                         text,
                         path.Skip(segments.Count).ToList(),
                         document,
-                        depth
+                        state
                     )
                 );
                 continue;
@@ -1613,17 +1653,17 @@ internal static class HoconSourceText
         string text,
         IReadOnlyList<string> path,
         HoconDocument document,
-        int depth
+        PathResolutionState state
     )
     {
         if (path.Count == 0)
         {
-            return ResolveNodeContribution(node, text, document, depth, "=");
+            return ResolveNodeContribution(node, text, document, state, "=");
         }
 
         if (node is HoconObjectNode obj)
         {
-            return ResolveFromMembers(obj.Members, text, path, document, depth + 1);
+            return ResolveFromMembers(obj.Members, text, path, document, state);
         }
 
         if (node is HoconConcatNode concat)
@@ -1633,7 +1673,7 @@ internal static class HoconSourceText
             {
                 result = CombineContributions(
                     result,
-                    ResolveNodeForPath(part, text, path, document, depth + 1)
+                    ResolveNodeForPath(part, text, path, document, state)
                 );
             }
 
@@ -1645,10 +1685,10 @@ internal static class HoconSourceText
             && TryResolveSimpleSubstitution(node.Raw(text), out var segments)
         )
         {
-            var target = ResolvePathContribution(document, segments, depth + 1);
+            var target = ResolvePathContribution(document, segments, state);
             if (target is ObjectContribution resolvedObject)
             {
-                return ResolveFromDefinitions(resolvedObject, path, document, depth + 1);
+                return ResolveFromDefinitions(resolvedObject, path, document, state);
             }
         }
 
@@ -1659,7 +1699,7 @@ internal static class HoconSourceText
         ObjectContribution source,
         IReadOnlyList<string> path,
         HoconDocument document,
-        int depth
+        PathResolutionState state
     )
     {
         RawContribution? result = null;
@@ -1677,7 +1717,7 @@ internal static class HoconSourceText
                         definition.ValueNode,
                         definition.SourceText,
                         document,
-                        depth,
+                        state,
                         definition.Operator
                     )
                 );
@@ -1699,7 +1739,7 @@ internal static class HoconSourceText
                         definition.SourceText,
                         path.Skip(segments.Count).ToList(),
                         document,
-                        depth
+                        state
                     )
                 );
                 continue;
@@ -1736,7 +1776,7 @@ internal static class HoconSourceText
         HoconValueNode node,
         string text,
         HoconDocument document,
-        int depth,
+        PathResolutionState state,
         string op
     )
     {
@@ -1755,14 +1795,14 @@ internal static class HoconSourceText
                 node,
                 text,
                 document,
-                depth,
+                state,
                 out var definitions
             )
         )
         {
             return new ObjectContribution(
                 definitions,
-                ResolveObjectTrailingComments(node, text, document, depth)
+                ResolveObjectTrailingComments(node, text, document, state)
             );
         }
 
@@ -1771,7 +1811,7 @@ internal static class HoconSourceText
                 node,
                 text,
                 document,
-                depth,
+                state,
                 out var items,
                 out var trailing
             )
@@ -1787,7 +1827,7 @@ internal static class HoconSourceText
         HoconValueNode node,
         string text,
         HoconDocument document,
-        int depth
+        PathResolutionState state
     )
     {
         if (node is HoconObjectNode obj)
@@ -1801,7 +1841,7 @@ internal static class HoconSourceText
             foreach (var part in concat.Parts)
             {
                 comments.AddRange(
-                    ResolveObjectTrailingComments(part, text, document, depth)
+                    ResolveObjectTrailingComments(part, text, document, state)
                 );
             }
 
@@ -1811,7 +1851,7 @@ internal static class HoconSourceText
         if (
             node is HoconScalarNode
             && TryResolveSimpleSubstitution(node.Raw(text), out var segments)
-            && ResolvePathContribution(document, segments, depth + 1)
+            && ResolvePathContribution(document, segments, state)
                 is ObjectContribution objContribution
         )
         {
@@ -1850,7 +1890,7 @@ internal static class HoconSourceText
         HoconValueNode node,
         string text,
         HoconDocument document,
-        int depth,
+        PathResolutionState state,
         out List<RawEntryDefinition> definitions
     )
     {
@@ -1865,7 +1905,7 @@ internal static class HoconSourceText
         )
         {
             if (
-                ResolvePathContribution(document, segments, depth + 1)
+                ResolvePathContribution(document, segments, state)
                 is ObjectContribution obj
             )
             {
@@ -1893,7 +1933,7 @@ internal static class HoconSourceText
                         part,
                         text,
                         document,
-                        depth,
+                        state,
                         out var partDefinitions
                     )
                 )
@@ -1916,7 +1956,7 @@ internal static class HoconSourceText
         HoconValueNode node,
         string text,
         HoconDocument document,
-        int depth,
+        PathResolutionState state,
         out List<RawItemDefinition> items,
         out List<string> trailingComments
     )
@@ -1932,7 +1972,7 @@ internal static class HoconSourceText
         )
         {
             if (
-                ResolvePathContribution(document, segments, depth + 1)
+                ResolvePathContribution(document, segments, state)
                 is ArrayContribution array
             )
             {
@@ -1964,7 +2004,7 @@ internal static class HoconSourceText
                         part,
                         text,
                         document,
-                        depth,
+                        state,
                         out var partItems,
                         out var partTrailing
                     )
@@ -2042,7 +2082,7 @@ internal static class HoconSourceText
                     member.Value,
                     document.Text,
                     document,
-                    0
+                    new PathResolutionState()
                 )
             );
         }

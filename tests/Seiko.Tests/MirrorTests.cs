@@ -5417,15 +5417,17 @@ public sealed class MirrorTests
             new SeikoClient().ListSources(fixture.Root).Select(source => source.Id).ToArray()
         );
 
-        using var changed = new Fixture();
         File.WriteAllText(
-            Path.Combine(changed.Root, "seiko.conf"),
-            MixedWholeObjectConfig(layout, "changed")
+            path,
+            addedText.Replace(
+                "one = { id = x, index = x }",
+                "one = { id = x, index = changed }",
+                StringComparison.Ordinal
+            )
         );
-        new SeikoClient().SourceAdd(changed.Root, "zed", "http://127.0.0.1/zed");
         Assert.Equal(
             "changed",
-            new SeikoClient().ListSources(changed.Root).Single(source => source.Id == "x").Index
+            new SeikoClient().ListSources(fixture.Root).Single(source => source.Id == "x").Index
         );
     }
 
@@ -5447,15 +5449,17 @@ public sealed class MirrorTests
             new SeikoClient().ListSources(fixture.Root).Select(source => source.Id).ToArray()
         );
 
-        using var changed = new Fixture();
         File.WriteAllText(
-            Path.Combine(changed.Root, "seiko.conf"),
-            MixedWholeObjectConfig(layout, "changed")
+            path,
+            removedText.Replace(
+                "one = { id = x, index = x }",
+                "one = { id = x, index = changed }",
+                StringComparison.Ordinal
+            )
         );
-        new SeikoClient().SourceRemove(changed.Root, "y");
         Assert.Equal(
             "changed",
-            new SeikoClient().ListSources(changed.Root).Single(source => source.Id == "x").Index
+            new SeikoClient().ListSources(fixture.Root).Single(source => source.Id == "x").Index
         );
     }
 
@@ -5494,27 +5498,17 @@ public sealed class MirrorTests
             ids.ToArray()
         );
 
-        using var changed = new Fixture();
         File.WriteAllText(
-            Path.Combine(changed.Root, "seiko.conf"),
-            original.Replace(
+            path,
+            text.Replace(
                 "{ id = x, index = x }",
                 "{ id = x, index = changed }",
                 StringComparison.Ordinal
             )
         );
-        if (operation == "add")
-        {
-            new SeikoClient().SourceAdd(changed.Root, "zed", "http://127.0.0.1/zed");
-        }
-        else
-        {
-            new SeikoClient().SourceRemove(changed.Root, "y");
-        }
-
         Assert.Equal(
             "changed",
-            new SeikoClient().ListSources(changed.Root).Single(source => source.Id == "x").Index
+            new SeikoClient().ListSources(fixture.Root).Single(source => source.Id == "x").Index
         );
     }
 
@@ -6478,6 +6472,72 @@ public sealed class MirrorTests
         }
 
         Assert.DoesNotContain(server.Requests, request => request.Path == "/catalog.json");
+    }
+
+    [Fact]
+    public void SourceAdd_CleansUpTempConfigWhenTempWriteFails()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var before = File.ReadAllBytes(configPath);
+        ConfigWriter.BeforeConfigTempWriteForTests.Value = () =>
+            throw new IOException("injected temp write failure");
+        try
+        {
+            var error = Record.Exception(() =>
+                new SeikoClient().SourceAdd(
+                    fixture.Root,
+                    "remote",
+                    "https://example.invalid/index.json"
+                )
+            );
+
+            Assert.IsType<IOException>(error);
+        }
+        finally
+        {
+            ConfigWriter.BeforeConfigTempWriteForTests.Value = null;
+        }
+
+        Assert.Equal(before, File.ReadAllBytes(configPath));
+        Assert.Empty(Directory.GetFiles(fixture.Root, "seiko.conf.tmp-*"));
+    }
+
+    [Fact]
+    public void SourceAdd_CleansUpTempConfigWhenReplaceThrows()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var before = File.ReadAllBytes(configPath);
+        var tempCreated = false;
+        ConfigWriter.BeforeConfigReplaceForTests.Value = () =>
+        {
+            tempCreated =
+                Directory.GetFiles(fixture.Root, "seiko.conf.tmp-*").Length == 1;
+            throw new IOException("injected replace failure");
+        };
+        try
+        {
+            var error = Record.Exception(() =>
+                new SeikoClient().SourceAdd(
+                    fixture.Root,
+                    "remote",
+                    "https://example.invalid/index.json"
+                )
+            );
+
+            Assert.IsType<IOException>(error);
+            Assert.True(tempCreated, "temp config was not created before replace");
+        }
+        finally
+        {
+            ConfigWriter.BeforeConfigReplaceForTests.Value = null;
+        }
+
+        Assert.Equal(before, File.ReadAllBytes(configPath));
+        Assert.Empty(Directory.GetFiles(fixture.Root, "seiko.conf.tmp-*"));
     }
 
     [WindowsFact]

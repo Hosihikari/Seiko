@@ -236,11 +236,59 @@ public static class ConfigWriter
         );
     }
 
+    private static List<string> SourceOrderTokens(
+        HoconRawSourceMap map,
+        IReadOnlyList<SourceConfig> sources,
+        IReadOnlyList<ConfigLoader.RawSource> rawSources,
+        HashSet<string> retainedIds
+    )
+    {
+        var aligned = AlignRawSources(map, sources, rawSources);
+        var idByEntry = new Dictionary<HoconRawSourceEntry, string>(
+            ReferenceEqualityComparer.Instance
+        );
+        for (var index = 0; index < Math.Min(aligned.Effective.Count, sources.Count); index++)
+        {
+            if (aligned.Effective[index] is { } entry)
+            {
+                idByEntry[entry] = sources[index].Id;
+            }
+        }
+
+        var tokens = new List<string>();
+        foreach (
+            var entry in map.Entries.Values.OrderBy(
+                entry => entry.Key,
+                Comparer<string>.Create(HoconConfig.CompareKeys)
+            )
+        )
+        {
+            if (entry.Unmaterialized)
+            {
+                tokens.Add("U:" + RawEntrySyntax(entry));
+                continue;
+            }
+
+            if (
+                idByEntry.TryGetValue(entry, out var sourceId)
+                && retainedIds.Contains(sourceId)
+            )
+            {
+                tokens.Add("S:" + sourceId);
+            }
+        }
+
+        return tokens;
+    }
+
     private sealed record AlignedRawSources(
         List<HoconRawSourceEntry?> Effective,
         List<HoconRawSourceEntry> Unmaterialized,
         bool UsesPhysicalArrayOrder
     );
+
+    private static bool IsArrayIndexKey(string key) =>
+        key.Length > 0 && key.All(char.IsAsciiDigit);
 
     private static AlignedRawSources AlignRawSources(
         HoconRawSourceMap map,
@@ -280,46 +328,68 @@ public static class ConfigWriter
             }
         }
 
-        var effective = new List<HoconRawSourceEntry?>(sources.Count);
-        for (var i = 0; i < sources.Count; i++)
+        var keyOrder = Comparer<string>.Create(HoconConfig.CompareKeys);
+        var effectiveIndexByKey = new Dictionary<string, int>(
+            StringComparer.OrdinalIgnoreCase
+        );
+        var effectiveNumericKeys = new List<string>();
+        var count = Math.Min(sources.Count, rawSources.Count);
+        for (var i = 0; i < count; i++)
         {
-            HoconRawSourceEntry? entry = null;
-            if (
-                i < rawSources.Count
-                && map.Entries.TryGetValue(rawSources[i].Key, out var found)
-            )
+            var key = rawSources[i].Key;
+            effectiveIndexByKey[key] = i;
+            if (IsArrayIndexKey(key))
             {
-                entry = found;
-            }
-
-            effective.Add(entry);
-        }
-
-        var unmaterialized = new List<HoconRawSourceEntry>();
-        foreach (var entry in map.ArrayEntries)
-        {
-            if (
-                entry.Unmaterialized
-                && !effective.Any(item => ReferenceEquals(item, entry))
-                && !unmaterialized.Any(item => ReferenceEquals(item, entry))
-            )
-            {
-                unmaterialized.Add(entry);
+                effectiveNumericKeys.Add(key);
             }
         }
 
-        foreach (var entry in map.Entries.Values)
+        effectiveNumericKeys.Sort(keyOrder);
+        var activeEntries = map
+            .Entries.Values.Where(entry => !entry.Unmaterialized)
+            .OrderBy(entry => entry.Key, keyOrder)
+            .ToList();
+        var activeNumericEntries = activeEntries
+            .Where(entry => IsArrayIndexKey(entry.Key))
+            .ToList();
+        var effective = Enumerable
+            .Repeat<HoconRawSourceEntry?>(null, sources.Count)
+            .ToList();
+        var mappedEntries = new HashSet<HoconRawSourceEntry>(
+            ReferenceEqualityComparer.Instance
+        );
+        for (var rank = 0; rank < activeNumericEntries.Count; rank++)
+        {
+            if (rank >= effectiveNumericKeys.Count)
+            {
+                break;
+            }
+
+            var entry = activeNumericEntries[rank];
+            var sourceIndex = effectiveIndexByKey[effectiveNumericKeys[rank]];
+            effective[sourceIndex] = entry;
+            mappedEntries.Add(entry);
+        }
+
+        foreach (var entry in activeEntries.Where(entry => !IsArrayIndexKey(entry.Key)))
         {
             if (
-                entry.Unmaterialized
-                && !effective.Any(item => ReferenceEquals(item, entry))
-                && !unmaterialized.Any(item => ReferenceEquals(item, entry))
+                effectiveIndexByKey.TryGetValue(entry.Key, out var sourceIndex)
+                && !mappedEntries.Contains(entry)
             )
             {
-                unmaterialized.Add(entry);
+                effective[sourceIndex] = entry;
+                mappedEntries.Add(entry);
             }
         }
 
+        var unmaterialized = map
+            .ArrayEntries.Concat(
+                map.Entries.Values.OrderBy(entry => entry.Key, keyOrder)
+            )
+            .Where(entry => entry.Unmaterialized)
+            .Distinct<HoconRawSourceEntry>(ReferenceEqualityComparer.Instance)
+            .ToList();
         return new AlignedRawSources(effective, unmaterialized, false);
     }
 
@@ -713,16 +783,21 @@ public static class ConfigWriter
             "config"
         );
 
+    internal static AsyncLocal<Action?> BeforeConfigTempWriteForTests { get; } = new();
+    internal static AsyncLocal<Action?> BeforeConfigReplaceForTests { get; } = new();
+
     private static void WriteText(string path, string output, bool hasBom)
     {
         var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
+            BeforeConfigTempWriteForTests.Value?.Invoke();
             File.WriteAllText(
                 temp,
                 output,
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: hasBom)
             );
+            BeforeConfigReplaceForTests.Value?.Invoke();
             File.Move(temp, path, overwrite: true);
         }
         catch
@@ -1343,7 +1418,6 @@ public static class ConfigWriter
             {
                 if (
                     !entry.Unmaterialized
-                    || entry.FromArray
                     || !deltaKeys.Add(entry.Key)
                 )
                 {
@@ -1363,76 +1437,69 @@ public static class ConfigWriter
         }
 
         var items = new List<string>();
-        var literalObjectEntries = rawMap
-            .LiteralEntries.Values.Where(entry => !entry.FromArray)
-            .ToDictionary(entry => entry.Key, StringComparer.OrdinalIgnoreCase);
+        var desiredById = sources.ToDictionary(
+            source => source.Id,
+            StringComparer.Ordinal
+        );
+        var sourceByRawKey = new Dictionary<string, string>(
+            StringComparer.OrdinalIgnoreCase
+        );
         foreach (var oldSource in oldSources)
         {
-            if (desiredIds.Contains(oldSource.Id))
+            if (
+                rawById.TryGetValue(oldSource.Id, out var oldRaw)
+                && oldRaw is not null
+            )
             {
+                sourceByRawKey[oldRaw.Key] = oldSource.Id;
+            }
+        }
+
+        var literalObjectEntries = rawMap
+            .LiteralEntries.Values.Where(entry => !entry.FromArray)
+            .OrderBy(
+                entry => entry.Key,
+                Comparer<string>.Create(HoconConfig.CompareKeys)
+            )
+            .ToList();
+        var emittedIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in literalObjectEntries)
+        {
+            if (entry.Unmaterialized)
+            {
+                items.Add(
+                    RenderParts(FilterRetiredFields(entry.Parts), "    ", "  ")
+                );
                 continue;
             }
 
             if (
-                rawById.TryGetValue(oldSource.Id, out var removedRaw)
-                && removedRaw is not null
-                && expressionKeys.Contains(removedRaw.Key)
+                !sourceByRawKey.TryGetValue(entry.Key, out var sourceId)
+                || !desiredById.TryGetValue(sourceId, out var source)
+                || !emittedIds.Add(sourceId)
             )
             {
-                throw UnsafeLayout(
-                    "sources",
-                    $"source '{oldSource.Id}' is defined by a referenced array expression and cannot be removed safely"
-                );
+                continue;
             }
+
+            oldById.TryGetValue(sourceId, out var old);
+            var parts = RenderEntryParts(entry, old, source);
+            var value = RenderParts(parts, "    ", "  ");
+            var trailing =
+                entry.TrailingComment is { } trailingText
+                    ? $" {trailingText.Trim()}"
+                    : "";
+            items.Add($"{value}{trailing}");
         }
 
         foreach (var source in sources)
         {
-            oldById.TryGetValue(source.Id, out var old);
-            rawById.TryGetValue(source.Id, out var raw);
-            var fromExpression = raw is not null && expressionKeys.Contains(raw.Key);
-            if (fromExpression)
+            if (oldById.ContainsKey(source.Id) || !emittedIds.Add(source.Id))
             {
-                if (old is not null && SourceCoreEqual(old, source))
-                {
-                    continue;
-                }
-
-                throw UnsafeLayout(
-                    "sources",
-                    $"source '{source.Id}' is defined by a referenced array expression and cannot be updated safely"
-                );
-            }
-
-            if (raw is not null && old is not null)
-            {
-                if (literalObjectEntries.TryGetValue(raw.Key, out var literalEntry))
-                {
-                    raw = literalEntry;
-                }
-
-                var parts = RenderEntryParts(raw, old, source);
-                var value = RenderParts(parts, "    ", "  ");
-                var trailing =
-                    raw.TrailingComment is { } trailingText
-                        ? $" {trailingText.Trim()}"
-                        : "";
-                items.Add($"{value}{trailing}");
                 continue;
             }
 
             items.Add(RenderFieldsObject(NewFields(source), "    ", "  "));
-        }
-
-        foreach (var entry in literalObjectEntries.Values)
-        {
-            if (!entry.Unmaterialized)
-            {
-                continue;
-            }
-
-            var rawValue = RenderParts(FilterRetiredFields(entry.Parts), "    ", "  ");
-            items.Add(rawValue);
         }
 
         if (items.Count == 0)
@@ -1453,17 +1520,22 @@ public static class ConfigWriter
     )
     {
         var desiredById = sources.ToDictionary(source => source.Id, StringComparer.Ordinal);
-        var rawToId = new List<(HoconRawSourceEntry Entry, string Id)>();
+        var oldIdByRawKey = new Dictionary<string, string>(
+            StringComparer.OrdinalIgnoreCase
+        );
         foreach (var pair in rawById)
         {
             if (pair.Value is not null)
             {
-                rawToId.Add((pair.Value, pair.Key));
+                oldIdByRawKey[pair.Value.Key] = pair.Key;
             }
         }
 
         var tokens = new List<(SourceConfig? Source, HoconRawSourceEntry? Raw)>();
         var emitted = new HashSet<string>(StringComparer.Ordinal);
+        bool ContainsRaw(HoconRawSourceEntry entry) =>
+            tokens.Any(token => ReferenceEquals(token.Raw, entry));
+
         if (aligned.UsesPhysicalArrayOrder)
         {
             foreach (var raw in rawMap.ArrayEntries)
@@ -1474,18 +1546,16 @@ public static class ConfigWriter
                     continue;
                 }
 
-                var match = rawToId.FirstOrDefault(item =>
-                    ReferenceEquals(item.Entry, raw)
-                );
-                if (match.Id is null || !desiredById.TryGetValue(match.Id, out var source))
+                if (
+                    !oldIdByRawKey.TryGetValue(raw.Key, out var sourceId)
+                    || !desiredById.TryGetValue(sourceId, out var source)
+                    || !emitted.Add(sourceId)
+                )
                 {
                     continue;
                 }
 
-                if (emitted.Add(source.Id))
-                {
-                    tokens.Add((source, raw));
-                }
+                tokens.Add((source, raw));
             }
 
             foreach (var raw in aligned.Unmaterialized)
@@ -1493,8 +1563,47 @@ public static class ConfigWriter
                 if (
                     raw.Unmaterialized
                     && !rawMap.ArrayEntries.Any(item => ReferenceEquals(item, raw))
-                    && !tokens.Any(token => ReferenceEquals(token.Raw, raw))
+                    && !ContainsRaw(raw)
                 )
+                {
+                    tokens.Add((null, raw));
+                }
+            }
+        }
+        else
+        {
+            foreach (
+                var entry in rawMap.Entries.Values.OrderBy(
+                    entry => entry.Key,
+                    Comparer<string>.Create(HoconConfig.CompareKeys)
+                )
+            )
+            {
+                if (entry.Unmaterialized)
+                {
+                    if (!ContainsRaw(entry))
+                    {
+                        tokens.Add((null, entry));
+                    }
+
+                    continue;
+                }
+
+                if (
+                    !oldIdByRawKey.TryGetValue(entry.Key, out var sourceId)
+                    || !desiredById.TryGetValue(sourceId, out var source)
+                    || !emitted.Add(sourceId)
+                )
+                {
+                    continue;
+                }
+
+                tokens.Add((source, entry));
+            }
+
+            foreach (var raw in aligned.Unmaterialized)
+            {
+                if (raw.Unmaterialized && !ContainsRaw(raw))
                 {
                     tokens.Add((null, raw));
                 }
@@ -1503,11 +1612,13 @@ public static class ConfigWriter
 
         foreach (var source in sources)
         {
-            if (emitted.Add(source.Id))
+            if (!emitted.Add(source.Id))
             {
-                rawById.TryGetValue(source.Id, out var raw);
-                tokens.Add((source, raw));
+                continue;
             }
+
+            rawById.TryGetValue(source.Id, out var raw);
+            tokens.Add((source, raw));
         }
 
         var lines = new List<string> { $"{declaration} = [" };
@@ -2033,6 +2144,27 @@ public static class ConfigWriter
                     );
                 }
             }
+        }
+
+        var retainedIds = beforeConfig
+            .Sources.Select(source => source.Id)
+            .Intersect(afterConfig.Sources.Select(source => source.Id), StringComparer.Ordinal)
+            .ToHashSet(StringComparer.Ordinal);
+        var beforeOrder = SourceOrderTokens(
+            beforeMap,
+            beforeConfig.Sources,
+            beforeRaw,
+            retainedIds
+        );
+        var afterOrder = SourceOrderTokens(
+            afterMap,
+            afterConfig.Sources,
+            afterRaw,
+            retainedIds
+        );
+        if (!beforeOrder.SequenceEqual(afterOrder, StringComparer.Ordinal))
+        {
+            throw UnsafeLayout("sources", "source order changed");
         }
 
         if (beforeAligned.Unmaterialized.Count != afterAligned.Unmaterialized.Count)

@@ -185,9 +185,9 @@ public sealed class SourceExpressionRegressionTests
     }
 
     [Theory]
-    [InlineData("expression-array", new[] { "x", "added" }, new[] { "x", "added", "f" })]
-    [InlineData("expression-array-swapped", new[] { "x", "added" }, new[] { "x", "added", "f" })]
-    [InlineData("expression-array-effective", new[] { "x", "y", "added" }, new[] { "x", "y", "added", "f" })]
+    [InlineData("expression-array", new[] { "x", "added" }, new[] { "x", "f", "added" })]
+    [InlineData("expression-array-swapped", new[] { "x", "added" }, new[] { "x", "f", "added" })]
+    [InlineData("expression-array-effective", new[] { "x", "y", "added" }, new[] { "x", "y", "f", "added" })]
     [InlineData("literal-array", new[] { "x", "added" }, new[] { "x", "f", "added" })]
     [InlineData("literal-array-swapped", new[] { "x", "added" }, new[] { "x", "f", "added" })]
     public void SourceAdd_PreservesMixedUnmaterializedObjectMember(
@@ -260,6 +260,344 @@ public sealed class SourceExpressionRegressionTests
         );
     }
 
+    [Theory]
+    [InlineData("expression-array")]
+    [InlineData("literal-array")]
+    [InlineData("expression-object-array")]
+    public void SourceAdd_PreservesFuturePriorityForMixedLayouts(string layout)
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            layout switch
+            {
+                "expression-array" => """
+                  schemaVersion = 2
+                  base = [{ id = x, index = x }]
+                  sources = ${base}
+                  Sources = {
+                    a = ${?future}
+                    z = { id = y, index = y }
+                  }
+                  sei = []
+                  """,
+                "literal-array" => """
+                  schemaVersion = 2
+                  sources = [{ id = x, index = x }]
+                  Sources = {
+                    a = ${?future}
+                    z = { id = y, index = y }
+                  }
+                  sei = []
+                  """,
+                _ => """
+                  schemaVersion = 2
+                  base = { one = { id = x, index = x } }
+                  sources = ${base}
+                  Sources = [${?future}]
+                  sei = []
+                  """,
+            }
+        );
+        var client = new SeikoClient();
+        var before = client.ListSources(fixture.Root).Select(source => source.Id).ToArray();
+        Assert.Equal(
+            layout == "expression-object-array" ? ["x"] : ["x", "y"],
+            before
+        );
+
+        client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+
+        Assert.Contains("${?future}", File.ReadAllText(path));
+        Assert.Equal(
+            layout == "expression-object-array" ? ["x", "added"] : ["x", "y", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
+        Assert.Equal(
+            layout == "expression-object-array"
+                ? ["f", "x", "added"]
+                : ["x", "f", "y", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Theory]
+    [InlineData("expression-array")]
+    [InlineData("literal-array")]
+    public void SourceRemove_PreservesFuturePriorityForMixedLayouts(string layout)
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            layout == "expression-array"
+                ? """
+                  schemaVersion = 2
+                  base = [{ id = x, index = x }]
+                  sources = ${base}
+                  Sources = {
+                    a = ${?future}
+                    z = { id = y, index = y }
+                    zzz = { id = r, index = r }
+                  }
+                  sei = []
+                  """
+                : """
+                  schemaVersion = 2
+                  sources = [{ id = x, index = x }]
+                  Sources = {
+                    a = ${?future}
+                    z = { id = y, index = y }
+                    zzz = { id = r, index = r }
+                  }
+                  sei = []
+                  """
+        );
+        var client = new SeikoClient();
+        Assert.Equal(
+            ["x", "y", "r"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        client.SourceRemove(fixture.Root, "y");
+
+        Assert.Contains("${?future}", File.ReadAllText(path));
+        Assert.Equal(
+            ["x", "r"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
+        Assert.Equal(
+            ["x", "f", "r"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesFuturePriorityForLiteralArrayWithActiveObjectOptional()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            sources = [{ id = x, index = x }]
+            Sources = {
+              a = ${?future}
+              z = { id = y, index = y }
+            }
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+
+        Assert.Equal(
+            ["x", "y", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+        File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
+        Assert.Equal(
+            ["x", "f", "y", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Fact]
+    public void SourceRemove_PreservesFuturePriorityForLiteralArrayWithActiveObjectOptional()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            sources = [{ id = x, index = x }]
+            Sources = {
+              a = ${?future}
+              z = { id = y, index = y }
+            }
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        client.SourceRemove(fixture.Root, "y");
+
+        Assert.Equal(
+            ["x"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+        File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
+        Assert.Equal(
+            ["x", "f"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Theory]
+    [InlineData(16)]
+    [InlineData(18)]
+    public void SourceAdd_PreservesDeepWholeAliasChain(int depth)
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var aliases = new StringBuilder("schemaVersion = 2\nbase0 = [{ id = x, index = x }]\n");
+        for (var i = 1; i <= depth; i++)
+        {
+            aliases.Append($"base{i} = ${{base{i - 1}}}\n");
+        }
+
+        aliases.Append($"sources = ${{base{depth}}}\nsei = []\n");
+        File.WriteAllText(path, aliases.ToString());
+
+        new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+
+        var text = File.ReadAllText(path);
+        Assert.Contains($"${{base{depth}}}", text);
+        Assert.Equal(
+            ["x", "added"],
+            new SeikoClient().ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Fact]
+    public void SourceRemove_PreservesExpressionObjectWithOptionalArrayMember()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            base = {
+              one = { id = x, index = x }
+              two = { id = y, index = y }
+            }
+            sources = ${base}
+            Sources = [${?future}]
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        Assert.Equal(
+            ["x", "y"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        client.SourceRemove(fixture.Root, "y");
+
+        Assert.Contains("${base}", File.ReadAllText(path));
+        Assert.Contains("${?future}", File.ReadAllText(path));
+        Assert.Equal(
+            ["x"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+        File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
+        Assert.Equal(
+            ["f", "x"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesExpressionObjectWithActiveOptionalArrayMember()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            base = {
+              one = { id = x, index = x }
+            }
+            sources = ${base}
+            Sources = [${?future}, { id = y, index = y }]
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        Assert.Equal(
+            ["y", "x"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+
+        Assert.Contains("${?future}", File.ReadAllText(path));
+        Assert.Equal(
+            ["y", "x", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+        File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
+        Assert.Equal(
+            ["f", "y", "x", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Fact]
+    public void SourceRemove_PreservesExpressionObjectWithActiveOptionalArrayMember()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            base = {
+              one = { id = x, index = x }
+            }
+            sources = ${base}
+            Sources = [${?future}, { id = y, index = y }]
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        client.SourceRemove(fixture.Root, "y");
+
+        Assert.Contains("${?future}", File.ReadAllText(path));
+        Assert.Equal(
+            ["x"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+        File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
+        Assert.Equal(
+            ["f", "x"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Fact]
+    public void SourceRemove_PreservesMaterializedFutureAndOtherSources()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            base = {
+              one = { id = x, index = x }
+            }
+            sources = ${base}
+            Sources = [${?future}, { id = y, index = y }]
+            sei = []
+            """
+        );
+        File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
+        var client = new SeikoClient();
+        Assert.Equal(
+            ["f", "y", "x"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        client.SourceRemove(fixture.Root, "y");
+
+        Assert.Contains("${?future}", File.ReadAllText(path));
+        Assert.Equal(
+            ["f", "x"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
     [Fact]
     public void SourceAdd_PreservesMixedObjectUnmaterializedMember()
     {
@@ -292,8 +630,19 @@ public sealed class SourceExpressionRegressionTests
         );
     }
 
-    [Fact]
-    public void SourceAdd_SecretRejectionHidesExpressionTextAcrossCliAndMcp()
+    private static void AssertSecretFree(string output)
+    {
+        Assert.DoesNotContain("SECRET", output);
+        Assert.DoesNotContain("TOPSECRET", output);
+        Assert.DoesNotContain("sig=SECRET", output);
+        Assert.DoesNotContain("extra=", output);
+    }
+
+    [Theory]
+    [InlineData("direct")]
+    [InlineData("cli")]
+    [InlineData("mcp")]
+    public void SourceAdd_SecretRejectionHidesExpressionTextPerExit(string exit)
     {
         using var fixture = new Fixture();
         const string original = """
@@ -308,58 +657,60 @@ public sealed class SourceExpressionRegressionTests
             Sources = { two = { id = y, index = y } }
             sei = []
             """;
-
-        void AssertSafe(string output)
-        {
-            Assert.DoesNotContain("SECRET", output);
-            Assert.DoesNotContain("TOPSECRET", output);
-            Assert.DoesNotContain("sig=SECRET", output);
-            Assert.DoesNotContain("extra=", output);
-        }
-
         var path = WriteConfig(fixture, original, bomAndCrlf: true);
         var before = File.ReadAllBytes(path);
-        AssertRejectedAtomically(
-            fixture,
-            path,
-            before,
-            () => new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y")
-        );
 
-        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
-        var cli = Cli.Run(
-            [
-                "source",
-                "add",
-                "added",
-                "http://127.0.0.1/y",
-                "--root",
-                fixture.Root,
-                "--json",
-            ],
-            env
-        );
-        Assert.NotEqual(0, cli.ExitCode);
-        AssertSafe(cli.Stdout + "\n" + cli.Stderr);
-        Assert.Equal(before, File.ReadAllBytes(path));
-
-        var server = new Seiko.McpServer.SeikoMcpServer(
-            fixture.Root,
-            allowMutations: true,
-            defaultStore: fixture.StoreDirectory
-        );
-        var result = CallTool(
-            server,
-            "source_add",
-            new JsonObject
+        if (exit == "direct")
+        {
+            var error = Assert.Throws<SeikoException>(() =>
+                new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y")
+            );
+            Assert.Equal("config", error.Code);
+            Assert.Contains("cannot safely edit sources", error.Message);
+            AssertSecretFree(error.Message);
+        }
+        else if (exit == "cli")
+        {
+            var env = new Dictionary<string, string>
             {
-                ["root"] = fixture.Root,
-                ["id"] = "added",
-                ["index"] = "http://127.0.0.1/y",
-            }
-        );
-        Assert.True(result["isError"]!.GetValue<bool>());
-        AssertSafe(ToolText(result));
+                ["SEIKO_STORE"] = fixture.StoreDirectory,
+            };
+            var cli = Cli.Run(
+                [
+                    "source",
+                    "add",
+                    "added",
+                    "http://127.0.0.1/y",
+                    "--root",
+                    fixture.Root,
+                    "--json",
+                ],
+                env
+            );
+            Assert.NotEqual(0, cli.ExitCode);
+            AssertSecretFree(cli.Stdout + "\n" + cli.Stderr);
+        }
+        else
+        {
+            var server = new Seiko.McpServer.SeikoMcpServer(
+                fixture.Root,
+                allowMutations: true,
+                defaultStore: fixture.StoreDirectory
+            );
+            var result = CallTool(
+                server,
+                "source_add",
+                new JsonObject
+                {
+                    ["root"] = fixture.Root,
+                    ["id"] = "added",
+                    ["index"] = "http://127.0.0.1/y",
+                }
+            );
+            Assert.True(result["isError"]!.GetValue<bool>());
+            AssertSecretFree(ToolText(result));
+        }
+
         Assert.Equal(before, File.ReadAllBytes(path));
     }
 
