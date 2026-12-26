@@ -947,9 +947,10 @@ public static class Urls
         return false;
     }
 
-    private static readonly HashSet<string> DiagnosticTerms = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> s_diagnosticTerms = new(StringComparer.Ordinal)
     {
         "access",
+        "authentication",
         "bad",
         "broken",
         "busy",
@@ -966,6 +967,8 @@ public static class Urls
         "dns",
         "done",
         "down",
+        "end",
+        "eof",
         "error",
         "exceeded",
         "expired",
@@ -983,6 +986,7 @@ public static class Urls
         "lookup",
         "lost",
         "missing",
+        "name",
         "network",
         "not",
         "now",
@@ -995,7 +999,9 @@ public static class Urls
         "quota",
         "read",
         "refused",
+        "remote",
         "request",
+        "required",
         "resolution",
         "response",
         "retry",
@@ -1009,7 +1015,9 @@ public static class Urls
         "tls",
         "to",
         "unavailable",
+        "unexpected",
         "unreachable",
+        "upstream",
         "verification",
         "verify",
         "write",
@@ -1182,7 +1190,7 @@ public static class Urls
     {
         for (var index = start; index < count; index++)
         {
-            if (!DiagnosticTerms.Contains(CleanDiagnosticWord(words[index])))
+            if (!s_diagnosticTerms.Contains(CleanDiagnosticWord(words[index])))
             {
                 return false;
             }

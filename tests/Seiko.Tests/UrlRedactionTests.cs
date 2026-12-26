@@ -1249,6 +1249,26 @@ public sealed class UrlRedactionTests
         "error https://127.0.0.1/a?x=abc bad certificate chain",
         "error https://127.0.0.1/a bad certificate chain"
     )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc unexpected EOF",
+        "error https://127.0.0.1/a unexpected EOF"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc authentication required",
+        "error https://127.0.0.1/a authentication required"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc name resolution failed",
+        "error https://127.0.0.1/a name resolution failed"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc remote end closed connection",
+        "error https://127.0.0.1/a remote end closed connection"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc upstream unavailable",
+        "error https://127.0.0.1/a upstream unavailable"
+    )]
     public void RedactText_QueryTailPreservesMultiWordDiagnostics(string input, string expected)
     {
         Assert.Equal(expected, Urls.RedactText(input));
@@ -1285,6 +1305,26 @@ public sealed class UrlRedactionTests
         "error https://127.0.0.1/a failed @alice"
     )]
     [InlineData(
+        "error https://127.0.0.1/a?x=abc unexpected EOF",
+        "error https://127.0.0.1/a unexpected EOF"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc authentication required",
+        "error https://127.0.0.1/a authentication required"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc name resolution failed",
+        "error https://127.0.0.1/a name resolution failed"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc remote end closed connection",
+        "error https://127.0.0.1/a remote end closed connection"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc upstream unavailable",
+        "error https://127.0.0.1/a upstream unavailable"
+    )]
+    [InlineData(
         "error https://127.0.0.1/a#x=abc done SECRET@account",
         "error https://127.0.0.1/a"
     )]
@@ -1311,6 +1351,26 @@ public sealed class UrlRedactionTests
     [InlineData(
         "error https://127.0.0.1/a#x=abc failed @alice",
         "error https://127.0.0.1/a failed @alice"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a#x=abc unexpected EOF",
+        "error https://127.0.0.1/a unexpected EOF"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a#x=abc authentication required",
+        "error https://127.0.0.1/a authentication required"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a#x=abc name resolution failed",
+        "error https://127.0.0.1/a name resolution failed"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a#x=abc remote end closed connection",
+        "error https://127.0.0.1/a remote end closed connection"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a#x=abc upstream unavailable",
+        "error https://127.0.0.1/a upstream unavailable"
     )]
     public void RedactText_FragmentTailValidatesStructuredSuffixWords(
         string input,

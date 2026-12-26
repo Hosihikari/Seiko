@@ -8097,6 +8097,30 @@ public sealed class MirrorTests
         }
     }
 
+    [Theory]
+    [InlineData("unexpected EOF")]
+    [InlineData("authentication required")]
+    [InlineData("name resolution failed")]
+    [InlineData("remote end closed connection")]
+    [InlineData("upstream unavailable")]
+    public void Mcp_AuditPreservesReportedDiagnosticsInSourceRemove(string tail)
+    {
+        var expected = $"error https://127.0.0.1/a {tail}";
+        foreach (var marker in new[] { "?x=abc ", "#x=abc " })
+        {
+            var (entry, auditText) = RunSourceRemoveAudit(
+                $"error https://127.0.0.1/a{marker}{tail}"
+            );
+
+            Assert.Equal(expected, entry["arguments"]!["id"]!.GetValue<string>());
+            Assert.Equal(
+                $"source '{expected}' not found",
+                entry["result"]!.GetValue<string>()
+            );
+            Assert.DoesNotContain("x=abc", auditText);
+        }
+    }
+
     [Fact]
     public void SourceListAndStatus_ExhaustedPrivateUsePathMarkersPreserveLegalPathData()
     {
