@@ -29,22 +29,7 @@ internal static class SourceStatusProbe
         else
         {
             var outcome = ProbeLocal(source, root);
-            string display;
-            if (!outcome.Reachable)
-            {
-                display = Urls.RedactAddress(source.Index);
-            }
-            else
-            {
-                // A reachable local path is an actual configured path, so a
-                // drive-relative spelling such as `C:pkg@v1/index.json` is not
-                // mistaken for a malformed credential address. Its query is
-                // still not part of the path.
-                var query = source.Index.IndexOf('?');
-                display = query < 0 ? source.Index : source.Index[..query];
-            }
-
-            locations.Add(ToLocation(display, outcome));
+            locations.Add(ToLocation(Urls.RedactAddress(source.Index), outcome));
         }
 
         var selectedIndex = locations.FindIndex(location => location.Reachable);

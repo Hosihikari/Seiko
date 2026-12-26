@@ -4369,7 +4369,7 @@ public sealed class MirrorTests
 
     [Theory]
     [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
-    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/user:PASS@127.0.0.1/q")]
+    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
     public void SourceStatus_PreservesDriveRelativePrimaryAddress(string index, string expected)
     {
         using var fixture = new Fixture();
@@ -4391,7 +4391,7 @@ public sealed class MirrorTests
 
     [Theory]
     [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
-    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/user:PASS@127.0.0.1/q")]
+    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
     public void ListSources_AddressPreservesDriveRelativePrimaryAddress(
         string index,
         string expected
@@ -4407,7 +4407,7 @@ public sealed class MirrorTests
 
     [Theory]
     [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
-    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/user:PASS@127.0.0.1/q")]
+    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
     public void SourceListCli_PreservesDriveRelativePrimaryAddress(string index, string expected)
     {
         using var fixture = new Fixture();
@@ -4426,7 +4426,7 @@ public sealed class MirrorTests
 
     [Theory]
     [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
-    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/user:PASS@127.0.0.1/q")]
+    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
     public void SourceListMcp_PreservesDriveRelativePrimaryAddress(string index, string expected)
     {
         using var fixture = new Fixture();
@@ -4509,7 +4509,15 @@ public sealed class MirrorTests
         "http://127.0.0.1/pkg:channel/v@preview/index.json",
         "http://127.0.0.1/preview/index.json"
     )]
+    [InlineData(
+        "http://127.0.0.1/pkg:channel/v@preview.org/index.json",
+        "http://127.0.0.1/preview.org/index.json"
+    )]
     [InlineData("http://127.0.0.1/a%20http://lib:1@v1/path", "http://127.0.0.1/a%20http://v1/path")]
+    [InlineData(
+        "http://127.0.0.1/a%20http://lib:1@v1.net/path",
+        "http://127.0.0.1/a%20http://v1.net/path"
+    )]
     public void SourceStatusAndList_PreserveDistinctCrossSegmentAndEncodedSpacePaths(
         string index,
         string mirror
@@ -6391,11 +6399,12 @@ public sealed class MirrorTests
     }
 
     [WindowsFact]
-    public void SourceStatus_PreservesWindowsDriveRelativePath()
+    public void SourceStatus_RedactsWindowsDriveRelativePathConsistently()
     {
         using var fixture = new Fixture();
         var unique = "seiko-drive-relative-" + Guid.NewGuid().ToString("N");
         var relative = $"C:pkg@v1/{unique}/index.json";
+        var expected = $"v1/{unique}/index.json";
         var resolved = Path.GetFullPath(relative);
         Directory.CreateDirectory(Path.GetDirectoryName(resolved)!);
         try
@@ -6408,8 +6417,9 @@ public sealed class MirrorTests
             );
 
             Assert.True(status.Reachable);
-            Assert.Equal(relative, status.Selected);
-            Assert.Equal(relative, Assert.Single(status.Locations).Url);
+            Assert.Equal(expected, status.Selected);
+            Assert.Equal(expected, Assert.Single(status.Locations).Url);
+            Assert.Equal(expected, Urls.RedactAddress(relative));
         }
         finally
         {

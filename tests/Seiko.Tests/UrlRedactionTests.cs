@@ -951,4 +951,149 @@ public sealed class UrlRedactionTests
         Assert.Equal(4000, result.Split("http://a:pass").Length - 1);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2));
     }
+
+    [Theory]
+    [InlineData(
+        "https://127.0.0.1/a https://ACCESSKEY@intranet/a",
+        "https://127.0.0.1/a%20https://intranet/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a //ACCESSKEY@intranet/a",
+        "https://127.0.0.1/a%20//intranet/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a user:PASS@internal/a",
+        "https://127.0.0.1/a%20internal/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a https://user:PASS@内部/a",
+        "https://127.0.0.1/a%20https://%E5%86%85%E9%83%A8/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a //ACCESSKEY@localhost/a/http://x/b",
+        "https://127.0.0.1/a%20//localhost/a/http://x/b"
+    )]
+    public void RedactAddress_StripsEmbeddedUserInfoRegardlessOfHostShape(
+        string input,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Urls.RedactAddress(input));
+        Assert.Equal(expected, Urls.RedactUrlAddress(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1/pkg:channel/v@preview.org/index.json")]
+    [InlineData("http://127.0.0.1/a%20http://lib:1@v1.net/path")]
+    [InlineData("https://127.0.0.1/a%20https://lib:1@v1.net/path")]
+    [InlineData("http://127.0.0.1/pkg/http://lib:1@v1.net/index.json")]
+    public void Redaction_PreservesHostLikePathDataAfterAtSign(string input)
+    {
+        Assert.Equal(input, Urls.RedactAddress(input));
+        Assert.Equal(input, Urls.RedactUrlAddress(input));
+        Assert.Equal(input, Urls.RedactValue(input));
+        Assert.Equal(input, Urls.RedactText(input));
+        Assert.Equal(input, Urls.Redact(new Uri(input)));
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1/pkg:channel/v@preview.org/index.json", "http://127.0.0.1/preview.org/index.json")]
+    [InlineData("http://127.0.0.1/a%20http://lib:1@v1.net/path", "http://127.0.0.1/a%20http://v1.net/path")]
+    public void Redaction_DoesNotCollideHostLikeLegalPaths(string first, string second)
+    {
+        Assert.NotEqual(Urls.RedactAddress(first), Urls.RedactAddress(second));
+        Assert.NotEqual(Urls.RedactUrlAddress(first), Urls.RedactUrlAddress(second));
+        Assert.NotEqual(Urls.RedactValue(first), Urls.RedactValue(second));
+        Assert.NotEqual(Urls.RedactText(first), Urls.RedactText(second));
+        Assert.NotEqual(Urls.Redact(new Uri(first)), Urls.Redact(new Uri(second)));
+    }
+
+    [Theory]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc statusKey=SECRETVALUE",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc statusSecret",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData("error https://127.0.0.1/a?x=abc 321 SECRET", "error https://127.0.0.1/a")]
+    [InlineData("error https://127.0.0.1/a?x=abc 401 Hidden", "error https://127.0.0.1/a")]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc ECONNREFUSED",
+        "error https://127.0.0.1/a ECONNREFUSED"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc timed out",
+        "error https://127.0.0.1/a timed out"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc Permission denied",
+        "error https://127.0.0.1/a Permission denied"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc DNS lookup failed",
+        "error https://127.0.0.1/a DNS lookup failed"
+    )]
+    public void RedactText_QueryTailKeepsDiagnosticsWithoutDroppingSecrets(
+        string input,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Theory]
+    [InlineData(
+        "error https://intranet:8080 failed @alice",
+        "error https://intranet:8080/ failed @alice"
+    )]
+    [InlineData(
+        "error https://intranet:8080 Failed to open pkg@v1.2",
+        "error https://intranet:8080/ Failed to open pkg@v1.2"
+    )]
+    [InlineData(
+        "error https://[::1]:8080 failed @alice",
+        "error https://[::1]:8080/ failed @alice"
+    )]
+    [InlineData(
+        "error https://[::1]:8080 failed https://user:PASS@localhost/b",
+        "error https://[::1]:8080/ failed https://localhost/b"
+    )]
+    public void RedactText_ProtectsSingleLabelAndIpv6HostPorts(string input, string expected)
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Theory]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc \"https://localhost/b\"",
+        "error https://127.0.0.1/a \"https://localhost/b\""
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc (https://localhost/b)",
+        "error https://127.0.0.1/a (https://localhost/b)"
+    )]
+    public void RedactText_QueryTailPreservesWrappedFollowingAddresses(
+        string input,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Fact]
+    public void RedactAddress_StripsColonCredentialInDriveAbsolutePath()
+    {
+        Assert.Equal("C:/127.0.0.1/q", Urls.RedactAddress("C:/user:PASS@127.0.0.1/q?key=SEC"));
+        Assert.Equal("C:/127.0.0.1/q", Urls.RedactUrlAddress("C:/user:PASS@127.0.0.1/q?key=SEC"));
+        Assert.Equal(
+            "C:/127.0.0.1/q",
+            Urls.RedactValue("C:/user:PASS@127.0.0.1/q?key=SEC")
+        );
+    }
 }
