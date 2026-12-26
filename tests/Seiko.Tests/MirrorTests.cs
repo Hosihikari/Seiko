@@ -4396,33 +4396,9 @@ public sealed class MirrorTests
         var (entry, auditText) = RunSourceRemoveAudit(id);
 
         Assert.Contains("not found", auditText);
-        var argument = entry["arguments"]!["id"]!.GetValue<string>();
         var resultText = entry["result"]!.GetValue<string>();
-        Assert.Equal(expected, argument);
-        AssertNoSubstringUnless(
-            argument,
-            expected,
-            "PASS",
-            "WORD",
-            "FIRST",
-            "SECRETTAIL",
-            "sig=SEC",
-            "SECRET",
-            "moreSecret",
-            "secret"
-        );
-        AssertNoSubstringUnless(
-            resultText,
-            expected,
-            "PASS",
-            "WORD",
-            "FIRST",
-            "SECRETTAIL",
-            "sig=SEC",
-            "SECRET",
-            "moreSecret",
-            "secret"
-        );
+        AssertJsonNoSubstringUnless(entry, expected, SourceRemoveForbiddenTokens);
+        AssertNoSubstringUnless(resultText, expected, SourceRemoveForbiddenTokens);
     }
 
     [Theory]
@@ -4856,6 +4832,92 @@ public sealed class MirrorTests
         Assert.Contains("PASS", error.InnerException!.Message);
         Assert.Null(
             Record.Exception(() => method.Invoke(null, [expected, expected, new[] { "PASS" }]))
+        );
+    }
+
+    [Fact]
+    public void AssertJsonNoSubstringUnless_DoesNotExemptExpectedPrefixTwice()
+    {
+        var method = typeof(MirrorTests).GetMethod(
+            "AssertJsonNoSubstringUnless",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static
+        )!;
+        const string expected = "https://127.0.0.1/pkg/PASS/index.json";
+
+        var error = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+            method.Invoke(
+                null,
+                [JsonValue.Create(expected + ": " + expected), expected, new[] { "PASS" }]
+            )
+        );
+        Assert.Contains("PASS", error.InnerException!.Message);
+        Assert.Null(
+            Record.Exception(() =>
+                method.Invoke(
+                    null,
+                    [
+                        JsonValue.Create(expected + ": index not found"),
+                        expected,
+                        new[] { "PASS" },
+                    ]
+                )
+            )
+        );
+    }
+
+    [Fact]
+    public void AssertJsonNoSubstringUnless_VisitsKeysArraysAndNestedStrings()
+    {
+        var method = typeof(MirrorTests).GetMethod(
+            "AssertJsonNoSubstringUnless",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static
+        )!;
+        const string expected = "https://127.0.0.1/a";
+
+        var keyError = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+            method.Invoke(
+                null,
+                [
+                    new JsonObject { ["PASS-key"] = "ok" },
+                    expected,
+                    new[] { "PASS" },
+                ]
+            )
+        );
+        Assert.Contains("PASS", keyError.InnerException!.Message);
+
+        var arrayError = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+            method.Invoke(
+                null,
+                [
+                    new JsonObject
+                    {
+                        ["items"] = new JsonArray(
+                            new JsonObject { ["value"] = "nested PASS" }
+                        ),
+                    },
+                    expected,
+                    new[] { "PASS" },
+                ]
+            )
+        );
+        Assert.Contains("PASS", arrayError.InnerException!.Message);
+        Assert.Null(
+            Record.Exception(() =>
+                method.Invoke(
+                    null,
+                    [
+                        new JsonObject
+                        {
+                            ["items"] = new JsonArray(
+                                new JsonObject { ["value"] = "source '" + expected + "' not found" }
+                            ),
+                        },
+                        expected,
+                        new[] { "PASS" },
+                    ]
+                )
+            )
         );
     }
 
@@ -5692,10 +5754,26 @@ public sealed class MirrorTests
                 }
                 break;
             case JsonValue value when value.TryGetValue<string>(out var text):
-                var message = text.StartsWith(expected + ": ", StringComparison.Ordinal)
-                    ? text[(expected.Length + 2)..]
-                    : text;
-                AssertNoSubstringUnless(message, expected, values);
+                if (text.StartsWith(expected + ": ", StringComparison.Ordinal))
+                {
+                    var remainder = text[(expected.Length + 2)..];
+                    if (string.Equals(remainder, expected, StringComparison.Ordinal))
+                    {
+                        foreach (var forbidden in values)
+                        {
+                            Assert.DoesNotContain(forbidden, remainder);
+                        }
+                    }
+                    else
+                    {
+                        AssertNoSubstringUnless(remainder, expected, values);
+                    }
+                }
+                else
+                {
+                    AssertNoSubstringUnless(text, expected, values);
+                }
+
                 break;
         }
     }
