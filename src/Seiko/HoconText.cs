@@ -480,6 +480,11 @@ internal static class HoconText
     {
         comment = null;
         var look = SkipSpaces(text, index);
+        if (look < text.Length && text[look] == ',')
+        {
+            look = SkipSpaces(text, look + 1);
+        }
+
         if (look >= text.Length || (text[look] != '#' && !IsLineComment(text, look)))
         {
             return;

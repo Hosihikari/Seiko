@@ -484,7 +484,11 @@ public static class ConfigWriter
             {
                 replacements.AddRange(
                     matches.Select(member =>
-                        RemovalSpan(original, member.Key.Start, member.Value.End)
+                        RemovalSpan(
+                            original,
+                            member.Key.Start,
+                            TrailingCommentEnd(original, member)
+                        )
                     )
                 );
                 continue;
@@ -495,7 +499,9 @@ public static class ConfigWriter
             replacements.Add(
                 (
                     BlockStart(original, matches[0], edit.Block),
-                    matches[0].Value.End,
+                    BlockIncludesTrailingComment(block, matches[0])
+                        ? TrailingCommentEnd(original, matches[0])
+                        : matches[0].Value.End,
                     block
                 )
             );
@@ -506,7 +512,9 @@ public static class ConfigWriter
                         RemovalSpan(
                             original,
                             DeclarationStart(original, member),
-                            member.Value.End
+                            BlockIncludesTrailingComment(block, member)
+                                ? TrailingCommentEnd(original, member)
+                                : member.Value.End
                         )
                     )
             );
@@ -792,6 +800,33 @@ public static class ConfigWriter
         }
 
         return DeclarationStart(text, member);
+    }
+
+    private static bool BlockIncludesTrailingComment(string block, HoconMember member) =>
+        member.TrailingComment is { } comment
+        && block.Contains(comment.Trim(), StringComparison.Ordinal);
+
+    private static int TrailingCommentEnd(string text, HoconMember member)
+    {
+        if (member.TrailingComment is not { } comment)
+        {
+            return member.Value.End;
+        }
+
+        var lineEnd = text.IndexOf('\n', member.Value.End);
+        if (lineEnd < 0)
+        {
+            lineEnd = text.Length;
+        }
+
+        var trimmed = comment.Trim();
+        var start = text.IndexOf(
+            trimmed,
+            member.Value.End,
+            lineEnd - member.Value.End,
+            StringComparison.Ordinal
+        );
+        return start < 0 ? member.Value.End : start + trimmed.Length;
     }
 
     private static bool BlockContainsLeadingComments(

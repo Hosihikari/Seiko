@@ -1824,6 +1824,68 @@ public sealed class SourceExpressionRegressionTests
         );
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void SourceEdits_PreserveInlineCommentsOnceWhenDottedSourcesRenderAsObject(
+        bool crlf,
+        bool bom
+    )
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var newline = crlf ? "\r\n" : "\n";
+        var text = string.Join(
+            newline,
+            "schemaVersion=2",
+            "# note",
+            "sources.a={id=x,index=x} # one",
+            "sources.b={id=y,index=y} # two",
+            "extra=42"
+        );
+        File.WriteAllText(path, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: bom));
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "prod", "http://127.0.0.1/y");
+        var addedText = File.ReadAllText(path);
+        Assert.Equal(1, addedText.Split("# note").Length - 1);
+        Assert.Equal(1, addedText.Split("# one").Length - 1);
+        Assert.Equal(1, addedText.Split("# two").Length - 1);
+        var addedLines = addedText.Split('\n');
+        Assert.Single(addedLines, line => line.Contains("# note", StringComparison.Ordinal));
+        Assert.Single(addedLines, line => line.Contains("# one", StringComparison.Ordinal));
+        Assert.Single(addedLines, line => line.Contains("# two", StringComparison.Ordinal));
+        Assert.Contains(
+            addedLines,
+            line => line.Contains("# one", StringComparison.Ordinal) && line.Contains("a =", StringComparison.Ordinal)
+        );
+        Assert.Contains(
+            addedLines,
+            line => line.Contains("# two", StringComparison.Ordinal) && line.Contains("b =", StringComparison.Ordinal)
+        );
+        Assert.Equal(
+            ["x", "y", "prod"],
+            client.ListSources(fixture.Root).Select(source => source.Id)
+        );
+
+        client.SourceRemove(fixture.Root, "y");
+        var removedText = File.ReadAllText(path);
+        Assert.Equal(1, removedText.Split("# note").Length - 1);
+        Assert.Equal(1, removedText.Split("# one").Length - 1);
+        Assert.Equal(0, removedText.Split("# two").Length - 1);
+        var removedLines = removedText.Split('\n');
+        Assert.Contains(
+            removedLines,
+            line => line.Contains("# one", StringComparison.Ordinal) && line.Contains("a =", StringComparison.Ordinal)
+        );
+        Assert.Equal(
+            ["x", "prod"],
+            client.ListSources(fixture.Root).Select(source => source.Id)
+        );
+    }
+
     public static IEnumerable<object[]> ParentOptionalContributionConfigs()
     {
         yield return
