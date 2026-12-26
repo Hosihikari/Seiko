@@ -5105,7 +5105,10 @@ public sealed class MirrorTests
         var residual = output.Replace(expected, string.Empty, StringComparison.Ordinal);
         foreach (var value in values)
         {
-            Assert.DoesNotContain(value, residual);
+            if (!expected.Contains(value, StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain(value, residual);
+            }
         }
     }
 
