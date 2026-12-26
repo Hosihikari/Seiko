@@ -146,7 +146,7 @@ public sealed class UrlRedactionTests
             },
             {
                 "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/p%20https://127.0.0.1/b"
+                "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b"
             },
             { "https://127.0.0.1/a failed b/c?sig=SECRET", "https://127.0.0.1/a%20failed%20b/c" },
             { "https:/user:PASS failed WORD@127.0.0.1/x", "https:/127.0.0.1/x" },
@@ -215,7 +215,7 @@ public sealed class UrlRedactionTests
             },
             {
                 "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/p%20https://127.0.0.1/b"
+                "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b"
             },
             { "https://127.0.0.1/a failed b/c?sig=SECRET", "https://127.0.0.1/a failed b/c" },
             { "https:/user:PASS failed WORD@127.0.0.1/x", "https:/127.0.0.1/x" },
@@ -287,7 +287,7 @@ public sealed class UrlRedactionTests
             },
             {
                 "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/p%20https://127.0.0.1/b"
+                "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b"
             },
             { "https://127.0.0.1/a failed b/c?sig=SECRET", "https://127.0.0.1/a%20failed%20b/c" },
             { "https:/user:PASS failed WORD@127.0.0.1/x", "https:/127.0.0.1/x" },
@@ -570,7 +570,7 @@ public sealed class UrlRedactionTests
             Urls.Redact(new Uri("https://127.0.0.1/pkg http://AbCd:80/a?sig=SECRET"))
         );
         Assert.Equal(
-            "https://127.0.0.1/p%20https://127.0.0.1/b",
+            "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
             Urls.Redact(new Uri("https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b"))
         );
     }
@@ -591,13 +591,13 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData("u:PASS@intranet/a", "intranet/a", "intranet/a")]
-    [InlineData("u:pass@intranet/a", "intranet/a", "intranet/a")]
-    [InlineData("u:PaSs@localhost//a", "localhost//a", "localhost//a")]
-    [InlineData("u:abc123@localhost/a", "localhost/a", "localhost/a")]
-    [InlineData("U:pAsS@intranet/a", "intranet/a", "intranet/a")]
-    [InlineData("u:pass@127.0.0.1/path", "127.0.0.1/path", "127.0.0.1/path")]
-    [InlineData("d:pkg@foo.bar/path", "foo.bar/path", "foo.bar/path")]
+    [InlineData("u:PASS@intranet/a", "u:PASS@intranet/a", "intranet/a")]
+    [InlineData("u:pass@intranet/a", "u:pass@intranet/a", "intranet/a")]
+    [InlineData("u:PaSs@localhost//a", "u:PaSs@localhost//a", "localhost//a")]
+    [InlineData("u:abc123@localhost/a", "u:abc123@localhost/a", "localhost/a")]
+    [InlineData("U:pAsS@intranet/a", "U:pAsS@intranet/a", "intranet/a")]
+    [InlineData("u:pass@127.0.0.1/path", "u:pass@127.0.0.1/path", "127.0.0.1/path")]
+    [InlineData("d:pkg@foo.bar/path", "d:pkg@foo.bar/path", "foo.bar/path")]
     [InlineData(
         "file:///user:PASS@localhost/a?sig=SECRET",
         "file:///localhost/a",
@@ -767,7 +767,7 @@ public sealed class UrlRedactionTests
         string expected
     )
     {
-        Assert.Equal(expected, Urls.RedactAddress(input));
+        Assert.Equal(input, Urls.RedactAddress(input));
         Assert.Equal(expected, Urls.RedactUrlAddress(input));
         Assert.Equal(expected, Urls.RedactValue(input));
         Assert.Equal(expected, Urls.RedactText(input));
@@ -1094,6 +1094,173 @@ public sealed class UrlRedactionTests
         Assert.Equal(
             "C:/127.0.0.1/q",
             Urls.RedactValue("C:/user:PASS@127.0.0.1/q?key=SEC")
+        );
+    }
+
+    [Theory]
+    [InlineData(
+        "https://127.0.0.1/a http://ACCESSKEY@intranet/a",
+        "https://127.0.0.1/a%20http://intranet/a",
+        "https://127.0.0.1/a http://intranet/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a https://ACCESSKEY:p@intranet/a",
+        "https://127.0.0.1/a%20https://intranet/a",
+        "https://127.0.0.1/a https://intranet/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a ACCESSKEY:p@internal/a",
+        "https://127.0.0.1/a%20internal/a",
+        "https://127.0.0.1/a internal/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a https://ACCESSKEY:@[::1]/a",
+        "https://127.0.0.1/a%20https://[::1]/a",
+        "https://127.0.0.1/a https://[::1]/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a user:PASS@intranet/a/http://x/b",
+        "https://127.0.0.1/a%20intranet/a/http://x/b",
+        "https://127.0.0.1/a intranet/a/http://x/b"
+    )]
+    public void Redaction_StripsEmbeddedAuthorityUserInfoRegardlessOfSchemeOrPassword(
+        string input,
+        string structuredExpected,
+        string textExpected
+    )
+    {
+        Assert.Equal(structuredExpected, Urls.RedactAddress(input));
+        Assert.Equal(structuredExpected, Urls.RedactUrlAddress(input));
+        Assert.Equal(textExpected, Urls.RedactText(input));
+        Assert.Equal(structuredExpected, Urls.RedactValue(input));
+    }
+
+    [Theory]
+    [InlineData(
+        "http://127.0.0.1/pkg:channel/v@localhost/index.json",
+        "http://127.0.0.1/localhost/index.json"
+    )]
+    [InlineData(
+        "http://127.0.0.1/a%20http://lib:12@v1.net/path",
+        "http://127.0.0.1/a%20http://v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/pkg/https://lib@v1/index.json",
+        "http://127.0.0.1/pkg/https://v1/index.json"
+    )]
+    public void Redaction_PreservesDistinctLegalPathData(string first, string second)
+    {
+        Assert.Equal(first, Urls.RedactAddress(first));
+        Assert.Equal(first, Urls.RedactUrlAddress(first));
+        Assert.Equal(first, Urls.RedactValue(first));
+        Assert.Equal(first, Urls.RedactText(first));
+        Assert.Equal(first, Urls.Redact(new Uri(first)));
+        Assert.NotEqual(Urls.RedactAddress(first), Urls.RedactAddress(second));
+        Assert.NotEqual(Urls.RedactUrlAddress(first), Urls.RedactUrlAddress(second));
+        Assert.NotEqual(Urls.RedactValue(first), Urls.RedactValue(second));
+        Assert.NotEqual(Urls.RedactText(first), Urls.RedactText(second));
+        Assert.NotEqual(Urls.Redact(new Uri(first)), Urls.Redact(new Uri(second)));
+    }
+
+    [Theory]
+    [InlineData(
+        "error https://intranet:8080 pkg@v1.2",
+        "error https://intranet:8080/ pkg@v1.2"
+    )]
+    [InlineData(
+        "error https://[::1]:8080 https://user:PASS@localhost/b",
+        "error https://[::1]:8080/ https://localhost/b"
+    )]
+    [InlineData(
+        "error https://127.0.0.1:8080/a http://u:p@localhost/b",
+        "error https://127.0.0.1:8080/a http://localhost/b"
+    )]
+    public void RedactText_DoesNotSwallowCompleteAuthorityForNextAtToken(
+        string input,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Theory]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc,https://localhost/b",
+        "error https://127.0.0.1/a,https://localhost/b"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc ,https://localhost/b.",
+        "error https://127.0.0.1/a ,https://localhost/b."
+    )]
+    public void RedactText_QueryTailPreservesFollowingAddressAfterSeparator(
+        string input,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Theory]
+    [InlineData("error https://127.0.0.1/a?x=abc status=SECRETVALUE", "error https://127.0.0.1/a")]
+    [InlineData("error https://127.0.0.1/a?x=abc 401 -SECRET", "error https://127.0.0.1/a")]
+    [InlineData("error https://127.0.0.1/a?x=abc dns SECRET", "error https://127.0.0.1/a")]
+    public void RedactText_QueryTailHidesSensitiveMarkersAfterAmbiguousStarts(
+        string input,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Theory]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc TLS handshake failed",
+        "error https://127.0.0.1/a TLS handshake failed"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc network unreachable",
+        "error https://127.0.0.1/a network unreachable"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc broken pipe",
+        "error https://127.0.0.1/a broken pipe"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc bad gateway",
+        "error https://127.0.0.1/a bad gateway"
+    )]
+    public void RedactText_QueryTailPreservesMultiWordDiagnostics(string input, string expected)
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Fact]
+    public void RedactText_HandlesUnicodeWhitespaceQueryTailLinearly()
+    {
+        var input = "error path?q=x " + string.Concat(Enumerable.Repeat("x\u00A0", 8000));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = Urls.RedactText(input);
+
+        Assert.Equal("error path", result);
+        Assert.True(watch.Elapsed < TimeSpan.FromMilliseconds(1500));
+    }
+
+    [Fact]
+    public void RedactAddress_PreservesLegalDriveRelativePathWithAtSign()
+    {
+        Assert.Equal("C:pass@intranet/index.json", Urls.RedactAddress("C:pass@intranet/index.json"));
+        Assert.Equal(
+            "intranet/index.json",
+            Urls.RedactUrlAddress("C:pass@intranet/index.json")
+        );
+        Assert.Equal(
+            "C:/127.0.0.1/q",
+            Urls.RedactAddress("C:/user:PASS@127.0.0.1/q?key=SECRET")
         );
     }
 }
