@@ -39,13 +39,21 @@ public static class ConfigLoader
             throw new SeikoException($"{path}: {ex.Message}", "config", ex);
         }
 
-        return LoadParsed(rawRoot, path, requireSources);
+        HoconDocument? document = null;
+        try
+        {
+            document = HoconText.ParseDocument(text);
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException) { }
+
+        return LoadParsed(rawRoot, path, requireSources, document);
     }
 
     internal static SeikoConfig LoadParsed(
         HoconRoot rawRoot,
         string path,
-        bool requireSources = true
+        bool requireSources = true,
+        HoconDocument? document = null
     )
     {
         ValidateTopLevelAliases(rawRoot, path);
@@ -75,7 +83,7 @@ public static class ConfigLoader
             Rid = HoconConfig.ReadScalar(HoconConfig.FindTopLevel(rawRoot, "rid")),
         };
         var sourceIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var rawSource in ReadRawSources(rawRoot))
+        foreach (var rawSource in ReadRawSources(rawRoot, document))
         {
             var id = rawSource.String("id");
             rawSource.EnsureUniqueFields(path, id);
@@ -245,7 +253,7 @@ public static class ConfigLoader
         {
             for (var i = 0; i < items.Count; i++)
             {
-                if (IsNullValue(items[i]))
+                if (items[i].Type == HoconType.Empty || IsNullValue(items[i]))
                 {
                     continue;
                 }
@@ -262,8 +270,14 @@ public static class ConfigLoader
             foreach (var pair in fields)
             {
                 // HOCON null overrides an earlier object member; it removes the
-                // source entry rather than producing an empty declaration.
-                if (IsNullValue(pair.Value.Value))
+                // source entry rather than producing an empty declaration. An
+                // unresolved optional substitution is empty in the same sense;
+                // explicit empty objects, strings and arrays remain invalid
+                // source entries.
+                if (
+                    pair.Value.Value.Type == HoconType.Empty
+                    || IsNullValue(pair.Value.Value)
+                )
                 {
                     continue;
                 }
@@ -489,11 +503,23 @@ public static class ConfigLoader
     // them case-insensitively. Every `sources` spelling is merged by array
     // index or object key, and all source fields are read from the merged
     // entry so identity, mirrors and token hosts can never drift apart.
-    internal static List<RawSource> ReadRawSources(HoconRoot root) =>
-        ReadSection(root, "sources")
-            .Where(entry => entry.Fields.Items.Count > 0)
+    internal static List<RawSource> ReadRawSources(
+        HoconRoot root,
+        HoconDocument? document = null
+    )
+    {
+        var pending = document is null
+            ? null
+            : HoconSourceText.PendingOptionalEntryKeys(document);
+        return ReadSection(root, "sources")
+            .Where(entry =>
+                entry.Fields.Items.Count > 0
+                || pending is null
+                || !pending.Contains(entry.Key)
+            )
             .Select(entry => new RawSource(entry.Key, entry.Fields))
             .ToList();
+    }
 
     private static SeikoException InvalidMirrors(string path, string id) =>
         new($"{path}: source '{id}': mirrors must be an array of strings", "config");

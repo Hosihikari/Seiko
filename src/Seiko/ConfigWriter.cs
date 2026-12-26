@@ -57,8 +57,13 @@ public static class ConfigWriter
         var config = ReadConfig(root);
         var doc = config.Document;
         var rawMap = HoconSourceText.Read(doc, config.Parsed);
-        var oldConfig = ConfigLoader.LoadParsed(config.Parsed, config.Path, requireSources: false);
-        var oldRawSources = ConfigLoader.ReadRawSources(config.Parsed);
+        var oldConfig = ConfigLoader.LoadParsed(
+            config.Parsed,
+            config.Path,
+            requireSources: false,
+            config.Document
+        );
+        var oldRawSources = ConfigLoader.ReadRawSources(config.Parsed, config.Document);
         var oldAligned = AlignRawSources(rawMap, oldConfig.Sources, oldRawSources);
         var oldById = new Dictionary<string, SourceConfig>(StringComparer.Ordinal);
         var rawById = new Dictionary<string, HoconRawSourceEntry?>(StringComparer.Ordinal);
@@ -210,7 +215,7 @@ public static class ConfigWriter
                 oldConfig,
                 after,
                 oldRawSources,
-                ConfigLoader.ReadRawSources(afterRoot),
+                ConfigLoader.ReadRawSources(afterRoot, afterDoc),
                 rawMap,
                 HoconSourceText.Read(afterDoc, afterRoot),
                 oldById,
@@ -676,7 +681,12 @@ public static class ConfigWriter
         SeikoConfig reloaded;
         try
         {
-            reloaded = ConfigLoader.LoadParsed(after, config.Path, requireSources: false);
+            reloaded = ConfigLoader.LoadParsed(
+                after,
+                config.Path,
+                requireSources: false,
+                afterDoc
+            );
         }
         catch (Exception ex)
         {
@@ -1007,6 +1017,19 @@ public static class ConfigWriter
                 rawMap,
                 declaration
             );
+        }
+
+        if (
+            TryBuildPreservedDeclarations(
+                sources,
+                oldById,
+                rawById,
+                rawMap,
+                out var preservedBlock
+            )
+        )
+        {
+            return preservedBlock;
         }
 
         if (objectShape)
@@ -1384,6 +1407,292 @@ public static class ConfigWriter
         }
 
         return $"{declaration} = {expressionText} [{string.Join(", ", items)}]";
+    }
+
+    private static bool TryBuildPreservedDeclarations(
+        IReadOnlyList<SourceConfig> sources,
+        IReadOnlyDictionary<string, SourceConfig> oldById,
+        IReadOnlyDictionary<string, HoconRawSourceEntry?> rawById,
+        HoconRawSourceMap rawMap,
+        out string block
+    )
+    {
+        block = "";
+        if (rawMap.Declarations is not { Count: > 0 } declarations)
+        {
+            return false;
+        }
+
+        if (declarations.Count(declaration => declaration.FromArray) > 1)
+        {
+            return false;
+        }
+
+        var duplicateEntry = declarations.Any(declaration =>
+            declaration.Entries.GroupBy(entry => entry.Key, StringComparer.OrdinalIgnoreCase)
+                .Any(group => group.Count() > 1)
+        );
+        var multipleDeclarationsWithOptional =
+            declarations.Count > 1
+            && declarations.Any(declaration =>
+                declaration.Entries.Any(entry =>
+                    entry.Unmaterialized
+                    || HoconSourceText.IsOptionalOnlyParts(entry.Parts)
+                )
+            );
+        if (!duplicateEntry && !multipleDeclarationsWithOptional)
+        {
+            return false;
+        }
+
+        var oldIdByRawKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in rawById)
+        {
+            if (pair.Value is not null)
+            {
+                oldIdByRawKey[pair.Value.Key] = pair.Key;
+            }
+        }
+
+        var desiredById = sources.ToDictionary(source => source.Id, StringComparer.Ordinal);
+        var additions = sources.Where(source => !oldById.ContainsKey(source.Id)).ToList();
+        var targetIndex = -1;
+        if (additions.Count > 0)
+        {
+            targetIndex = FindLastDeclaration(declarations, declaration =>
+                !declaration.FromArray && !declaration.Dotted
+            );
+            if (targetIndex < 0)
+            {
+                targetIndex = FindLastDeclaration(declarations, declaration => declaration.FromArray);
+            }
+
+            if (targetIndex < 0)
+            {
+                targetIndex = declarations.Count - 1;
+            }
+        }
+
+        var usedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in rawMap.Entries.Keys)
+        {
+            usedKeys.Add(key);
+        }
+
+        foreach (var declaration in declarations)
+        {
+            foreach (var entry in declaration.Entries)
+            {
+                usedKeys.Add(entry.Key);
+            }
+        }
+
+        var previousKey = usedKeys
+            .OrderBy(key => key, Comparer<string>.Create(HoconConfig.CompareKeys))
+            .LastOrDefault();
+        var newObjectEntries = new List<
+            (string Key, SourceConfig Source, HoconRawDeclarationEntry Entry)
+        >();
+        var newArrayEntries = new List<SourceConfig>();
+        var newDottedEntries = new List<(string Key, SourceConfig Source)>();
+        foreach (var source in additions)
+        {
+            string key;
+            if (targetIndex >= 0 && declarations[targetIndex].FromArray)
+            {
+                key = "0";
+                newArrayEntries.Add(source);
+            }
+            else
+            {
+                key = UniqueObjectKey(source.Id, usedKeys, previousKey);
+                previousKey = key;
+                if (targetIndex >= 0 && declarations[targetIndex].Dotted)
+                {
+                    newDottedEntries.Add((key, source));
+                }
+                else
+                {
+                    newObjectEntries.Add(
+                        (
+                            key,
+                            source,
+                            new HoconRawDeclarationEntry(
+                                key,
+                                [new HoconRawFieldsPart(NewFields(source))],
+                                [],
+                                null
+                            )
+                        )
+                    );
+                }
+            }
+        }
+
+        var lines = new List<string>();
+        for (var declarationIndex = 0; declarationIndex < declarations.Count; declarationIndex++)
+        {
+            var declaration = declarations[declarationIndex];
+            var renderedEntries = new List<
+                (string Key, string Value, string? Trailing, IReadOnlyList<string> Leading)
+            >();
+            foreach (var occurrence in declaration.Entries)
+            {
+                SourceConfig? source = null;
+                SourceConfig? old = null;
+                if (!occurrence.Unmaterialized)
+                {
+                    if (oldIdByRawKey.TryGetValue(occurrence.Key, out var sourceId))
+                    {
+                        if (!desiredById.TryGetValue(sourceId, out source))
+                        {
+                            continue;
+                        }
+
+                        oldById.TryGetValue(sourceId, out old);
+                    }
+                }
+
+                var parts =
+                    source is null
+                        ? FilterRetiredFields(occurrence.Parts)
+                        : RenderEntryParts(
+                            EntryForOccurrence(occurrence),
+                            old,
+                            source
+                        );
+                var value = RenderParts(parts, "    ", "  ");
+                renderedEntries.Add(
+                    (
+                        occurrence.Key,
+                        value,
+                        occurrence.TrailingComment,
+                        occurrence.LeadingComments
+                    )
+                );
+            }
+
+            if (declarationIndex == targetIndex)
+            {
+                foreach (var addition in newObjectEntries)
+                {
+                    var value = RenderParts(addition.Entry.Parts, "    ", "  ");
+                    renderedEntries.Add(
+                        (addition.Key, value, addition.Entry.TrailingComment, addition.Entry.LeadingComments)
+                    );
+                }
+
+                foreach (var addition in newArrayEntries)
+                {
+                    renderedEntries.Add(
+                        (
+                            "0",
+                            RenderParts(
+                                [new HoconRawFieldsPart(NewFields(addition))],
+                                "    ",
+                                "  "
+                            ),
+                            null,
+                            Array.Empty<string>()
+                        )
+                    );
+                }
+            }
+
+            if (declaration.Dotted)
+            {
+                foreach (var (key, value, trailing, leading) in renderedEntries)
+                {
+                    foreach (var comment in leading)
+                    {
+                        lines.Add(comment.Trim());
+                    }
+
+                    var trailingText = trailing is null ? "" : $" {trailing.Trim()}";
+                    lines.Add(
+                        $"{HoconConfig.FormatKey(declaration.Spelling)}.{HoconConfig.FormatKey(key)} = {value}{trailingText}"
+                    );
+                }
+
+                if (declarationIndex == targetIndex)
+                {
+                    foreach (var (key, source) in newDottedEntries)
+                    {
+                        var value = RenderParts(
+                            [new HoconRawFieldsPart(NewFields(source))],
+                            "    ",
+                            "  "
+                        );
+                        lines.Add(
+                            $"{HoconConfig.FormatKey(declaration.Spelling)}.{HoconConfig.FormatKey(key)} = {value}"
+                        );
+                    }
+                }
+
+                continue;
+            }
+
+            lines.Add(
+                declaration.FromArray
+                    ? $"{HoconConfig.FormatKey(declaration.Spelling)} = ["
+                    : $"{HoconConfig.FormatKey(declaration.Spelling)} = {{"
+            );
+            for (var entryIndex = 0; entryIndex < renderedEntries.Count; entryIndex++)
+            {
+                var (key, value, trailing, leading) = renderedEntries[entryIndex];
+                foreach (var comment in leading)
+                {
+                    lines.Add($"  {comment.Trim()}");
+                }
+
+                var trailingText = trailing is null ? "" : $" {trailing.Trim()}";
+                if (declaration.FromArray)
+                {
+                    lines.Add($"  {value},{trailingText}");
+                    continue;
+                }
+
+                var comma = entryIndex + 1 < renderedEntries.Count ? "," : "";
+                lines.Add(
+                    $"  {HoconConfig.FormatKey(key)} = {value}{comma}{trailingText}"
+                );
+            }
+
+            foreach (var comment in declaration.TrailingComments)
+            {
+                lines.Add($"  {comment.Trim()}");
+            }
+
+            lines.Add(declaration.FromArray ? "]" : "}");
+        }
+
+        block = string.Join("\n", lines);
+        return true;
+    }
+
+    private static int FindLastDeclaration(
+        IReadOnlyList<HoconRawDeclaration> declarations,
+        Func<HoconRawDeclaration, bool> predicate
+    )
+    {
+        for (var i = declarations.Count - 1; i >= 0; i--)
+        {
+            if (predicate(declarations[i]))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static HoconRawSourceEntry EntryForOccurrence(HoconRawDeclarationEntry occurrence)
+    {
+        var entry = new HoconRawSourceEntry(occurrence.Key);
+        entry.Parts.AddRange(occurrence.Parts);
+        entry.LeadingComments.AddRange(occurrence.LeadingComments);
+        entry.TrailingComment = occurrence.TrailingComment;
+        return entry;
     }
 
     private static string BuildArraySourcesBlock(
@@ -2151,7 +2460,10 @@ public static class ConfigWriter
 
         if (beforeMap.WholeExpression is null && afterMap.WholeExpression is null)
         {
-            if (afterMap.IsObjectShape != objectShape)
+            if (
+                afterMap.IsObjectShape != beforeMap.IsObjectShape
+                && afterMap.IsObjectShape != objectShape
+            )
             {
                 throw UnsafeLayout(
                     "sources",
@@ -2549,11 +2861,6 @@ public static class ConfigWriter
     private static string NormalizeExpressionSyntax(string rawText)
     {
         var tokens = rawText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (tokens.Length > 1 && tokens[^1] == "{}")
-        {
-            tokens = tokens[..^1];
-        }
-
         return string.Join(" ", tokens);
     }
 

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Xunit;
 using static Seiko.Tests.TestMcp;
 
@@ -837,18 +838,16 @@ public sealed class SourceExpressionRegressionTests
     [Theory]
     [InlineData("object", "add", "future", new[] { "f", "y", "x", "added" })]
     [InlineData("object", "add", "later", new[] { "l", "y", "x", "added" })]
-    [InlineData("object", "add", "both", new[] { "l", "y", "x", "added" })]
     [InlineData("object", "remove", "future", new[] { "f", "x" })]
     [InlineData("object", "remove", "later", new[] { "l", "x" })]
-    [InlineData("object", "remove", "both", new[] { "l", "x" })]
     [InlineData("dotted", "add", "future", new[] { "f", "y", "x", "added" })]
     [InlineData("dotted", "add", "later", new[] { "l", "y", "x", "added" })]
-    [InlineData("dotted", "add", "both", new[] { "l", "y", "x", "added" })]
     [InlineData("dotted", "remove", "future", new[] { "f", "x" })]
     [InlineData("dotted", "remove", "later", new[] { "l", "x" })]
-    [InlineData("dotted", "remove", "both", new[] { "l", "x" })]
     [InlineData("triple", "add", "later", new[] { "l", "y", "x", "added" })]
+    [InlineData("triple", "add", "third", new[] { "t", "y", "x", "added" })]
     [InlineData("triple", "remove", "later", new[] { "l", "x" })]
+    [InlineData("triple", "remove", "third", new[] { "t", "x" })]
     public void SourceEdits_PreserveOptionalContributionsAcrossCaseContainers(
         string layout,
         string operation,
@@ -883,8 +882,8 @@ public sealed class SourceExpressionRegressionTests
 
         File.AppendAllText(
             path,
-            definition == "both"
-                ? "\nfuture = { id = f, index = f }\nlater = { id = l, index = l }\n"
+            definition == "third"
+                ? "\nthird = { id = t, index = t }\n"
                 : definition == "later"
                     ? "\nlater = { id = l, index = l }\n"
                     : "\nfuture = { id = f, index = f }\n"
@@ -897,6 +896,337 @@ public sealed class SourceExpressionRegressionTests
         var text = File.ReadAllText(path);
         Assert.Contains("${?future}", text);
         Assert.Contains("${?later}", text);
+        if (layout == "triple")
+        {
+            Assert.Contains("${?third}", text);
+        }
+    }
+
+    [Theory]
+    [InlineData("object", "add", "future-null-later-object", new[] { "l", "y", "x", "added" })]
+    [InlineData("object", "add", "future-object-later-null", new[] { "f", "y", "x", "added" })]
+    [InlineData("object", "add", "both-null", new[] { "y", "x", "added" })]
+    [InlineData("object", "remove", "future-null-later-object", new[] { "l", "x" })]
+    [InlineData("object", "remove", "future-object-later-null", new[] { "f", "x" })]
+    [InlineData("object", "remove", "both-null", new[] { "x" })]
+    [InlineData("dotted", "add", "future-null-later-object", new[] { "l", "y", "x", "added" })]
+    [InlineData("dotted", "add", "future-object-later-null", new[] { "f", "y", "x", "added" })]
+    [InlineData("dotted", "add", "both-null", new[] { "y", "x", "added" })]
+    [InlineData("dotted", "remove", "future-null-later-object", new[] { "l", "x" })]
+    [InlineData("dotted", "remove", "future-object-later-null", new[] { "f", "x" })]
+    [InlineData("dotted", "remove", "both-null", new[] { "x" })]
+    [InlineData("triple", "add", "future-null-later-object", new[] { "l", "y", "x", "added" })]
+    [InlineData("triple", "remove", "future-object-later-null", new[] { "f", "x" })]
+    public void SourceEdits_PreserveCrossContainerNullSemantics(
+        string layout,
+        string operation,
+        string definitions,
+        string[] expected
+    )
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(fixture, CrossContainerOptionalConfig(layout));
+        var client = new SeikoClient();
+
+        if (operation == "add")
+        {
+            client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+        }
+        else
+        {
+            client.SourceRemove(fixture.Root, "y");
+        }
+
+        File.AppendAllText(
+            path,
+            definitions switch
+            {
+                "future-null-later-object" =>
+                    "\nfuture = null\nlater = { id = l, index = l }\n",
+                "future-object-later-null" =>
+                    "\nfuture = { id = f, index = f }\nlater = null\n",
+                _ => "\nfuture = null\nlater = null\n",
+            }
+        );
+        Assert.Equal(
+            expected,
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Theory]
+    [InlineData("object")]
+    [InlineData("dotted")]
+    [InlineData("triple")]
+    public void SourceEdits_PreserveCrossContainerDuplicateFieldConflict(string layout)
+    {
+        var definitions = "\nfuture = { id = f, index = f }\nlater = { id = l, index = l }\n";
+        using (var original = new Fixture())
+        {
+            WriteConfig(original, CrossContainerOptionalConfig(layout) + definitions);
+            var error = Assert.Throws<SeikoException>(() =>
+                new SeikoClient().ListSources(original.Root)
+            );
+            Assert.Equal("config", error.Code);
+            Assert.Contains("duplicate field", error.Message);
+        }
+
+        using var edited = new Fixture();
+        var path = WriteConfig(edited, CrossContainerOptionalConfig(layout));
+        var client = new SeikoClient();
+        client.SourceAdd(edited.Root, "added", "http://127.0.0.1/y");
+        File.AppendAllText(path, definitions);
+        var editedError = Assert.Throws<SeikoException>(() => client.ListSources(edited.Root));
+        Assert.Equal("config", editedError.Code);
+        Assert.Contains("duplicate field", editedError.Message);
+    }
+
+    [Theory]
+    [InlineData("add", "future", new[] { "y", "x", "added" })]
+    [InlineData("add", "later", new[] { "l", "y", "x", "added" })]
+    [InlineData("remove", "future", new[] { "x" })]
+    [InlineData("remove", "later", new[] { "l", "x" })]
+    public void SourceEdits_PreserveSameContainerDuplicateOverride(
+        string operation,
+        string definition,
+        string[] expected
+    )
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            sources = {
+              a = ${?future}
+              a = ${?later}
+              b = { id = y, index = y }
+              c = { id = x, index = x }
+            }
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        Assert.Equal(
+            ["y", "x"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        if (operation == "add")
+        {
+            client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+        }
+        else
+        {
+            client.SourceRemove(fixture.Root, "y");
+        }
+
+        File.AppendAllText(
+            path,
+            definition == "later"
+                ? "\nlater = { id = l, index = l }\n"
+                : "\nfuture = { id = f, index = f }\n"
+        );
+        Assert.Equal(
+            expected,
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Theory]
+    [InlineData("sources = [{}]")]
+    [InlineData("sources = [{}, { id = x, index = x }]")]
+    [InlineData("sources = { a = {}, b = { id = x, index = x } }")]
+    [InlineData("sources = [{ id = x, index = x }]\nSources = { future = {} }")]
+    [InlineData("sources = [{ id = x, index = x }]\nSources = { future = \"\" }")]
+    [InlineData("sources = [{ id = x, index = x }]\nSources = { future = [] }")]
+    public void ConfigLoader_RejectsExplicitEmptySourceEntries(string sources)
+    {
+        using var fixture = new Fixture();
+        WriteConfig(
+            fixture,
+            "schemaVersion = 2\n" + sources + "\nsei = []\n"
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+        Assert.Equal("config", error.Code);
+        Assert.Contains("each source needs id and index", error.Message);
+    }
+
+    [Fact]
+    public void SourceEdits_PreserveFutureSourceDeclarationForMixedArrayAndObject()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            sources = [{ id = x, index = x }]
+            Sources = {
+              a = ${?future}
+              b = { id = y, index = y }
+            }
+            future = null
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        Assert.Equal(
+            ["x", "y"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+        Assert.Equal(
+            ["x", "y", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        var edited = File.ReadAllText(path);
+        File.WriteAllText(
+            path,
+            Regex.Replace(
+                edited,
+                @"^future = null$",
+                "future = { id = f, index = f }",
+                RegexOptions.Multiline
+            )
+        );
+        Assert.Equal(
+            ["x", "f", "y", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+        Assert.Contains("${?future}", File.ReadAllText(path));
+    }
+
+    [Theory]
+    [InlineData("add", "future = {}")]
+    [InlineData("add", "future = \"\"")]
+    [InlineData("add", "future = []")]
+    [InlineData("add", "future = { id = ${?fid}, index = ${?furl} }")]
+    [InlineData("remove", "future = {}")]
+    [InlineData("remove", "future = \"\"")]
+    [InlineData("remove", "future = []")]
+    [InlineData("remove", "future = { id = ${?fid}, index = ${?furl} }")]
+    [InlineData("add-remove", "future = {}")]
+    [InlineData("add-remove", "future = \"\"")]
+    [InlineData("add-remove", "future = []")]
+    [InlineData("add-remove", "future = { id = ${?fid}, index = ${?furl} }")]
+    public void SourceEdits_PreservePendingOptionalSourceDeclaration(
+        string operation,
+        string currentDefinition
+    )
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            "schemaVersion = 2\n"
+                + "sources = [{ id = x, index = x }]\n"
+                + "Sources = {\n  a = ${?future}\n  b = { id = y, index = y }\n}\n"
+                + currentDefinition
+                + "\nsei = []\n"
+        );
+        var client = new SeikoClient();
+        Assert.Equal(
+            ["x", "y"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        if (operation is "add" or "add-remove")
+        {
+            client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+        }
+
+        if (operation == "remove")
+        {
+            client.SourceRemove(fixture.Root, "y");
+            Assert.Equal(
+                ["x"],
+                client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+            );
+        }
+        else if (operation == "add-remove")
+        {
+            client.SourceRemove(fixture.Root, "y");
+            Assert.Equal(
+                ["x", "added"],
+                client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+            );
+        }
+        else
+        {
+            Assert.Equal(
+                ["x", "y", "added"],
+                client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+            );
+        }
+
+        var edited = File.ReadAllText(path);
+        if (currentDefinition.Contains("${?fid}", StringComparison.Ordinal))
+        {
+            File.AppendAllText(path, "\nfid = f\nfurl = f\n");
+        }
+        else
+        {
+            File.WriteAllText(
+                path,
+                Regex.Replace(
+                    edited,
+                    @"^future = .*$",
+                    "future = { id = f, index = f }",
+                    RegexOptions.Multiline
+                )
+            );
+        }
+
+        Assert.Equal(
+            operation switch
+            {
+                "add" => ["x", "f", "y", "added"],
+                "remove" => ["x", "f"],
+                _ => ["x", "f", "added"],
+            },
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+        Assert.Contains("${?future}", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesMixedArrayAndObjectCollectionTrailingComments()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            # preserved-outer
+            sources = [
+              { id = x, index = x },
+              # tail-array
+            ]
+            Sources = {
+              a = ${?future},
+              b = { id = y, index = y },
+              # tail-object
+            }
+            future = null
+            extra = { other = abc }
+            sei = []
+            """
+        );
+
+        new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("# preserved-outer", text);
+        Assert.Contains("# tail-array", text);
+        Assert.Contains("# tail-object", text);
+        Assert.Contains("extra = { other = abc }", text);
+        Assert.Contains("${?future}", text);
+        Assert.Equal(
+            ["x", "y", "added"],
+            new SeikoClient().ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
     }
 
     [Theory]
@@ -942,15 +1272,20 @@ public sealed class SourceExpressionRegressionTests
         }
 
         var edited = File.ReadAllText(path);
-        Assert.Contains("${?future}", edited);
         File.WriteAllText(
             path,
-            edited.Replace("future = null", "future = { id = f, index = f }")
+            Regex.Replace(
+                edited,
+                @"^future = null$",
+                "future = { id = f, index = f }",
+                RegexOptions.Multiline
+            )
         );
         Assert.Equal(
             operation == "add" ? ["x", "f", "y", "added"] : ["x", "f"],
             client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
         );
+        Assert.Contains("${?future}", File.ReadAllText(path));
     }
 
     private static void AssertSecretFree(string output)

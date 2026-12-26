@@ -76,6 +76,44 @@ internal sealed class HoconRawSourceEntry
     public string? DeclarationSpelling { get; set; }
 }
 
+internal sealed class HoconRawDeclarationEntry
+{
+    public HoconRawDeclarationEntry(
+        string key,
+        IReadOnlyList<HoconRawPart> parts,
+        IReadOnlyList<string> leadingComments,
+        string? trailingComment
+    )
+    {
+        Key = key;
+        Parts = parts.ToList();
+        LeadingComments = leadingComments.ToList();
+        TrailingComment = trailingComment;
+    }
+
+    public string Key { get; }
+    public List<HoconRawPart> Parts { get; }
+    public List<string> LeadingComments { get; }
+    public string? TrailingComment { get; }
+    public bool Unmaterialized { get; set; }
+}
+
+internal sealed class HoconRawDeclaration
+{
+    public HoconRawDeclaration(string spelling, bool fromArray, bool dotted)
+    {
+        Spelling = spelling;
+        FromArray = fromArray;
+        Dotted = dotted;
+    }
+
+    public string Spelling { get; }
+    public bool FromArray { get; }
+    public bool Dotted { get; }
+    public List<HoconRawDeclarationEntry> Entries { get; } = [];
+    public List<string> TrailingComments { get; } = [];
+}
+
 internal sealed class HoconSourceExpression
 {
     public HoconSourceExpression(
@@ -112,6 +150,7 @@ internal sealed class HoconRawSourceMap
     public List<HoconSourceExpression> Expressions { get; } = [];
     public List<string> WholeObjectKeys { get; } = [];
     public List<HoconRawSourceEntry> ArrayEntries { get; } = [];
+    public List<HoconRawDeclaration>? Declarations { get; set; }
     public HoconDocument? Document { get; set; }
     public HoconRoot? Root { get; set; }
 }
@@ -423,17 +462,133 @@ internal static class HoconSourceText
                 : !IsMaterializedEntry(entry, evaluation);
         }
 
+        if (TryReadDeclarations(document, evaluation, out var declarations))
+        {
+            map.Declarations = declarations;
+        }
+
         return map;
     }
 
-    private static bool IsMaterializedEntry(HoconRawSourceEntry entry, SourceEvaluation evaluation)
+    private static bool TryReadDeclarations(
+        HoconDocument document,
+        SourceEvaluation evaluation,
+        out List<HoconRawDeclaration> declarations
+    )
     {
-        if (entry.Parts.Count == 0)
+        declarations = [];
+        foreach (var member in document.Members)
         {
-            return true;
+            var segments = member.Key.Segments;
+            if (
+                segments.Count == 0
+                || !string.Equals(segments[0], "sources", StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                continue;
+            }
+
+            if (member.Operator == "+=")
+            {
+                return false;
+            }
+
+            if (segments.Count > 1)
+            {
+                var definition = new RawEntryDefinition(
+                    segments.Skip(1).ToList(),
+                    member.Operator,
+                    member.Value,
+                    member.Value.Raw(document.Text),
+                    document.Text,
+                    member.LeadingComments.ToList(),
+                    member.TrailingComment
+                );
+                var declaration = new HoconRawDeclaration(segments[0], false, true);
+                var entry = ConvertDefinition(definition);
+                declaration.Entries.Add(
+                    CreateDeclarationEntry(entry, evaluation)
+                );
+                declarations.Add(declaration);
+                continue;
+            }
+
+            if (TryFoldObjectDefinitions(member.Value, document.Text, out var definitions))
+            {
+                var declaration = new HoconRawDeclaration(segments[0], false, false);
+                foreach (var definition in definitions)
+                {
+                    declaration.Entries.Add(
+                        CreateDeclarationEntry(ConvertDefinition(definition), evaluation)
+                    );
+                }
+
+                declaration.TrailingComments.AddRange(
+                    ResolveObjectTrailingComments(
+                        member.Value,
+                        document.Text,
+                        document,
+                        new PathResolutionState()
+                    )
+                );
+                declarations.Add(declaration);
+                continue;
+            }
+
+            if (
+                TryFoldArrayItems(
+                    member.Value,
+                    document.Text,
+                    out var items,
+                    out var trailingComments
+                )
+            )
+            {
+                var declaration = new HoconRawDeclaration(segments[0], true, false);
+                for (var i = 0; i < items.Count; i++)
+                {
+                    var item = items[i];
+                    var entry = new HoconRawDeclarationEntry(
+                        i.ToString(CultureInfo.InvariantCulture),
+                        item.Parts,
+                        item.LeadingComments,
+                        item.TrailingComment
+                    )
+                    {
+                        Unmaterialized = !IsMaterializedParts(item.Parts, evaluation),
+                    };
+                    declaration.Entries.Add(entry);
+                }
+
+                declaration.TrailingComments.AddRange(trailingComments);
+                declarations.Add(declaration);
+                continue;
+            }
+
+            return false;
         }
 
-        foreach (var part in entry.Parts)
+        return true;
+    }
+
+    private static HoconRawDeclarationEntry CreateDeclarationEntry(
+        HoconRawSourceEntry entry,
+        SourceEvaluation evaluation
+    ) =>
+        new(entry.Key, entry.Parts, entry.LeadingComments, entry.TrailingComment)
+        {
+            Unmaterialized = !IsMaterializedEntry(entry, evaluation),
+        };
+
+    private static bool IsMaterializedEntry(HoconRawSourceEntry entry, SourceEvaluation evaluation) =>
+        entry.Parts.Count == 0 || IsMaterializedParts(entry.Parts, evaluation);
+
+    private static bool IsMaterializedParts(
+        IReadOnlyList<HoconRawPart> parts,
+        SourceEvaluation evaluation
+    )
+    {
+        foreach (var part in parts)
         {
             if (part is not HoconRawExpressionPart expression)
             {
@@ -637,6 +792,78 @@ internal static class HoconSourceText
         HoconRawSourceEntry entry,
         HoconRoot? root
     ) => SourceEvaluation.EntryHasNullOptional(entry, root);
+
+    // Source entries whose declarations consist solely of optional
+    // substitutions may currently resolve to an empty value. They are pending
+    // declarations rather than invalid empty entries: the loader ignores them
+    // until a definition gives them source fields, and the writer keeps their
+    // text so future definitions still contribute.
+    public static HashSet<string> PendingOptionalEntryKeys(HoconDocument document)
+    {
+        var pending = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!TryReadDeclarations(document, new SourceEvaluation(document, null), out var declarations))
+        {
+            return pending;
+        }
+
+        var allOptional = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (var declaration in declarations)
+        {
+            foreach (var entry in declaration.Entries)
+            {
+                var optional = IsOptionalOnlyParts(entry.Parts);
+                allOptional[entry.Key] = allOptional.TryGetValue(entry.Key, out var previous)
+                    ? previous && optional
+                    : optional;
+            }
+        }
+
+        foreach (var pair in allOptional)
+        {
+            if (pair.Value)
+            {
+                pending.Add(pair.Key);
+            }
+        }
+
+        return pending;
+    }
+
+    public static bool IsOptionalOnlyParts(IReadOnlyList<HoconRawPart> parts)
+    {
+        if (parts.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var part in parts)
+        {
+            if (
+                part is not HoconRawExpressionPart expression
+                || expression.Node is null
+                || !IsOptionalOnlyNode(expression.Node, expression.SourceText)
+            )
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsOptionalOnlyNode(HoconValueNode node, string text)
+    {
+        switch (node)
+        {
+            case HoconScalarNode scalar:
+                return IsOptionalSubstitutionRaw(scalar.Raw(text));
+            case HoconConcatNode concat:
+                return concat.Parts.Count > 0
+                    && concat.Parts.All(part => IsOptionalOnlyNode(part, text));
+            default:
+                return false;
+        }
+    }
 
     // Independent syntax-level fingerprint of currently unmaterialized optional
     // source declarations. The write guard compares it before and after an edit
