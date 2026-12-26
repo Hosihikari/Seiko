@@ -1990,7 +1990,14 @@ public static class Urls
                 Query = string.Empty,
                 Fragment = string.Empty,
             };
-            return RedactHttpPath(builder.Uri.GetLeftPart(UriPartial.Path), null);
+            // Without markers every path token is conservatively treated as an
+            // independent address so embedded userinfo can never survive a
+            // marker-encoding fallback.
+            return RedactHttpPath(
+                builder.Uri.GetLeftPart(UriPartial.Path),
+                null,
+                stripUnmarkedTokens: true
+            );
         }
     }
 
@@ -2037,10 +2044,13 @@ public static class Urls
     )
     {
         var originalPath = original[span.Start..span.End];
-        var used = new HashSet<char>(original);
-        var markerByWhitespace = new Dictionary<char, char>();
+        // Only path characters can collide with markers; query/fragment bytes
+        // are discarded and must not consume the marker pool.
+        var used = new HashSet<char>(originalPath);
+        var markerByWhitespace = new Dictionary<char, string>();
         var encodings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var nextMarker = 0xE000;
+        var nextBmp = 0xE000;
+        var nextAstral = 0xF0000;
         for (var index = span.Start; index < span.End; index++)
         {
             var current = original[index];
@@ -2049,47 +2059,95 @@ public static class Urls
                 continue;
             }
 
-            char marker;
-            string escape;
-            while (true)
-            {
-                if (nextMarker > 0xF8FF)
-                {
-                    throw new UriFormatException("no whitespace marker available");
-                }
-
-                marker = (char)nextMarker++;
-                escape = Uri.EscapeDataString(marker.ToString());
-                if (
-                    !used.Contains(marker)
-                    && !originalPath.Contains(escape, StringComparison.OrdinalIgnoreCase)
-                )
-                {
-                    break;
-                }
-            }
-
-            used.Add(marker);
+            var marker = NextWhitespaceMarker(
+                originalPath,
+                used,
+                ref nextBmp,
+                ref nextAstral,
+                out var escape
+            );
             markerByWhitespace[current] = marker;
             encodings[escape] = Uri.EscapeDataString(current.ToString());
         }
 
-        var chars = original.ToCharArray();
+        var builder = new StringBuilder(original.Length);
+        builder.Append(original, 0, span.Start);
         for (var index = span.Start; index < span.End; index++)
         {
-            if (markerByWhitespace.TryGetValue(chars[index], out var marker))
+            if (markerByWhitespace.TryGetValue(original[index], out var marker))
             {
-                chars[index] = marker;
+                builder.Append(marker);
+            }
+            else
+            {
+                builder.Append(original[index]);
             }
         }
 
-        markedOriginal = new string(chars);
+        builder.Append(original, span.End, original.Length - span.End);
+        markedOriginal = builder.ToString();
         return encodings;
+    }
+
+    private static string NextWhitespaceMarker(
+        string originalPath,
+        HashSet<char> used,
+        ref int nextBmp,
+        ref int nextAstral,
+        out string escape
+    )
+    {
+        while (nextBmp <= 0xF8FF)
+        {
+            var candidate = (char)nextBmp++;
+            if (used.Contains(candidate))
+            {
+                continue;
+            }
+
+            var marker = candidate.ToString();
+            escape = Uri.EscapeDataString(marker);
+            if (
+                originalPath.Contains(escape, StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                continue;
+            }
+
+            used.Add(candidate);
+            return marker;
+        }
+
+        while (nextAstral <= 0xFFFFD)
+        {
+            var candidate = char.ConvertFromUtf32(nextAstral++);
+            var high = candidate[0];
+            var low = candidate[1];
+            if (used.Contains(high) || used.Contains(low))
+            {
+                continue;
+            }
+
+            escape = Uri.EscapeDataString(candidate);
+            if (
+                originalPath.Contains(escape, StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                continue;
+            }
+
+            used.Add(high);
+            used.Add(low);
+            return candidate;
+        }
+
+        throw new UriFormatException("no whitespace marker available");
     }
 
     private static string RedactHttpPath(
         string value,
-        IReadOnlyDictionary<string, string>? markerEncodings
+        IReadOnlyDictionary<string, string>? markerEncodings,
+        bool stripUnmarkedTokens = false
     )
     {
         var schemeSeparator = value.IndexOf("://", StringComparison.Ordinal);
@@ -2153,7 +2211,7 @@ public static class Urls
                 index++;
             }
 
-            var independent = pendingIndependent;
+            var independent = pendingIndependent || stripUnmarkedTokens;
             pendingIndependent = false;
             builder.Append(RedactPathDataToken(path[tokenStart..index], independent));
         }

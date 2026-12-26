@@ -4658,6 +4658,84 @@ public sealed class MirrorTests
         Assert.DoesNotContain("PASS", ToolText(result));
     }
 
+    private static (JsonNode Entry, string AuditText, JsonObject Result) RunSourceAddAudit(
+        string field,
+        string input
+    )
+    {
+        var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            defaultStore: fixture.StoreDirectory,
+            auditLog: audit
+        );
+        var arguments = new JsonObject
+        {
+            ["root"] = fixture.Root,
+            ["id"] = "bad",
+            ["index"] = "https://example.invalid/index.json",
+        };
+        if (field == "index")
+        {
+            arguments["index"] = input;
+        }
+        else
+        {
+            arguments[field] = new JsonArray(input);
+        }
+
+        var result = CallTool(server, "source_add", arguments);
+        var auditText = File.ReadAllText(audit);
+        var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        return (entry, auditText, result);
+    }
+
+    [Theory]
+    [InlineData("index")]
+    [InlineData("mirrors")]
+    [InlineData("tokenHosts")]
+    public void Mcp_ExhaustedPrivateUseQueryMarkersRedactEmbeddedCredentialsInArguments(
+        string field
+    )
+    {
+        var pad = string.Concat(Enumerable.Range(0xE000, 0x1900).Select(i => (char)i));
+        var input = "https://127.0.0.1/a https://user:PASS@localhost/q?pad=" + pad;
+        var (entry, _, _) = RunSourceAddAudit(field, input);
+
+        var audited = field == "index"
+            ? entry["arguments"]!["index"]!.GetValue<string>()
+            : entry["arguments"]![field]![0]!.GetValue<string>();
+        Assert.Equal("https://127.0.0.1/a%20https://localhost/q", audited);
+    }
+
+    [Theory]
+    [InlineData("index")]
+    [InlineData("mirrors")]
+    [InlineData("tokenHosts")]
+    public void Mcp_ExhaustedPrivateUseQueryMarkersRedactEmbeddedCredentialsInOutputs(
+        string field
+    )
+    {
+        var pad = string.Concat(Enumerable.Range(0xE000, 0x1900).Select(i => (char)i));
+        var input = "https://127.0.0.1/a https://user:PASS@localhost/q?pad=" + pad;
+        var (entry, auditText, result) = RunSourceAddAudit(field, input);
+
+        Assert.DoesNotContain("PASS", auditText);
+        Assert.DoesNotContain("user:PASS", auditText);
+        AssertJsonNoSubstringUnless(
+            entry,
+            "https://127.0.0.1/a%20https://localhost/q",
+            "PASS",
+            "user:PASS"
+        );
+        var toolText = ToolText(result);
+        Assert.DoesNotContain("PASS", toolText);
+        Assert.DoesNotContain("user:PASS", toolText);
+    }
+
     [Theory]
     [InlineData(
         "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",

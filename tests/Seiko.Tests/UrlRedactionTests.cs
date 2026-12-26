@@ -1640,4 +1640,32 @@ public sealed class UrlRedactionTests
             Urls.RedactAddress("C:/user:PASS@127.0.0.1/q?key=SECRET")
         );
     }
+
+    [Fact]
+    public void Redaction_ExhaustedPrivateUseQueryMarkersStillStripEmbeddedHttpUserInfo()
+    {
+        var pad = string.Concat(Enumerable.Range(0xE000, 0x1900).Select(i => (char)i));
+        var input = "https://127.0.0.1/a https://user:PASS@localhost/q?pad=" + pad;
+        const string expected = "https://127.0.0.1/a%20https://localhost/q";
+
+        Assert.Equal(expected, Urls.RedactAddress(input));
+        Assert.Equal(expected, Urls.RedactUrlAddress(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+        Assert.DoesNotContain("PASS", Urls.RedactText(input));
+    }
+
+    [Fact]
+    public void Redaction_PrivateUsePathCharactersUseFallbackMarkersWithoutLeakingUserInfo()
+    {
+        var pathPad = string.Concat(Enumerable.Range(0xE000, 0x1900).Select(i => (char)i));
+        var input = "https://127.0.0.1/" + pathPad + " https://user:PASS@localhost/q";
+
+        var structured = Urls.RedactUrlAddress(input);
+
+        Assert.DoesNotContain("PASS", structured);
+        Assert.Contains("https://localhost/q", structured);
+        Assert.DoesNotContain("PASS", Urls.RedactValue(input));
+        Assert.DoesNotContain("PASS", Urls.RedactText(input));
+    }
+
 }
