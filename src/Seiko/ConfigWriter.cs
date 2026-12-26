@@ -785,11 +785,48 @@ public static class ConfigWriter
                 )
             )
             {
-                return member.Key.Start;
+                return BlockContainsLeadingComments(blockLines, member.LeadingComments)
+                    ? DeclarationStart(text, member)
+                    : member.Key.Start;
             }
         }
 
         return DeclarationStart(text, member);
+    }
+
+    private static bool BlockContainsLeadingComments(
+        IReadOnlyList<string> blockLines,
+        IReadOnlyList<string> leadingComments
+    )
+    {
+        var line = 0;
+        foreach (var comment in leadingComments)
+        {
+            var expected = comment.Trim();
+            var found = false;
+            for (; line < blockLines.Count; line++)
+            {
+                if (
+                    string.Equals(
+                        blockLines[line].Trim(),
+                        expected,
+                        StringComparison.Ordinal
+                    )
+                )
+                {
+                    line++;
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static string NormalizeNewlines(string text) =>

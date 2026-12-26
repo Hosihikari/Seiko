@@ -1781,4 +1781,46 @@ public sealed class SourceExpressionRegressionTests
         );
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void SourceEdits_PreserveLeadingCommentWhenDottedSourcesRenderAsObject(
+        bool crlf,
+        bool bom
+    )
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var newline = crlf ? "\r\n" : "\n";
+        var text =
+            "schemaVersion=2"
+            + newline
+            + "# note"
+            + newline
+            + "sources.a={id=x,index=x},sources.b={id=y,index=y},Sources.c={id=z,index=z}";
+        File.WriteAllText(
+            path,
+            text,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: bom)
+        );
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+        var addedText = File.ReadAllText(path);
+        Assert.Equal(1, addedText.Split("# note").Length - 1);
+        Assert.Equal(
+            ["x", "y", "z", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id)
+        );
+
+        client.SourceRemove(fixture.Root, "y");
+        var removedText = File.ReadAllText(path);
+        Assert.Equal(1, removedText.Split("# note").Length - 1);
+        Assert.Equal(
+            ["x", "z", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id)
+        );
+    }
 }
