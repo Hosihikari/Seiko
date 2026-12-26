@@ -8420,16 +8420,10 @@ public sealed class MirrorTests
         }
         finally
         {
+            Directory.Delete(Path.GetDirectoryName(firstResolved)!, true);
+            Directory.Delete(Path.GetDirectoryName(secondResolved)!, true);
             Directory.Delete(
-                Path.Combine(Directory.GetCurrentDirectory(), firstDirectory + "@v1"),
-                true
-            );
-            Directory.Delete(
-                Path.Combine(Directory.GetCurrentDirectory(), secondDirectory + "@v1"),
-                true
-            );
-            Directory.Delete(
-                Path.Combine(Directory.GetCurrentDirectory(), hashDirectory + "@v1"),
+                Path.GetDirectoryName(Path.GetDirectoryName(hashResolved)!)!,
                 true
             );
         }
