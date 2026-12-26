@@ -1174,6 +1174,32 @@ internal static class HoconSourceText
     public static bool IsPureOptionalSubstitution(string expression) =>
         IsOptionalSubstitutionRaw(expression);
 
+    public static bool HasTopLevelOptionalSubstitution(string expression)
+    {
+        const string prefix = "sources = ";
+        var synthetic = prefix + expression;
+        HoconDocument document;
+        try
+        {
+            document = HoconText.ParseDocument(synthetic);
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            return false;
+        }
+
+        return document.Members.Count == 1
+            && HasTopLevelOptionalNode(document.Members[0].Value, synthetic);
+    }
+
+    private static bool HasTopLevelOptionalNode(HoconValueNode node, string text) =>
+        node switch
+        {
+            HoconScalarNode scalar => IsOptionalSubstitutionRaw(scalar.Raw(text)),
+            HoconConcatNode concat => concat.Parts.Any(part => HasTopLevelOptionalNode(part, text)),
+            _ => false,
+        };
+
     public static bool TryGetWholeSubstitution(string expression, out string rawSubstitution)
     {
         rawSubstitution = "";

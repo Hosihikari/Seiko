@@ -580,7 +580,7 @@ public static class ConfigWriter
 
         if (text[lineStart..start].Trim().Length == 0 && text[end..lineEnd].Trim().Length == 0)
         {
-            if (end == lineEnd && lineEnd == text.Length && lineStart > 0)
+            if (lineStart > 0)
             {
                 var cut = lineStart - 1;
                 if (cut > 0 && text[cut] == '\n' && text[cut - 1] == '\r')
@@ -588,11 +588,34 @@ public static class ConfigWriter
                     cut--;
                 }
 
-                return (cut, text.Length, "");
+                var contentEnd = lineEnd;
+                if (
+                    contentEnd < text.Length
+                    && contentEnd > cut
+                    && text[contentEnd] == '\n'
+                    && text[contentEnd - 1] == '\r'
+                )
+                {
+                    contentEnd--;
+                }
+
+                return (cut, contentEnd, "");
             }
 
             start = lineStart;
             end = lineEnd < text.Length ? lineEnd + 1 : lineEnd;
+            return (start, end, "");
+        }
+
+        var before = start - 1;
+        while (before >= 0 && text[before] is ' ' or '\t')
+        {
+            before--;
+        }
+
+        if (before >= 0 && text[before] == ',')
+        {
+            start = before;
             return (start, end, "");
         }
 
@@ -606,17 +629,6 @@ public static class ConfigWriter
         {
             end = after + 1;
             return (start, end, "");
-        }
-
-        var before = start - 1;
-        while (before >= 0 && text[before] is ' ' or '\t')
-        {
-            before--;
-        }
-
-        if (before >= 0 && text[before] == ',')
-        {
-            start = before;
         }
 
         return (start, end, "");
@@ -1237,6 +1249,14 @@ public static class ConfigWriter
 
         if (objectShape)
         {
+            if (HoconSourceText.HasTopLevelOptionalSubstitution(expression))
+            {
+                throw UnsafeLayout(
+                    "sources",
+                    "whole optional source expression cannot accept new sources safely"
+                );
+            }
+
             var used = new HashSet<string>(
                 rawMap.WholeObjectKeys,
                 StringComparer.OrdinalIgnoreCase
@@ -1635,6 +1655,23 @@ public static class ConfigWriter
             if (targetIndex < 0)
             {
                 targetIndex = declarations.Count - 1;
+            }
+
+            if (
+                targetIndex >= 0
+                && declarations[targetIndex].IsExpression
+                && declarations.Any(declaration =>
+                    declaration.IsExpression
+                    && HoconSourceText.HasTopLevelOptionalSubstitution(
+                        declaration.ExpressionText!
+                    )
+                )
+            )
+            {
+                throw UnsafeLayout(
+                    "sources",
+                    "source expression declaration cannot accept new sources safely"
+                );
             }
         }
 

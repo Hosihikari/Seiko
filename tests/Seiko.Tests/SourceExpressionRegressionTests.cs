@@ -1569,4 +1569,111 @@ public sealed class SourceExpressionRegressionTests
         Assert.Equal(0xBF, bytes[2]);
         Assert.Equal(["x", "added"], client.ListSources(fixture.Root).Select(source => source.Id));
     }
+
+    [Fact]
+    public void SourceAdd_RejectsAddingToUnresolvedWholeOptionalExpressionDeclaration()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            base = {
+              a = { id=x, index=x }
+              future = ${?future}
+            }
+            sources = ${base}
+            Sources = ${?later}
+            """
+        );
+        var before = File.ReadAllBytes(path);
+        var client = new SeikoClient();
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.SourceAdd(fixture.Root, "prod", "http://127.0.0.1/y")
+        );
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("cannot safely edit sources", error.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+        Assert.Equal(["x"], client.ListSources(fixture.Root).Select(source => source.Id));
+    }
+
+    [Fact]
+    public void SourceAdd_RejectsSingleUnresolvedWholeOptionalExpression()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            base = {
+              a = { id=x, index=x }
+            }
+            sources = ${?later}
+            """
+        );
+        var before = File.ReadAllBytes(path);
+        var client = new SeikoClient();
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.SourceAdd(fixture.Root, "prod", "http://127.0.0.1/y")
+        );
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("cannot safely edit sources", error.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void SourceEdits_PreserveInlineDottedDeclarationsWithoutTrailingNewline(
+        bool crlf,
+        bool threeContainers
+    )
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var newline = crlf ? "\r\n" : "\n";
+        var declarations = threeContainers
+            ? "sources.a=${?future},sources.b={id=y,index=y},Sources.a=${?later},SOURCES.c={id=x,index=x}"
+            : "sources.a=${?future},sources.b={id=y,index=y},sources.c={id=x,index=x},Sources.a=${?later}";
+        var text =
+            "schemaVersion=2"
+            + newline
+            + "# note"
+            + newline
+            + declarations;
+        File.WriteAllText(path, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+        var addedText = File.ReadAllText(path);
+        Assert.False(addedText.EndsWith('\n'));
+        Assert.False(addedText.EndsWith('\r'));
+        Assert.False(addedText.EndsWith(','));
+        Assert.Equal(1, addedText.Split("# note").Length - 1);
+        Assert.Equal(
+            ["y", "x", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id)
+        );
+
+        client.SourceRemove(fixture.Root, "y");
+        var removedText = File.ReadAllText(path);
+        Assert.False(removedText.EndsWith('\n'));
+        Assert.False(removedText.EndsWith('\r'));
+        Assert.False(removedText.EndsWith(','));
+        Assert.Equal(1, removedText.Split("# note").Length - 1);
+        Assert.Equal(
+            ["x", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id)
+        );
+        var bytes = File.ReadAllBytes(path);
+        Assert.Equal(0xEF, bytes[0]);
+        Assert.Equal(0xBB, bytes[1]);
+        Assert.Equal(0xBF, bytes[2]);
+    }
 }
