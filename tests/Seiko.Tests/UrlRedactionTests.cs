@@ -1257,6 +1257,72 @@ public sealed class UrlRedactionTests
 
     [Theory]
     [InlineData(
+        "error https://127.0.0.1/a?x=abc done SECRET@account",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc failed SECRET@account",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc timeout KEY=SECRET@account",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc failed (SECRET@account)",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc done SECRET@x/a",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc error SECRET@",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc failed @alice",
+        "error https://127.0.0.1/a failed @alice"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a#x=abc done SECRET@account",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a#x=abc failed SECRET@account",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a#x=abc timeout KEY=SECRET@account",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a#x=abc failed (SECRET@account)",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a#x=abc done SECRET@x/a",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a#x=abc error SECRET@",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a#x=abc failed @alice",
+        "error https://127.0.0.1/a failed @alice"
+    )]
+    public void RedactText_FragmentTailValidatesStructuredSuffixWords(
+        string input,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Theory]
+    [InlineData(
         "error https://127.0.0.1/a?x=abc SECRET failed",
         "error https://127.0.0.1/a failed"
     )]

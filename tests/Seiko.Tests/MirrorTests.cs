@@ -8068,6 +8068,35 @@ public sealed class MirrorTests
             return Task.FromResult(_respond(request.RequestUri!));
         }
     }
+    [Theory]
+    [InlineData("done SECRET@account", false)]
+    [InlineData("failed SECRET@account", false)]
+    [InlineData("timeout KEY=SECRET@account", false)]
+    [InlineData("failed (SECRET@account)", false)]
+    [InlineData("done SECRET@x/a", false)]
+    [InlineData("error SECRET@", false)]
+    [InlineData("failed @alice", true)]
+    public void Mcp_AuditValidatesStructuredSuffixWordsInSourceRemove(string tail, bool preserved)
+    {
+        var suffix = preserved ? " " + tail : "";
+        var expected = "error https://127.0.0.1/a" + suffix;
+        foreach (var marker in new[] { "?x=abc ", "#x=abc " })
+        {
+            var (entry, auditText) = RunSourceRemoveAudit(
+                $"error https://127.0.0.1/a{marker}{tail}"
+            );
+
+            Assert.Equal(expected, entry["arguments"]!["id"]!.GetValue<string>());
+            Assert.Equal(
+                $"source '{expected}' not found",
+                entry["result"]!.GetValue<string>()
+            );
+            Assert.DoesNotContain("account", auditText);
+            Assert.DoesNotContain("KEY=", auditText);
+            Assert.DoesNotContain("x=abc", auditText);
+        }
+    }
+
     [Fact]
     public void SourceListAndStatus_ExhaustedPrivateUsePathMarkersPreserveLegalPathData()
     {

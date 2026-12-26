@@ -1024,17 +1024,100 @@ public static class Urls
 
         for (var index = 1; index < count; index++)
         {
-            var word = words[index];
-            if (
-                !word.Contains('@', StringComparison.Ordinal)
-                && !TokenStartsHttp(word, 0, word.Length)
-            )
+            if (!IsStructuredDiagnosticSuffixWord(words[index]))
             {
                 return false;
             }
         }
 
         return true;
+    }
+
+    private static bool IsStructuredDiagnosticSuffixWord(string word)
+    {
+        if (TokenStartsHttp(word, 0, word.Length))
+        {
+            return true;
+        }
+
+        var lead = 0;
+        while (lead < word.Length && word[lead] is '(' or '[' or '{' or '\'' or '"')
+        {
+            lead++;
+        }
+
+        var end = word.Length;
+        while (
+            end > lead
+            && word[end - 1] is ')' or ']' or '}' or '\'' or '"' or ',' or ';' or '!' or '?' or '.'
+        )
+        {
+            end--;
+        }
+
+        if (end <= lead)
+        {
+            return false;
+        }
+
+        var core = word[lead..end];
+        var at = core.IndexOf('@');
+        if (at < 0 || core.IndexOf('@', at + 1) >= 0)
+        {
+            return false;
+        }
+
+        var left = core[..at];
+        var right = core[(at + 1)..];
+        if (right.Length == 0)
+        {
+            return false;
+        }
+
+        // Mentions (`@alice`, `@team/pkg`) carry no local part.
+        if (left.Length == 0)
+        {
+            return true;
+        }
+
+        if (
+            left.ContainsAny('=', '?', '#')
+            || right.ContainsAny('=', '?', '#')
+        )
+        {
+            return false;
+        }
+
+        // Credential-shaped addresses are redacted by the prose pass; they
+        // are recognized here so their diagnostic tail is not swallowed.
+        if (left.Contains(':', StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var slash = right.IndexOfAny(['/', '\\']);
+        var host = slash < 0 ? right : right[..slash];
+        if (host.Length == 0 || host.IndexOf('.') < 0)
+        {
+            return false;
+        }
+
+        // All-uppercase tokens without a password are ambiguous synthetic
+        // markers; ordinary package versions and email local parts keep a
+        // lowercase letter.
+        if (!host.Any(char.IsAsciiLetterLower) && !host.Any(char.IsAsciiDigit))
+        {
+            return false;
+        }
+
+        if (!left.Any(char.IsAsciiLetterLower))
+        {
+            return false;
+        }
+
+        var versionLike = host.Any(char.IsAsciiDigit);
+        var emailLike = host.Any(char.IsAsciiLetter);
+        return versionLike || emailLike;
     }
 
     private static bool IsSingleDiagnosticWord(string word)
