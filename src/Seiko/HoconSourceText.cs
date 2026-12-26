@@ -1202,22 +1202,29 @@ internal static class HoconSourceText
             document.Members[0].Value,
             synthetic,
             sourceDocument,
-            new HashSet<string>(StringComparer.Ordinal)
+            new OptionalDependencyState()
         );
+    }
+
+    private sealed class OptionalDependencyState
+    {
+        public HashSet<string> Active { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, (bool Found, bool DependsOnOptional)> Completed { get; } =
+            new(StringComparer.Ordinal);
     }
 
     private static bool DependsOnTopLevelOptional(
         HoconValueNode node,
         string text,
         HoconDocument? sourceDocument,
-        HashSet<string> active
+        OptionalDependencyState state
     )
     {
         switch (node)
         {
             case HoconConcatNode concat:
                 return concat.Parts.Any(part =>
-                    DependsOnTopLevelOptional(part, text, sourceDocument, active)
+                    DependsOnTopLevelOptional(part, text, sourceDocument, state)
                 );
             case HoconScalarNode scalar:
                 var raw = scalar.Raw(text).Trim();
@@ -1236,56 +1243,74 @@ internal static class HoconSourceText
                     return true;
                 }
 
-                var key = string.Join('\u001e', segments);
-                if (!active.Add(key))
-                {
-                    return true;
-                }
-
-                try
-                {
-                    var found = TryFindTopLevelOptionalDependency(
-                        sourceDocument,
-                        sourceDocument.Members,
-                        segments,
-                        0,
-                        active,
-                        out var dependsOnOptional
-                    );
-                    return !found || dependsOnOptional;
-                }
-                finally
-                {
-                    active.Remove(key);
-                }
+                var (found, dependsOnOptional) = ResolvePathDependency(
+                    sourceDocument,
+                    segments,
+                    state
+                );
+                return !found || dependsOnOptional;
             case HoconObjectNode:
                 // Optional values nested under fixed object keys stay confined
                 // to those keys when a new top-level source key is appended.
                 return false;
             case HoconArrayNode array:
                 return array.Items.Any(item =>
-                    DependsOnTopLevelOptional(
-                        item.Value,
-                        text,
-                        sourceDocument,
-                        active
-                    )
+                    DependsOnTopLevelOptional(item.Value, text, sourceDocument, state)
                 );
             default:
                 return true;
         }
     }
 
-    private static bool TryFindTopLevelOptionalDependency(
+    private static (bool Found, bool DependsOnOptional) ResolvePathDependency(
+        HoconDocument sourceDocument,
+        IReadOnlyList<string> path,
+        OptionalDependencyState state
+    )
+    {
+        if (path.Count == 0)
+        {
+            return (false, false);
+        }
+
+        var key = string.Join('\u001e', path);
+        if (state.Active.Contains(key))
+        {
+            return (true, true);
+        }
+
+        if (state.Completed.TryGetValue(key, out var completed))
+        {
+            return completed;
+        }
+
+        state.Active.Add(key);
+        try
+        {
+            var result = FindPathDependency(
+                sourceDocument,
+                sourceDocument.Members,
+                path,
+                0,
+                state
+            );
+            state.Completed[key] = result;
+            return result;
+        }
+        finally
+        {
+            state.Active.Remove(key);
+        }
+    }
+
+    private static (bool Found, bool DependsOnOptional) FindPathDependency(
         HoconDocument sourceDocument,
         IReadOnlyList<HoconMember> members,
         IReadOnlyList<string> path,
         int offset,
-        HashSet<string> active,
-        out bool dependsOnOptional
+        OptionalDependencyState state
     )
     {
-        dependsOnOptional = false;
         var found = false;
         foreach (var member in members)
         {
@@ -1325,41 +1350,107 @@ internal static class HoconSourceText
                         member.Value,
                         sourceDocument.Text,
                         sourceDocument,
-                        active
+                        state
                     )
                 )
                 {
-                    dependsOnOptional = true;
-                    return true;
+                    return (true, true);
                 }
 
                 continue;
             }
 
-            if (member.Value is HoconObjectNode obj)
+            var nested = NodeDependsOnOptionalForPath(
+                sourceDocument,
+                member.Value,
+                sourceDocument.Text,
+                path,
+                nextOffset,
+                state
+            );
+            if (nested.Found)
             {
-                if (
-                    TryFindTopLevelOptionalDependency(
-                        sourceDocument,
-                        obj.Members,
-                        path,
-                        nextOffset,
-                        active,
-                        out var nested
-                    )
-                )
+                found = true;
+                if (nested.DependsOnOptional)
                 {
-                    found = true;
-                    if (nested)
-                    {
-                        dependsOnOptional = true;
-                        return true;
-                    }
+                    return (true, true);
                 }
             }
         }
 
-        return found;
+        return (found, false);
+    }
+
+    private static (bool Found, bool DependsOnOptional) NodeDependsOnOptionalForPath(
+        HoconDocument sourceDocument,
+        HoconValueNode node,
+        string text,
+        IReadOnlyList<string> path,
+        int offset,
+        OptionalDependencyState state
+    )
+    {
+        switch (node)
+        {
+            case HoconObjectNode obj:
+                return FindPathDependency(
+                    sourceDocument,
+                    obj.Members,
+                    path,
+                    offset,
+                    state
+                );
+            case HoconConcatNode concat:
+            {
+                var found = false;
+                foreach (var part in concat.Parts)
+                {
+                    var nested = NodeDependsOnOptionalForPath(
+                        sourceDocument,
+                        part,
+                        text,
+                        path,
+                        offset,
+                        state
+                    );
+                    if (nested.Found)
+                    {
+                        found = true;
+                        if (nested.DependsOnOptional)
+                        {
+                            return (true, true);
+                        }
+                    }
+                }
+
+                return (found, false);
+            }
+            case HoconScalarNode scalar:
+            {
+                var raw = scalar.Raw(text).Trim();
+                if (IsOptionalSubstitutionRaw(raw))
+                {
+                    return (true, true);
+                }
+
+                if (!TryResolveSimpleSubstitution(raw, out var segments))
+                {
+                    return (false, false);
+                }
+
+                var target = new List<string>(segments.Count + path.Count - offset);
+                target.AddRange(segments);
+                for (var index = offset; index < path.Count; index++)
+                {
+                    target.Add(path[index]);
+                }
+
+                var resolved = ResolvePathDependency(sourceDocument, target, state);
+                return resolved.Found ? resolved : (true, true);
+            }
+            default:
+                return (false, false);
+        }
     }
 
     public static bool TryGetWholeSubstitution(string expression, out string rawSubstitution)

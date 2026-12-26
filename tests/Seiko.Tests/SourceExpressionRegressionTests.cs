@@ -1823,4 +1823,108 @@ public sealed class SourceExpressionRegressionTests
             client.ListSources(fixture.Root).Select(source => source.Id)
         );
     }
+
+    public static IEnumerable<object[]> ParentOptionalContributionConfigs()
+    {
+        yield return
+        [
+            "parent reference",
+            """
+            schemaVersion = 2
+
+            defaults = {
+              map = ${?later} {
+                a = { id=x, index=x }
+              }
+            }
+
+            defs = ${defaults}
+            defs.map = {
+              b = { id=y, index=y }
+            }
+
+            sources = ${defs.map}
+            """,
+            new[] { "x", "y" },
+        ];
+        yield return
+        [
+            "parent object concat",
+            """
+            schemaVersion = 2
+
+            defs = {
+              map = ${?later} {a={id=x,index=x}}
+            } {
+              map = {b={id=y,index=y}}
+            }
+
+            defs.map = {c={id=i,index=i}}
+            sources = ${defs.map}
+            """,
+            new[] { "x", "y", "i" },
+        ];
+        yield return
+        [
+            "referenced parent concat",
+            """
+            schemaVersion = 2
+
+            defaults = {
+              map = ${?later} {a={id=x,index=x}}
+            }
+
+            defs = ${defaults} {
+              map = {b={id=y,index=y}}
+            }
+
+            defs.map = {c={id=i,index=i}}
+            sources = ${defs.map}
+            """,
+            new[] { "x", "y", "i" },
+        ];
+    }
+
+    [Theory]
+    [MemberData(nameof(ParentOptionalContributionConfigs))]
+    public void SourceAdd_RejectsParentReferenceAndDottedOptionalContribution(
+        string layout,
+        string config,
+        string[] expectedIds
+    )
+    {
+        _ = layout;
+        using var fixture = new Fixture();
+        var path = WriteConfig(fixture, config);
+        var before = File.ReadAllBytes(path);
+        var client = new SeikoClient();
+        Assert.Equal(expectedIds, client.ListSources(fixture.Root).Select(source => source.Id));
+
+        AssertRejectedAtomically(
+            fixture,
+            path,
+            before,
+            () => client.SourceAdd(fixture.Root, "prod", "http://127.0.0.1/y")
+        );
+
+        File.AppendAllText(
+            path,
+            """
+
+            later = {
+              prod = {
+                id = z
+                index = "http://127.0.0.1/z"
+                mirrors = ["https://127.0.0.1/m"]
+              }
+            }
+            """
+        );
+        var reloaded = client.ListSources(fixture.Root);
+        Assert.Equal([.. expectedIds, "z"], reloaded.Select(source => source.Id));
+        Assert.Equal(
+            ["https://127.0.0.1/m"],
+            reloaded.Single(source => source.Id == "z").Mirrors
+        );
+    }
 }
