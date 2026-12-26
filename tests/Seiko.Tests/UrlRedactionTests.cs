@@ -1241,7 +1241,53 @@ public sealed class UrlRedactionTests
         "error https://127.0.0.1/a?x=abc bad gateway",
         "error https://127.0.0.1/a bad gateway"
     )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc bad certificate chain",
+        "error https://127.0.0.1/a bad certificate chain"
+    )]
     public void RedactText_QueryTailPreservesMultiWordDiagnostics(string input, string expected)
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Theory]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc SECRET failed",
+        "error https://127.0.0.1/a failed"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc SECRET error",
+        "error https://127.0.0.1/a error"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc SECRET timeout",
+        "error https://127.0.0.1/a timeout"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc SECRET expired",
+        "error https://127.0.0.1/a expired"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc ABC123_X-7 denied",
+        "error https://127.0.0.1/a denied"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc SeCrEt error",
+        "error https://127.0.0.1/a error"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc TOKEN secret lost",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a#x=abc SECRET failed",
+        "error https://127.0.0.1/a failed"
+    )]
+    public void RedactText_QueryTailRequiresDiagnosticVocabularyBeforeFailureSuffix(
+        string input,
+        string expected
+    )
     {
         Assert.Equal(expected, Urls.RedactText(input));
         Assert.Equal(expected, Urls.RedactValue(input));

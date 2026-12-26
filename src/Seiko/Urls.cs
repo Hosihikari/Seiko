@@ -914,8 +914,8 @@ public static class Urls
         }
 
         if (
-            IsFailureOutcome(CleanDiagnosticWord(words[count - 1]))
-            && AllWordsAreOrdinary(words, 0, count)
+            count <= 4
+            && AllWordsAreDiagnosticTerms(words, 0, count)
         )
         {
             return true;
@@ -923,6 +923,74 @@ public static class Urls
 
         return false;
     }
+
+    private static readonly HashSet<string> DiagnosticTerms = new(StringComparer.Ordinal)
+    {
+        "access",
+        "bad",
+        "broken",
+        "busy",
+        "canceled",
+        "cancelled",
+        "certificate",
+        "chain",
+        "closed",
+        "complete",
+        "completed",
+        "connection",
+        "denied",
+        "disk",
+        "dns",
+        "done",
+        "down",
+        "error",
+        "exceeded",
+        "expired",
+        "fail",
+        "failed",
+        "failure",
+        "file",
+        "found",
+        "gateway",
+        "handshake",
+        "host",
+        "http",
+        "https",
+        "invalid",
+        "lookup",
+        "lost",
+        "missing",
+        "network",
+        "not",
+        "now",
+        "open",
+        "out",
+        "peer",
+        "permission",
+        "pipe",
+        "query",
+        "quota",
+        "read",
+        "refused",
+        "request",
+        "resolution",
+        "response",
+        "retry",
+        "signature",
+        "ssl",
+        "status",
+        "succeeded",
+        "success",
+        "timeout",
+        "timed",
+        "tls",
+        "to",
+        "unavailable",
+        "unreachable",
+        "verification",
+        "verify",
+        "write",
+    };
 
     private static bool IsDiagnosticWithStructuredSuffix(string[] words, int count)
     {
@@ -1004,34 +1072,11 @@ public static class Urls
         return false;
     }
 
-    private static bool AllWordsAreOrdinary(string[] words, int start, int count)
+    private static bool AllWordsAreDiagnosticTerms(string[] words, int start, int count)
     {
         for (var index = start; index < count; index++)
         {
-            if (!IsOrdinaryWord(words[index]))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool IsOrdinaryWord(string raw)
-    {
-        var word = TrimDiagnosticWord(raw);
-        if (word.Length == 0)
-        {
-            return false;
-        }
-
-        foreach (var current in word)
-        {
-            if (
-                !char.IsAsciiLetter(current)
-                && !char.IsAsciiDigit(current)
-                && current is not ('-' or '_')
-            )
+            if (!DiagnosticTerms.Contains(CleanDiagnosticWord(words[index])))
             {
                 return false;
             }

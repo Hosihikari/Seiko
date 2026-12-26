@@ -4323,7 +4323,62 @@ public sealed class MirrorTests
                 "error https://127.0.0.1/a?x=abc failed to open",
                 "error https://127.0.0.1/a failed to open"
             },
+            {
+                "error https://127.0.0.1/a?x=abc bad certificate chain",
+                "error https://127.0.0.1/a bad certificate chain"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc disk quota exceeded",
+                "error https://127.0.0.1/a disk quota exceeded"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc SECRET failed",
+                "error https://127.0.0.1/a failed"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc SECRET error",
+                "error https://127.0.0.1/a error"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc SECRET timeout",
+                "error https://127.0.0.1/a timeout"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc SECRET expired",
+                "error https://127.0.0.1/a expired"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc ABC123_X-7 denied",
+                "error https://127.0.0.1/a denied"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc SeCrEt error",
+                "error https://127.0.0.1/a error"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc TOKEN secret lost",
+                "error https://127.0.0.1/a"
+            },
+            {
+                "error https://127.0.0.1/a#x=abc SECRET failed",
+                "error https://127.0.0.1/a failed"
+            },
         };
+
+    private static readonly string[] SourceRemoveForbiddenTokens =
+    [
+        "PASS",
+        "WORD",
+        "FIRST",
+        "SECRETTAIL",
+        "sig=SEC",
+        "SECRET",
+        "moreSecret",
+        "secret",
+        "ABC123_X-7",
+        "SeCrEt",
+        "TOKEN",
+    ];
 
     [Theory]
     [MemberData(nameof(SourceRemoveIdFreeTextCases))]
@@ -4378,18 +4433,7 @@ public sealed class MirrorTests
 
         var resultText = entry["result"]!.GetValue<string>();
         Assert.Contains("not found", resultText);
-        AssertNoSubstringUnless(
-            resultText,
-            expected,
-            "PASS",
-            "WORD",
-            "FIRST",
-            "SECRETTAIL",
-            "sig=SEC",
-            "SECRET",
-            "moreSecret",
-            "secret"
-        );
+        AssertNoSubstringUnless(resultText, expected, SourceRemoveForbiddenTokens);
     }
 
     private static (JsonNode Entry, string AuditText) RunSourceRemoveAudit(string id)
