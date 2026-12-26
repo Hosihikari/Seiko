@@ -5016,6 +5016,26 @@ public sealed class MirrorTests
         );
     }
 
+    [Theory]
+    [InlineData("{0}: unexpected {0}")]
+    [InlineData("{0}: {0} failed")]
+    [InlineData("{0}: prefix {0} suffix")]
+    public void AssertJsonNoSubstringUnless_RejectsSurroundedSecondExpected(string template)
+    {
+        var method = typeof(MirrorTests).GetMethod(
+            "AssertJsonNoSubstringUnless",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static
+        )!;
+        const string expected = "https://127.0.0.1/pkg/PASS/index.json";
+        var text = string.Format(System.Globalization.CultureInfo.InvariantCulture, template, expected);
+
+        var error = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+            method.Invoke(null, [JsonValue.Create(text), expected, new[] { "PASS" }])
+        );
+
+        Assert.Contains("PASS", error.InnerException!.Message);
+    }
+
     [Fact]
     public void AssertJsonNoSubstringUnless_VisitsKeysArraysAndNestedStrings()
     {
@@ -5931,10 +5951,27 @@ public sealed class MirrorTests
         string output,
         string expected,
         params string[] values
+    ) => AssertNoSubstringUnlessOccurrences(output, expected, 1, values);
+
+    private static void AssertNoSubstringUnlessOccurrences(
+        string output,
+        string expected,
+        int allowedExpectedOccurrences,
+        params string[] values
     )
     {
-        var index = output.IndexOf(expected, StringComparison.Ordinal);
-        var residual = index < 0 ? output : output.Remove(index, expected.Length);
+        var residual = output;
+        for (var count = 0; count < allowedExpectedOccurrences; count++)
+        {
+            var index = residual.IndexOf(expected, StringComparison.Ordinal);
+            if (index < 0)
+            {
+                break;
+            }
+
+            residual = residual.Remove(index, expected.Length);
+        }
+
         foreach (var value in values)
         {
             Assert.DoesNotContain(value, residual);
@@ -5945,6 +5982,13 @@ public sealed class MirrorTests
         JsonNode? node,
         string expected,
         params string[] values
+    ) => AssertJsonNoSubstringUnlessOccurrences(node, expected, 1, values);
+
+    private static void AssertJsonNoSubstringUnlessOccurrences(
+        JsonNode? node,
+        string expected,
+        int allowedExpectedOccurrences,
+        params string[] values
     )
     {
         switch (node)
@@ -5952,37 +5996,38 @@ public sealed class MirrorTests
             case JsonObject obj:
                 foreach (var pair in obj)
                 {
-                    AssertNoSubstringUnless(pair.Key, expected, values);
-                    AssertJsonNoSubstringUnless(pair.Value, expected, values);
+                    AssertNoSubstringUnlessOccurrences(
+                        pair.Key,
+                        expected,
+                        allowedExpectedOccurrences,
+                        values
+                    );
+                    AssertJsonNoSubstringUnlessOccurrences(
+                        pair.Value,
+                        expected,
+                        allowedExpectedOccurrences,
+                        values
+                    );
                 }
                 break;
             case JsonArray array:
                 foreach (var item in array)
                 {
-                    AssertJsonNoSubstringUnless(item, expected, values);
+                    AssertJsonNoSubstringUnlessOccurrences(
+                        item,
+                        expected,
+                        allowedExpectedOccurrences,
+                        values
+                    );
                 }
                 break;
             case JsonValue value when value.TryGetValue<string>(out var text):
-                if (text.StartsWith(expected + ": ", StringComparison.Ordinal))
-                {
-                    var remainder = text[(expected.Length + 2)..];
-                    if (string.Equals(remainder, expected, StringComparison.Ordinal))
-                    {
-                        foreach (var forbidden in values)
-                        {
-                            Assert.DoesNotContain(forbidden, remainder);
-                        }
-                    }
-                    else
-                    {
-                        AssertNoSubstringUnless(remainder, expected, values);
-                    }
-                }
-                else
-                {
-                    AssertNoSubstringUnless(text, expected, values);
-                }
-
+                AssertNoSubstringUnlessOccurrences(
+                    text,
+                    expected,
+                    allowedExpectedOccurrences,
+                    values
+                );
                 break;
         }
     }
@@ -7277,7 +7322,8 @@ public sealed class MirrorTests
             ["source", "status", "--root", fixture.Root, "--offline", "--json"],
             env
         );
-        AssertJsonNoSubstringUnless(JsonNode.Parse(json.Stdout), redacted, "PASS");
+        // The status problem names both the location and the missing index.
+        AssertJsonNoSubstringUnlessOccurrences(JsonNode.Parse(json.Stdout), redacted, 2, "PASS");
         Assert.DoesNotContain("key=SEC", json.Stdout);
         Assert.Equal(
             redacted,
