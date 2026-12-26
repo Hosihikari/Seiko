@@ -461,7 +461,7 @@ public sealed class SeikoMcpServer
                     // must not be mistaken for a local path in the audit log.
                     var childMode = pair.Key.ToLowerInvariant() switch
                     {
-                        "index" => RedactionMode.Address,
+                        "index" or "selected" or "url" => RedactionMode.Address,
                         "mirrors" or "tokenhosts" => RedactionMode.Url,
                         _ => mode,
                     };
