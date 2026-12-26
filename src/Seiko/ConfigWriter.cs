@@ -1622,14 +1622,7 @@ public static class ConfigWriter
             return false;
         }
 
-        var oldIdByRawKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var pair in rawById)
-        {
-            if (pair.Value is not null)
-            {
-                oldIdByRawKey[pair.Value.Key] = pair.Key;
-            }
-        }
+        var oldIdByRawKey = BuildOldIdByRawKey(rawById);
 
         var desiredById = sources.ToDictionary(source => source.Id, StringComparer.Ordinal);
         var expressionTextByIndex = new Dictionary<int, string>();
@@ -2001,6 +1994,22 @@ public static class ConfigWriter
         return entry;
     }
 
+    private static Dictionary<string, string> BuildOldIdByRawKey(
+        IReadOnlyDictionary<string, HoconRawSourceEntry?> rawById
+    )
+    {
+        var oldIdByRawKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in rawById)
+        {
+            if (pair.Value is not null)
+            {
+                oldIdByRawKey[pair.Value.Key] = pair.Key;
+            }
+        }
+
+        return oldIdByRawKey;
+    }
+
     private static string BuildArraySourcesBlock(
         IReadOnlyList<SourceConfig> sources,
         IReadOnlyDictionary<string, SourceConfig> oldById,
@@ -2011,19 +2020,24 @@ public static class ConfigWriter
     )
     {
         var desiredById = sources.ToDictionary(source => source.Id, StringComparer.Ordinal);
-        var oldIdByRawKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var pair in rawById)
-        {
-            if (pair.Value is not null)
-            {
-                oldIdByRawKey[pair.Value.Key] = pair.Key;
-            }
-        }
-
+        var oldIdByRawKey = BuildOldIdByRawKey(rawById);
         var tokens = new List<(SourceConfig? Source, HoconRawSourceEntry? Raw)>();
         var emitted = new HashSet<string>(StringComparer.Ordinal);
-        bool ContainsRaw(HoconRawSourceEntry entry) =>
-            tokens.Any(token => ReferenceEquals(token.Raw, entry));
+        var tokenRaws = new HashSet<HoconRawSourceEntry>(
+            ReferenceEqualityComparer.Instance
+        );
+        var arrayRaws = new HashSet<HoconRawSourceEntry>(
+            rawMap.ArrayEntries,
+            ReferenceEqualityComparer.Instance
+        );
+        void AddToken(SourceConfig? source, HoconRawSourceEntry? raw)
+        {
+            tokens.Add((source, raw));
+            if (raw is not null)
+            {
+                tokenRaws.Add(raw);
+            }
+        }
 
         if (aligned.UsesPhysicalArrayOrder)
         {
@@ -2031,7 +2045,7 @@ public static class ConfigWriter
             {
                 if (raw.Unmaterialized)
                 {
-                    tokens.Add((null, raw));
+                    AddToken(null, raw);
                     continue;
                 }
 
@@ -2044,18 +2058,18 @@ public static class ConfigWriter
                     continue;
                 }
 
-                tokens.Add((source, raw));
+                AddToken(source, raw);
             }
 
             foreach (var raw in aligned.Unmaterialized)
             {
                 if (
                     raw.Unmaterialized
-                    && !rawMap.ArrayEntries.Any(item => ReferenceEquals(item, raw))
-                    && !ContainsRaw(raw)
+                    && !arrayRaws.Contains(raw)
+                    && !tokenRaws.Contains(raw)
                 )
                 {
-                    tokens.Add((null, raw));
+                    AddToken(null, raw);
                 }
             }
         }
@@ -2070,9 +2084,9 @@ public static class ConfigWriter
             {
                 if (entry.Unmaterialized)
                 {
-                    if (!ContainsRaw(entry))
+                    if (!tokenRaws.Contains(entry))
                     {
-                        tokens.Add((null, entry));
+                        AddToken(null, entry);
                     }
 
                     continue;
@@ -2087,14 +2101,14 @@ public static class ConfigWriter
                     continue;
                 }
 
-                tokens.Add((source, entry));
+                AddToken(source, entry);
             }
 
             foreach (var raw in aligned.Unmaterialized)
             {
-                if (raw.Unmaterialized && !ContainsRaw(raw))
+                if (raw.Unmaterialized && !tokenRaws.Contains(raw))
                 {
-                    tokens.Add((null, raw));
+                    AddToken(null, raw);
                 }
             }
         }
@@ -2107,7 +2121,7 @@ public static class ConfigWriter
             }
 
             rawById.TryGetValue(source.Id, out var raw);
-            tokens.Add((source, raw));
+            AddToken(source, raw);
         }
 
         var detached = new List<(string Spelling, HoconRawSourceEntry Raw)>();
