@@ -636,9 +636,11 @@ public static class ConfigWriter
             }
 
             if (
-                actual.Count != 1
+                actual.Count == 0
                 || !string.Equals(
-                    NormalizeNewlines(DeclarationRaw(edited, actual[0])),
+                    NormalizeNewlines(
+                        edited[actual[0].Key.Start..actual[^1].Value.End]
+                    ),
                     NormalizeNewlines(edit.Block),
                     StringComparison.Ordinal
                 )
@@ -1493,8 +1495,38 @@ public static class ConfigWriter
             tokens.Add((source, raw));
         }
 
+        var detached = new List<(string Spelling, HoconRawSourceEntry Raw)>();
+        var arrayTokens = new List<(SourceConfig? Source, HoconRawSourceEntry? Raw)>();
+        foreach (var token in tokens)
+        {
+            if (
+                token.Source is null
+                && token.Raw is not null
+                && DetachedObjectSpelling(rawMap, token.Raw) is { } spelling
+            )
+            {
+                detached.Add((spelling, token.Raw));
+            }
+            else
+            {
+                arrayTokens.Add(token);
+            }
+        }
+
+        if (detached.Count > 0)
+        {
+            return BuildMixedArrayObjectBlock(
+                sources,
+                oldById,
+                rawMap,
+                tokens,
+                detached[0].Spelling,
+                declaration
+            );
+        }
+
         var lines = new List<string> { $"{declaration} = [" };
-        foreach (var (source, raw) in tokens)
+        foreach (var (source, raw) in arrayTokens)
         {
             if (source is null)
             {
@@ -1540,6 +1572,175 @@ public static class ConfigWriter
 
         lines.Add("]");
         return string.Join("\n", lines);
+    }
+
+    private static string BuildMixedArrayObjectBlock(
+        IReadOnlyList<SourceConfig> sources,
+        IReadOnlyDictionary<string, SourceConfig> oldById,
+        HoconRawSourceMap rawMap,
+        IReadOnlyList<(SourceConfig? Source, HoconRawSourceEntry? Raw)> tokens,
+        string objectSpelling,
+        string declaration
+    )
+    {
+        var arrayTokens = new List<(SourceConfig? Source, HoconRawSourceEntry? Raw)>();
+        var objectTokens = new List<(SourceConfig? Source, HoconRawSourceEntry? Raw)>();
+        foreach (var token in tokens)
+        {
+            if (ObjectSpelled(rawMap, token.Raw))
+            {
+                objectTokens.Add(token);
+            }
+            else
+            {
+                arrayTokens.Add(token);
+            }
+        }
+
+        var lines = new List<string> { $"{declaration} = [" };
+        foreach (var (source, raw) in arrayTokens)
+        {
+            if (source is null)
+            {
+                if (raw is null)
+                {
+                    continue;
+                }
+
+                foreach (var comment in raw.LeadingComments)
+                {
+                    lines.Add($"  {comment.Trim()}");
+                }
+
+                var rawValue = RenderParts(raw.Parts, "    ", "  ");
+                var rawTrailing = raw.TrailingComment is { } rawTrailingText
+                    ? $" {rawTrailingText.Trim()}"
+                    : "";
+                lines.Add($"  {rawValue},{rawTrailing}");
+                continue;
+            }
+
+            oldById.TryGetValue(source.Id, out var old);
+            if (raw is not null)
+            {
+                foreach (var comment in raw.LeadingComments)
+                {
+                    lines.Add($"  {comment.Trim()}");
+                }
+            }
+
+            var parts = RenderEntryParts(raw, old, source);
+            var value = RenderParts(parts, "    ", "  ");
+            var trailing = raw?.TrailingComment is { } trailingText
+                ? $" {trailingText.Trim()}"
+                : "";
+            lines.Add($"  {value},{trailing}");
+        }
+
+        lines.Add("]");
+
+        var used = new HashSet<string>(rawMap.Entries.Keys, StringComparer.OrdinalIgnoreCase);
+        var compare = Comparer<string>.Create(HoconConfig.CompareKeys);
+        var previousKey = objectTokens
+            .Where(token => token.Raw is not null)
+            .Select(token => token.Raw!.Key)
+            .OrderBy(key => key, compare)
+            .LastOrDefault();
+        var keys = new List<(string Key, SourceConfig? Source, HoconRawSourceEntry? Raw)>();
+        foreach (var (source, raw) in objectTokens)
+        {
+            string key;
+            if (raw is not null)
+            {
+                key = raw.Key;
+            }
+            else if (source is not null)
+            {
+                key = UniqueObjectKey(source.Id, used, previousKey);
+                used.Add(key);
+            }
+            else
+            {
+                continue;
+            }
+
+            if (previousKey is null || HoconConfig.CompareKeys(key, previousKey) > 0)
+            {
+                previousKey = key;
+            }
+
+            keys.Add((key, source, raw));
+        }
+
+        lines.Add($"{HoconConfig.FormatKey(objectSpelling)} = {{");
+        for (var index = 0; index < keys.Count; index++)
+        {
+            var (key, source, raw) = keys[index];
+            if (raw is not null)
+            {
+                foreach (var comment in raw.LeadingComments)
+                {
+                    lines.Add($"  {comment.Trim()}");
+                }
+            }
+
+            string value;
+            if (source is null)
+            {
+                if (raw is null)
+                {
+                    continue;
+                }
+
+                value = RenderParts(raw.Parts, "    ", "  ");
+            }
+            else
+            {
+                oldById.TryGetValue(source.Id, out var old);
+                value = RenderParts(RenderEntryParts(raw, old, source), "    ", "  ");
+            }
+
+            var trailing = raw?.TrailingComment is { } trailingText
+                ? $" {trailingText.Trim()}"
+                : "";
+            var comma = index + 1 < keys.Count ? "," : "";
+            lines.Add($"  {HoconConfig.FormatKey(key)} = {value}{comma}{trailing}");
+        }
+
+        lines.Add("}");
+        return string.Join("\n", lines);
+    }
+
+    private static bool ObjectSpelled(HoconRawSourceMap rawMap, HoconRawSourceEntry? raw)
+    {
+        if (raw is null)
+        {
+            return true;
+        }
+
+        return rawMap.LiteralEntries.TryGetValue(raw.Key, out var literal)
+            && literal.DeclarationSpelling is { } spelling
+            && rawMap.DeclarationObjectShapes.TryGetValue(spelling, out var isObject)
+            && isObject;
+    }
+
+    private static string? DetachedObjectSpelling(
+        HoconRawSourceMap rawMap,
+        HoconRawSourceEntry entry
+    )
+    {
+        if (
+            rawMap.LiteralEntries.TryGetValue(entry.Key, out var literal)
+            && literal.DeclarationSpelling is { } spelling
+            && rawMap.DeclarationObjectShapes.TryGetValue(spelling, out var isObject)
+            && isObject
+            && HoconSourceText.HasNullOptionalSubstitution(entry, rawMap.Root)
+        )
+        {
+            return spelling;
+        }
+
+        return null;
     }
 
     private static string BuildObjectSourcesBlock(
@@ -1810,6 +2011,25 @@ public static class ConfigWriter
         if (parts.Count == 0)
         {
             return "{}";
+        }
+
+        if (
+            parts.Count > 1
+            && parts.All(part =>
+                part is HoconRawExpressionPart expression
+                && HoconSourceText.IsPureOptionalSubstitution(expression.RawText)
+            )
+        )
+        {
+            // Separate root declarations merge optional object contributions
+            // independently. A single concatenation of optional substitutions
+            // loses a later term when an earlier one is undefined unless a
+            // neutral object participates in the concatenation.
+            return string.Join(
+                    " ",
+                    parts.Cast<HoconRawExpressionPart>().Select(part => part.RawText.Trim())
+                )
+                + " {}";
         }
 
         var rendered = new List<string>();
@@ -2284,15 +2504,7 @@ public static class ConfigWriter
                     " ",
                     entry
                         .Parts.Cast<HoconRawExpressionPart>()
-                        .Select(expression =>
-                            string.Join(
-                                " ",
-                                expression.RawText.Split(
-                                    (char[]?)null,
-                                    StringSplitOptions.RemoveEmptyEntries
-                                )
-                            )
-                        )
+                        .Select(expression => NormalizeExpressionSyntax(expression.RawText))
                 );
         }
 
@@ -2332,6 +2544,17 @@ public static class ConfigWriter
         }
 
         return string.Join("\n", lines);
+    }
+
+    private static string NormalizeExpressionSyntax(string rawText)
+    {
+        var tokens = rawText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length > 1 && tokens[^1] == "{}")
+        {
+            tokens = tokens[..^1];
+        }
+
+        return string.Join(" ", tokens);
     }
 
     private static bool HoconValuesEqual(HoconValue? left, HoconValue? right)

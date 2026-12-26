@@ -491,6 +491,7 @@ public static class ConfigLoader
     // entry so identity, mirrors and token hosts can never drift apart.
     internal static List<RawSource> ReadRawSources(HoconRoot root) =>
         ReadSection(root, "sources")
+            .Where(entry => entry.Fields.Items.Count > 0)
             .Select(entry => new RawSource(entry.Key, entry.Fields))
             .ToList();
 

@@ -113,6 +113,7 @@ internal sealed class HoconRawSourceMap
     public List<string> WholeObjectKeys { get; } = [];
     public List<HoconRawSourceEntry> ArrayEntries { get; } = [];
     public HoconDocument? Document { get; set; }
+    public HoconRoot? Root { get; set; }
 }
 
 // Gives the source section a syntax-preserving view. Literal objects, arrays,
@@ -253,7 +254,7 @@ internal static class HoconSourceText
             ApplyMember(group, member, document);
         }
 
-        var map = new HoconRawSourceMap { Document = document };
+        var map = new HoconRawSourceMap { Document = document, Root = parsed };
         if (order.Count > 0)
         {
             map.DeclarationSpelling = order[0];
@@ -456,6 +457,7 @@ internal static class HoconSourceText
     {
         private readonly HoconRoot? _root;
         private readonly Dictionary<string, bool> _resolved = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, bool> _null = new(StringComparer.Ordinal);
 
         public SourceEvaluation(HoconDocument document, HoconRoot? parsed)
         {
@@ -475,6 +477,91 @@ internal static class HoconSourceText
             }
         }
 
+        private SourceEvaluation(HoconRoot root)
+        {
+            _root = root;
+        }
+
+        public static bool EntryHasNullOptional(HoconRawSourceEntry entry, HoconRoot? root)
+        {
+            if (root is null)
+            {
+                return false;
+            }
+
+            var evaluation = new SourceEvaluation(root);
+            foreach (var part in entry.Parts)
+            {
+                if (
+                    part is HoconRawExpressionPart expression
+                    && expression.Node is not null
+                    && evaluation.HasNullOptionalNode(expression.Node, expression.SourceText)
+                )
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool HasNullOptionalNode(HoconValueNode node, string text)
+        {
+            switch (node)
+            {
+                case HoconConcatNode concat:
+                    foreach (var part in concat.Parts)
+                    {
+                        if (HasNullOptionalNode(part, text))
+                        {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                case HoconScalarNode:
+                    var raw = node.Raw(text).Trim();
+                    return IsOptionalSubstitutionRaw(raw) && IsNullSubstitution(raw);
+                default:
+                    return false;
+            }
+        }
+
+        private bool IsNullSubstitution(string raw)
+        {
+            var trimmed = raw.Trim();
+            var inner = trimmed[2..^1].Trim();
+            if (inner.StartsWith('?'))
+            {
+                inner = inner[1..].Trim();
+            }
+
+            if (_null.TryGetValue(inner, out var isNull))
+            {
+                return isNull;
+            }
+
+            try
+            {
+                if (
+                    HoconPath.TryParse(inner, out var path)
+                    && _root is not null
+                    && _root.HasPath(path)
+                )
+                {
+                    var value = _root.GetValue(path);
+                    isNull = value is null || IsNullValue(value);
+                }
+            }
+            catch (Exception ex) when (ex is FormatException or ArgumentException)
+            {
+                isNull = false;
+            }
+
+            _null[inner] = isNull;
+            return isNull;
+        }
+
         public bool IsMaterialized(HoconRawExpressionPart expression) =>
             expression.Node is null ? true : EvaluateNode(expression.Node, expression.SourceText);
 
@@ -482,7 +569,8 @@ internal static class HoconSourceText
         {
             switch (node)
             {
-                case HoconObjectNode:
+                case HoconObjectNode obj:
+                    return obj.Members.Count > 0;
                 case HoconArrayNode:
                     return true;
                 case HoconConcatNode concat:
@@ -521,9 +609,15 @@ internal static class HoconSourceText
             {
                 if (HoconPath.TryParse(inner, out var path))
                 {
-                    resolved =
-                        (_root is not null && _root.HasPath(path))
-                        || Environment.GetEnvironmentVariable(path.Value) is not null;
+                    if (_root is not null && _root.HasPath(path))
+                    {
+                        var value = _root.GetValue(path);
+                        resolved = value is not null && !IsNullValue(value);
+                    }
+                    else
+                    {
+                        resolved = Environment.GetEnvironmentVariable(path.Value) is not null;
+                    }
                 }
             }
             catch (Exception ex) when (ex is FormatException or ArgumentException)
@@ -534,7 +628,15 @@ internal static class HoconSourceText
             _resolved[inner] = resolved;
             return resolved;
         }
+
+        private static bool IsNullValue(HoconValue value) =>
+            value.Children.Any(child => child is HoconNull);
     }
+
+    public static bool HasNullOptionalSubstitution(
+        HoconRawSourceEntry entry,
+        HoconRoot? root
+    ) => SourceEvaluation.EntryHasNullOptional(entry, root);
 
     // Independent syntax-level fingerprint of currently unmaterialized optional
     // source declarations. The write guard compares it before and after an edit

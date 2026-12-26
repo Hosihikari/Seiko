@@ -795,8 +795,9 @@ public sealed class SourceExpressionRegressionTests
     }
 
     private static string CrossContainerOptionalConfig(string layout) =>
-        layout == "object"
-            ? """
+        layout switch
+        {
+            "object" => """
                 schemaVersion = 2
                 sources = {
                   a = ${?future}
@@ -807,25 +808,47 @@ public sealed class SourceExpressionRegressionTests
                   a = ${?later}
                 }
                 sei = []
-                """
-            : """
+                """,
+            "triple" => """
+                schemaVersion = 2
+                sources = {
+                  a = ${?future}
+                  b = { id = y, index = y }
+                  c = { id = x, index = x }
+                }
+                Sources = {
+                  a = ${?later}
+                }
+                SOURCES = {
+                  a = ${?third}
+                }
+                sei = []
+                """,
+            _ => """
                 schemaVersion = 2
                 sources.a = ${?future}
                 sources.b = { id = y, index = y }
                 sources.c = { id = x, index = x }
                 Sources.a = ${?later}
                 sei = []
-                """;
+                """,
+        };
 
     [Theory]
     [InlineData("object", "add", "future", new[] { "f", "y", "x", "added" })]
+    [InlineData("object", "add", "later", new[] { "l", "y", "x", "added" })]
     [InlineData("object", "add", "both", new[] { "l", "y", "x", "added" })]
     [InlineData("object", "remove", "future", new[] { "f", "x" })]
+    [InlineData("object", "remove", "later", new[] { "l", "x" })]
     [InlineData("object", "remove", "both", new[] { "l", "x" })]
     [InlineData("dotted", "add", "future", new[] { "f", "y", "x", "added" })]
+    [InlineData("dotted", "add", "later", new[] { "l", "y", "x", "added" })]
     [InlineData("dotted", "add", "both", new[] { "l", "y", "x", "added" })]
     [InlineData("dotted", "remove", "future", new[] { "f", "x" })]
+    [InlineData("dotted", "remove", "later", new[] { "l", "x" })]
     [InlineData("dotted", "remove", "both", new[] { "l", "x" })]
+    [InlineData("triple", "add", "later", new[] { "l", "y", "x", "added" })]
+    [InlineData("triple", "remove", "later", new[] { "l", "x" })]
     public void SourceEdits_PreserveOptionalContributionsAcrossCaseContainers(
         string layout,
         string operation,
@@ -862,7 +885,9 @@ public sealed class SourceExpressionRegressionTests
             path,
             definition == "both"
                 ? "\nfuture = { id = f, index = f }\nlater = { id = l, index = l }\n"
-                : "\nfuture = { id = f, index = f }\n"
+                : definition == "later"
+                    ? "\nlater = { id = l, index = l }\n"
+                    : "\nfuture = { id = f, index = f }\n"
         );
         Assert.Equal(
             expectedAfterDefinition,
@@ -872,6 +897,60 @@ public sealed class SourceExpressionRegressionTests
         var text = File.ReadAllText(path);
         Assert.Contains("${?future}", text);
         Assert.Contains("${?later}", text);
+    }
+
+    [Theory]
+    [InlineData("add")]
+    [InlineData("remove")]
+    public void SourceEdits_PreserveOptionalSourceWhenRootFieldIsNull(string operation)
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            sources = [{ id = x, index = x }]
+            Sources = {
+              a = ${?future}
+              b = { id = y, index = y }
+            }
+            future = null
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        Assert.Equal(
+            ["x", "y"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        if (operation == "add")
+        {
+            client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+            Assert.Equal(
+                ["x", "y", "added"],
+                client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+            );
+        }
+        else
+        {
+            client.SourceRemove(fixture.Root, "y");
+            Assert.Equal(
+                ["x"],
+                client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+            );
+        }
+
+        var edited = File.ReadAllText(path);
+        Assert.Contains("${?future}", edited);
+        File.WriteAllText(
+            path,
+            edited.Replace("future = null", "future = { id = f, index = f }")
+        );
+        Assert.Equal(
+            operation == "add" ? ["x", "f", "y", "added"] : ["x", "f"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
     }
 
     private static void AssertSecretFree(string output)
