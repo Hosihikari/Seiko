@@ -93,8 +93,8 @@ public sealed class UrlRedactionTests
             { "https://127.0.0.1/a?x=A SECRETTAIL foo:bar@baz", "https://127.0.0.1/a" },
             { "https://127.0.0.1/a?token=FIRST SECRETTAIL", "https://127.0.0.1/a" },
             { "https://127.0.0.1/a?sig=FIRST'SECRET", "https://127.0.0.1/a" },
-            { "https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:a@v/r" },
-            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p%20/q:a@v/r" },
+            { "https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p%20v/r" },
+            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p%20/v/r" },
             {
                 "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
                 "https://127.0.0.1/my%20folder/pkg@v1/index.json"
@@ -106,7 +106,7 @@ public sealed class UrlRedactionTests
             { "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
             { "https:/user:PASS/a:b/c@127.0.0.1/q", "https:/127.0.0.1/q" },
             { "https:/user:PASS/a:b/@127.0.0.1/q", "https:/127.0.0.1/q" },
-            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/q:a@v/r" },
+            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/v/r" },
             { "https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a" },
             { "user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a" },
             { "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC", "/prefix/127.0.0.1/path" },
@@ -164,7 +164,7 @@ public sealed class UrlRedactionTests
             { "https://127.0.0.1/a?token=FIRST SECRETTAIL", "https://127.0.0.1/a" },
             { "https://127.0.0.1/a?sig=FIRST'SECRET", "https://127.0.0.1/a" },
             { "https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p v/r" },
-            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p /q:a@v/r" },
+            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p /v/r" },
             {
                 "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
                 "https://127.0.0.1/my folder/pkg@v1/index.json"
@@ -176,7 +176,7 @@ public sealed class UrlRedactionTests
             { "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
             { "https:/user:PASS/a:b/c@127.0.0.1/q", "https:/127.0.0.1/q" },
             { "https:/user:PASS/a:b/@127.0.0.1/q", "https:/127.0.0.1/q" },
-            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a /q:a@v/r" },
+            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a /v/r" },
             { "https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a" },
             { "user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a" },
             { "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC", "/prefix/127.0.0.1/path" },
@@ -232,8 +232,8 @@ public sealed class UrlRedactionTests
             { "https://127.0.0.1/a?x=A SECRETTAIL foo:bar@baz", "https://127.0.0.1/a" },
             { "https://127.0.0.1/a?token=FIRST SECRETTAIL", "https://127.0.0.1/a" },
             { "https://127.0.0.1/a?sig=FIRST'SECRET", "https://127.0.0.1/a" },
-            { "https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:a@v/r" },
-            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p%20/q:a@v/r" },
+            { "https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p%20v/r" },
+            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p%20/v/r" },
             {
                 "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
                 "https://127.0.0.1/my%20folder/pkg@v1/index.json"
@@ -245,7 +245,7 @@ public sealed class UrlRedactionTests
             { "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
             { "https:/user:PASS/a:b/c@127.0.0.1/q", "https:/127.0.0.1/q" },
             { "https:/user:PASS/a:b/@127.0.0.1/q", "https:/127.0.0.1/q" },
-            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/q:a@v/r" },
+            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/v/r" },
             { "https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a" },
             { "user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a" },
             { "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC", "/prefix/127.0.0.1/path" },
@@ -1345,6 +1345,36 @@ public sealed class UrlRedactionTests
         "https://127.0.0.1/a /user:PASS@x/a",
         "https://127.0.0.1/a%20/x/a",
         "https://127.0.0.1/a /x/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a /u:PASS@x/a",
+        "https://127.0.0.1/a%20/x/a",
+        "https://127.0.0.1/a /x/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a /dir/u:ACCESSKEY@x/a",
+        "https://127.0.0.1/a%20/dir/x/a",
+        "https://127.0.0.1/a /dir/x/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a u:p@x/a",
+        "https://127.0.0.1/a%20x/a",
+        "https://127.0.0.1/a x/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a /u:PASS@x/a/b",
+        "https://127.0.0.1/a%20/x/a/b",
+        "https://127.0.0.1/a /x/a/b"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a /u:PASS@x:80/a",
+        "https://127.0.0.1/a%20/x:80/a",
+        "https://127.0.0.1/a /x:80/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a /u:PASS@xx/a",
+        "https://127.0.0.1/a%20/xx/a",
+        "https://127.0.0.1/a /xx/a"
     )]
     [InlineData(
         "https://127.0.0.1/a /user:PASS@intranet:8080/a",

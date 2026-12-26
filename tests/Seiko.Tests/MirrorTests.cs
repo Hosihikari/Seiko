@@ -3637,7 +3637,7 @@ public sealed class MirrorTests
         "https://user:PASS@127.0.0.1/a /user:SECRET@127.0.0.1/b?key=TOKEN",
         "https://127.0.0.1/a /127.0.0.1/b"
     )]
-    [InlineData("https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/q:a@v/r")]
+    [InlineData("https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/v/r")]
     public void Mcp_AuditRedactsStructuredQueryTailsAndMixedAddresses(string index, string expected)
     {
         using var fixture = new Fixture();
@@ -4658,6 +4658,32 @@ public sealed class MirrorTests
         Assert.DoesNotContain("PASS", ToolText(result));
     }
 
+    public static IEnumerable<object[]> SingleLetterCredentialAddressFieldCases()
+    {
+        var cases = new (string Tail, string ExpectedTail)[]
+        {
+            ("u:PASS@x/a", "x/a"),
+            ("u:p@x/a", "x/a"),
+            ("/u:PASS@x/a", "/x/a"),
+            ("/dir/u:ACCESSKEY@x/a", "/dir/x/a"),
+            ("/u:PASS@x/a/b", "/x/a/b"),
+            ("/u:PASS@x:80/a", "/x:80/a"),
+            ("/u:PASS@xx/a", "/xx/a"),
+        };
+        foreach (var field in new[] { "index", "mirrors", "tokenHosts" })
+        {
+            foreach (var (tail, expectedTail) in cases)
+            {
+                yield return
+                [
+                    field,
+                    "https://127.0.0.1/a " + tail,
+                    "https://127.0.0.1/a%20" + expectedTail,
+                ];
+            }
+        }
+    }
+
     private static (JsonNode Entry, string AuditText, JsonObject Result) RunSourceAddAudit(
         string field,
         string input
@@ -4691,6 +4717,42 @@ public sealed class MirrorTests
         var auditText = File.ReadAllText(audit);
         var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
         return (entry, auditText, result);
+    }
+
+    [Theory]
+    [MemberData(nameof(SingleLetterCredentialAddressFieldCases))]
+    public void Mcp_AuditRedactsSingleLetterPathCredentialsInArguments(
+        string field,
+        string input,
+        string expected
+    )
+    {
+        var (entry, _, _) = RunSourceAddAudit(field, input);
+
+        var audited = field == "index"
+            ? entry["arguments"]!["index"]!.GetValue<string>()
+            : entry["arguments"]![field]![0]!.GetValue<string>();
+        Assert.Equal(expected, audited);
+    }
+
+    [Theory]
+    [MemberData(nameof(SingleLetterCredentialAddressFieldCases))]
+    public void Mcp_AuditRedactsSingleLetterPathCredentialsInOutputs(
+        string field,
+        string input,
+        string expected
+    )
+    {
+        var (entry, auditText, result) = RunSourceAddAudit(field, input);
+
+        Assert.DoesNotContain("PASS", auditText);
+        Assert.DoesNotContain("ACCESSKEY", auditText);
+        Assert.DoesNotContain("u:p@", auditText);
+        AssertJsonNoSubstringUnless(entry, expected, "PASS", "ACCESSKEY", "u:p@");
+        var toolText = ToolText(result);
+        Assert.DoesNotContain("PASS", toolText);
+        Assert.DoesNotContain("ACCESSKEY", toolText);
+        Assert.DoesNotContain("u:p@", toolText);
     }
 
     [Theory]
@@ -4749,6 +4811,13 @@ public sealed class MirrorTests
         "https://127.0.0.1/a u:PASS@内部/a",
         "https://127.0.0.1/a%20%E5%86%85%E9%83%A8/a"
     )]
+    [InlineData("https://127.0.0.1/a /u:PASS@x/a", "https://127.0.0.1/a%20/x/a")]
+    [InlineData(
+        "https://127.0.0.1/a /dir/u:ACCESSKEY@x/a",
+        "https://127.0.0.1/a%20/dir/x/a"
+    )]
+    [InlineData("https://127.0.0.1/a u:p@x/a", "https://127.0.0.1/a%20x/a")]
+    [InlineData("https://127.0.0.1/a /u:PASS@x/a/b", "https://127.0.0.1/a%20/x/a/b")]
     public void CliSourceListAndStatus_RedactEmbeddedCredentials(string configured, string expected)
     {
         using var fixture = new Fixture();
@@ -4762,6 +4831,8 @@ public sealed class MirrorTests
             JsonNode.Parse(list.Stdout)!["data"]![0]!["index"]!.GetValue<string>()
         );
         Assert.DoesNotContain("PASS", list.Stdout);
+        Assert.DoesNotContain("ACCESSKEY", list.Stdout);
+        Assert.DoesNotContain("u:p@", list.Stdout);
 
         var status = Cli.Run(
             ["source", "status", "--root", fixture.Root, "--offline", "--json"],
@@ -4773,6 +4844,8 @@ public sealed class MirrorTests
                 .GetValue<string>()
         );
         Assert.DoesNotContain("PASS", status.Stdout);
+        Assert.DoesNotContain("ACCESSKEY", status.Stdout);
+        Assert.DoesNotContain("u:p@", status.Stdout);
     }
 
     [WindowsFact]
@@ -5383,13 +5456,13 @@ public sealed class MirrorTests
             },
             {
                 "https://127.0.0.1/p q:a@v/r?key=SECRET",
-                "https://127.0.0.1/p%20q:a@v/r",
-                "https://127.0.0.1/p%20q:a@v/r"
+                "https://127.0.0.1/p%20v/r",
+                "https://127.0.0.1/p%20v/r"
             },
             {
                 "https://127.0.0.1/p@a /q:a@v/r?key=SECRET",
-                "https://127.0.0.1/p@a%20/q:a@v/r",
-                "https://127.0.0.1/p@a%20/q:a@v/r"
+                "https://127.0.0.1/p@a%20/v/r",
+                "https://127.0.0.1/p@a%20/v/r"
             },
             { "https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a", "https:/127.0.0.1/a" },
             { "user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a", "127.0.0.1/a" },

@@ -1370,13 +1370,7 @@ public static class Urls
                 var atInToken = token.IndexOf('@', colon + 1);
                 if (atInToken >= 0)
                 {
-                    // A colon and '@' in one path segment are part of a path,
-                    // not userinfo; '/' paths such as /q:a@v/r stay intact.
-                    var isPathSegment = IsPathDataColonAt(token, colon, atInToken);
-                    if (!isPathSegment)
-                    {
-                        atToken = current;
-                    }
+                    atToken = current;
                 }
                 else if (current + 1 < tokens.Count && tokens[current + 1].Line == tokenLine)
                 {
@@ -1447,50 +1441,6 @@ public static class Urls
         }
 
         return segment;
-    }
-
-    private static bool IsPathDataColonAt(string token, int colon, int at)
-    {
-        if (
-            !token.StartsWith('/')
-            || token.StartsWith("//", StringComparison.Ordinal)
-            || SegmentIndex(token, colon) != SegmentIndex(token, at)
-        )
-        {
-            return false;
-        }
-
-        var hostStart = at + 1;
-        var hostEnd = hostStart;
-        while (hostEnd < token.Length && token[hostEnd] is not ('/' or '\\' or '?' or '#'))
-        {
-            hostEnd++;
-        }
-
-        var host = token.AsSpan(hostStart, hostEnd - hostStart);
-        if (IsAddressLiteralHost(host) || IsPathHostLabel(host))
-        {
-            return false;
-        }
-
-        return host.Length == 1 && IsSingleLetterHostPathData(token, at);
-    }
-
-    private static bool IsSingleLetterHostPathData(string token, int at)
-    {
-        if (!token.StartsWith('/'))
-        {
-            return false;
-        }
-
-        var colon = token.IndexOf(':', 1);
-        if (colon < 0 || colon >= at)
-        {
-            return false;
-        }
-
-        var segmentSlash = token.LastIndexOf('/', at);
-        return segmentSlash >= 0 && colon == segmentSlash + 2;
     }
 
     private static bool TryStripTokenQuery(string token, out string replaced)
@@ -2315,20 +2265,7 @@ public static class Urls
         if (token.StartsWith('/'))
         {
             var slashAt = token.LastIndexOf('@');
-            if (slashAt <= 0 || slashAt + 1 >= token.Length)
-            {
-                return token;
-            }
-
-            var slashHostStart = slashAt + 1;
-            var slashHostEnd = slashHostStart;
-            while (slashHostEnd < token.Length && token[slashHostEnd] is not ('/' or '?' or '#'))
-            {
-                slashHostEnd++;
-            }
-
-            var host = token.AsSpan(slashHostStart, slashHostEnd - slashHostStart);
-            return host.Length == 1 && IsSingleLetterHostPathData(token, slashAt)
+            return slashAt <= 0 || slashAt + 1 >= token.Length
                 ? token
                 : StripMalformedAddress(token);
         }
@@ -2336,12 +2273,7 @@ public static class Urls
         if (IsDrivePath(token))
         {
             var driveAt = token.LastIndexOf('@');
-            if (driveAt <= 1 || driveAt + 1 >= token.Length)
-            {
-                return token;
-            }
-
-            return IsSingleLetterDrivePathData(token)
+            return driveAt <= 1 || driveAt + 1 >= token.Length
                 ? token
                 : StripMalformedAddress(token);
         }
@@ -2349,39 +2281,6 @@ public static class Urls
         return token.Contains('@', StringComparison.Ordinal)
             ? StripMalformedAddress(token)
             : token;
-    }
-
-    private static bool IsSingleLetterDrivePathData(string token)
-    {
-        if (
-            token.Length < 5
-            || !char.IsAsciiLetter(token[0])
-            || token[1] != ':'
-            || token[3] != '@'
-        )
-        {
-            return false;
-        }
-
-        return token.Length == 5 || token[5] is '/' or '\\' or '?' or '#';
-    }
-
-    private static bool IsPathHostLabel(ReadOnlySpan<char> host)
-    {
-        if (host.Length <= 1)
-        {
-            return false;
-        }
-
-        foreach (var current in host)
-        {
-            if (!char.IsAsciiLetterOrDigit(current) && current is not ('-' or '.' or '_'))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private static string RedactEmbeddedHttpMarkers(string token)
