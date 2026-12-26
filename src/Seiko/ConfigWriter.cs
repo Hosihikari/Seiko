@@ -492,11 +492,23 @@ public static class ConfigWriter
 
             var block = NormalizeNewlines(edit.Block)
                 .Replace("\n", newline, StringComparison.Ordinal);
-            replacements.Add((matches[0].Key.Start, matches[0].Value.End, block));
+            replacements.Add(
+                (
+                    BlockStart(original, matches[0], edit.Block),
+                    matches[0].Value.End,
+                    block
+                )
+            );
             replacements.AddRange(
                 matches
                     .Skip(1)
-                    .Select(member => RemovalSpan(original, member.Key.Start, member.Value.End))
+                    .Select(member =>
+                        RemovalSpan(
+                            original,
+                            DeclarationStart(original, member),
+                            member.Value.End
+                        )
+                    )
             );
         }
 
@@ -568,6 +580,17 @@ public static class ConfigWriter
 
         if (text[lineStart..start].Trim().Length == 0 && text[end..lineEnd].Trim().Length == 0)
         {
+            if (end == lineEnd && lineEnd == text.Length && lineStart > 0)
+            {
+                var cut = lineStart - 1;
+                if (cut > 0 && text[cut] == '\n' && text[cut - 1] == '\r')
+                {
+                    cut--;
+                }
+
+                return (cut, text.Length, "");
+            }
+
             start = lineStart;
             end = lineEnd < text.Length ? lineEnd + 1 : lineEnd;
             return (start, end, "");
@@ -644,7 +667,9 @@ public static class ConfigWriter
                 actual.Count == 0
                 || !string.Equals(
                     NormalizeNewlines(
-                        edited[actual[0].Key.Start..actual[^1].Value.End]
+                        edited[
+                            BlockStart(edited, actual[0], edit.Block)..actual[^1].Value.End
+                        ]
                     ),
                     NormalizeNewlines(edit.Block),
                     StringComparison.Ordinal
@@ -702,6 +727,58 @@ public static class ConfigWriter
 
     private static string DeclarationRaw(string text, HoconMember member) =>
         text[member.Key.Start..member.Value.End];
+
+    private static int DeclarationStart(string text, HoconMember member)
+    {
+        var start = member.Key.Start;
+        foreach (var comment in member.LeadingComments.AsEnumerable().Reverse())
+        {
+            var trimmed = comment.Trim();
+            if (trimmed.Length == 0 || start <= 0)
+            {
+                continue;
+            }
+
+            var index = text.LastIndexOf(
+                trimmed,
+                start - 1,
+                start,
+                StringComparison.Ordinal
+            );
+            if (index >= 0)
+            {
+                start = index;
+            }
+        }
+
+        return start;
+    }
+
+    private static int BlockStart(string text, HoconMember member, string block)
+    {
+        if (member.LeadingComments.Count == 0)
+        {
+            return member.Key.Start;
+        }
+
+        var blockLines = NormalizeNewlines(block).Split('\n');
+        for (var i = 0; i < member.LeadingComments.Count; i++)
+        {
+            if (
+                i >= blockLines.Length
+                || !string.Equals(
+                    blockLines[i].Trim(),
+                    member.LeadingComments[i].Trim(),
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                return member.Key.Start;
+            }
+        }
+
+        return DeclarationStart(text, member);
+    }
 
     private static string NormalizeNewlines(string text) =>
         text.Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -1007,18 +1084,6 @@ public static class ConfigWriter
             return whole;
         }
 
-        if (rawMap.Expressions.Count > 0)
-        {
-            return BuildMixedExpressionBlock(
-                sources,
-                oldSources,
-                oldById,
-                rawById,
-                rawMap,
-                declaration
-            );
-        }
-
         if (
             TryBuildPreservedDeclarations(
                 sources,
@@ -1030,6 +1095,18 @@ public static class ConfigWriter
         )
         {
             return preservedBlock;
+        }
+
+        if (rawMap.Expressions.Count > 0)
+        {
+            return BuildMixedExpressionBlock(
+                sources,
+                oldSources,
+                oldById,
+                rawById,
+                rawMap,
+                declaration
+            );
         }
 
         if (objectShape)
@@ -1440,7 +1517,10 @@ public static class ConfigWriter
                     || HoconSourceText.IsOptionalOnlyParts(entry.Parts)
                 )
             );
-        if (!duplicateEntry && !multipleDeclarationsWithOptional)
+        var mixedExpressionContainers =
+            declarations.Any(declaration => declaration.IsExpression)
+            && declarations.Any(declaration => !declaration.IsExpression);
+        if (!duplicateEntry && !multipleDeclarationsWithOptional && !mixedExpressionContainers)
         {
             return false;
         }
@@ -1455,16 +1535,101 @@ public static class ConfigWriter
         }
 
         var desiredById = sources.ToDictionary(source => source.Id, StringComparer.Ordinal);
+        var expressionTextByIndex = new Dictionary<int, string>();
+        for (var declarationIndex = 0; declarationIndex < declarations.Count; declarationIndex++)
+        {
+            var declaration = declarations[declarationIndex];
+            if (!declaration.IsExpression)
+            {
+                continue;
+            }
+
+            var expressionText = declaration.ExpressionText!;
+            if (
+                declaration.ExpressionObjectShape == false
+                && !HoconSourceText.TryGetWholeSubstitution(expressionText, out _)
+            )
+            {
+                return false;
+            }
+
+            var removed = new List<(string Id, string Key)>();
+            foreach (var occurrence in declaration.Entries)
+            {
+                if (
+                    occurrence.Unmaterialized
+                    || !oldIdByRawKey.TryGetValue(occurrence.Key, out var sourceId)
+                )
+                {
+                    continue;
+                }
+
+                if (!desiredById.TryGetValue(sourceId, out var desired))
+                {
+                    removed.Add((sourceId, occurrence.Key));
+                    continue;
+                }
+
+                if (
+                    !oldById.TryGetValue(sourceId, out var old)
+                    || !SourceCoreEqual(old, desired)
+                )
+                {
+                    return false;
+                }
+            }
+
+            if (removed.Count > 0)
+            {
+                if (
+                    !HoconSourceText.TryRemoveSourcesFromWholeExpression(
+                        expressionText,
+                        removed,
+                        declaration.ExpressionObjectShape ?? rawMap.IsObjectShape,
+                        rawMap.Document,
+                        out var rewritten,
+                        out var reason
+                    )
+                )
+                {
+                    throw UnsafeLayout(
+                        "sources",
+                        reason ?? "source expression cannot be edited safely"
+                    );
+                }
+
+                expressionText = rewritten;
+            }
+
+            expressionTextByIndex[declarationIndex] = expressionText;
+        }
+
         var additions = sources.Where(source => !oldById.ContainsKey(source.Id)).ToList();
         var targetIndex = -1;
         if (additions.Count > 0)
         {
             targetIndex = FindLastDeclaration(declarations, declaration =>
-                !declaration.FromArray && !declaration.Dotted
+                !declaration.IsExpression && !declaration.FromArray && !declaration.Dotted
             );
             if (targetIndex < 0)
             {
-                targetIndex = FindLastDeclaration(declarations, declaration => declaration.FromArray);
+                targetIndex = FindLastDeclaration(declarations, declaration =>
+                    declaration.IsExpression && declaration.ExpressionObjectShape == true
+                );
+            }
+
+            if (targetIndex < 0)
+            {
+                targetIndex = FindLastDeclaration(declarations, declaration =>
+                    !declaration.IsExpression && declaration.FromArray
+                );
+            }
+
+            if (targetIndex < 0)
+            {
+                targetIndex = FindLastDeclaration(declarations, declaration =>
+                    declaration.Dotted
+                );
             }
 
             if (targetIndex < 0)
@@ -1493,6 +1658,7 @@ public static class ConfigWriter
         var newObjectEntries = new List<
             (string Key, SourceConfig Source, HoconRawDeclarationEntry Entry)
         >();
+        var newExpressionEntries = new List<(string Key, SourceConfig Source)>();
         var newArrayEntries = new List<SourceConfig>();
         var newDottedEntries = new List<(string Key, SourceConfig Source)>();
         foreach (var source in additions)
@@ -1510,6 +1676,10 @@ public static class ConfigWriter
                 if (targetIndex >= 0 && declarations[targetIndex].Dotted)
                 {
                     newDottedEntries.Add((key, source));
+                }
+                else if (targetIndex >= 0 && declarations[targetIndex].IsExpression)
+                {
+                    newExpressionEntries.Add((key, source));
                 }
                 else
                 {
@@ -1533,6 +1703,28 @@ public static class ConfigWriter
         for (var declarationIndex = 0; declarationIndex < declarations.Count; declarationIndex++)
         {
             var declaration = declarations[declarationIndex];
+            if (declaration.IsExpression)
+            {
+                var expressionText = expressionTextByIndex[declarationIndex];
+                if (
+                    declarationIndex == targetIndex
+                    && newExpressionEntries.Count > 0
+                )
+                {
+                    var entries = newExpressionEntries
+                        .Select(addition =>
+                            $"{HoconConfig.FormatKey(addition.Key)} = {RenderFieldsObject(NewFields(addition.Source), "    ", "  ")}"
+                        )
+                        .ToList();
+                    expressionText += $" {{ {string.Join(", ", entries)} }}";
+                }
+
+                lines.Add(
+                    $"{HoconConfig.FormatKey(declaration.Spelling)} = {expressionText}"
+                );
+                continue;
+            }
+
             var renderedEntries = new List<
                 (string Key, string Value, string? Trailing, IReadOnlyList<string> Leading)
             >();

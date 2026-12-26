@@ -1394,4 +1394,179 @@ public sealed class SourceExpressionRegressionTests
         Assert.DoesNotContain("extra=", error.Message);
         Assert.Equal(before, File.ReadAllBytes(path));
     }
+
+    [Fact]
+    public void SourceEdits_PreserveWholeReferenceContainerIndependence()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            base = {
+              a = ${?future}
+              b = { id=y, index=y }
+              c = { id=x, index=x }
+            }
+            sources = ${base}
+            Sources = {
+              a = ${?later}
+            }
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        Assert.Equal(["y", "x"], client.ListSources(fixture.Root).Select(source => source.Id));
+
+        client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+        var addedText = File.ReadAllText(path);
+        Assert.Contains("sources = ${base}", addedText);
+        Assert.Contains("Sources = {", addedText);
+        Assert.Equal(
+            ["y", "x", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id)
+        );
+
+        File.AppendAllText(path, "\nfuture = { id=f, index=f }\nlater = null\n");
+        Assert.Equal(
+            ["f", "y", "x", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id)
+        );
+
+        client.SourceRemove(fixture.Root, "y");
+        Assert.Equal(
+            ["f", "x", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id)
+        );
+        Assert.Contains("sources = ${base}", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesFutureFieldConflictForWholeReferenceContainer()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            base = {
+              a = ${?future}
+              b = { id=y, index=y }
+              c = { id=x, index=x }
+            }
+            sources = ${base}
+            Sources = {
+              a = ${?later}
+            }
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+        File.AppendAllText(
+            path,
+            "\nfuture = { id=f, index=f }\nlater = { id=l, index=l }\n"
+        );
+
+        var error = Assert.Throws<SeikoException>(() => client.ListSources(fixture.Root));
+
+        Assert.Contains("duplicate field 'id'", error.Message);
+        Assert.Contains("Sources = {", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void SourceEdits_AllowPendingOptionalWhenOtherContainerIsWholeReference()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            base = [{id=x,index=x}]
+            sources = ${base}
+            Sources = {
+              a = ${?future}
+              b = {id=y,index=y}
+            }
+            future = {}
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        Assert.Equal(["x", "y"], client.ListSources(fixture.Root).Select(source => source.Id));
+
+        client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/z");
+        Assert.Equal(
+            ["x", "y", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id)
+        );
+
+        client.SourceRemove(fixture.Root, "y");
+        Assert.Equal(["x", "added"], client.ListSources(fixture.Root).Select(source => source.Id));
+        Assert.Contains("${?future}", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void SourceEdits_PreserveLeadingCommentBeforeDottedDeclarations()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            # note
+            sources.a = ${?future}
+            sources.b = { id=y, index=y }
+            sources.c = { id=x, index=x }
+            Sources.a = ${?later}
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/z");
+        Assert.Equal(
+            ["y", "x", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id)
+        );
+        var addedText = File.ReadAllText(path);
+        Assert.Equal(1, addedText.Split("# note").Length - 1);
+
+        client.SourceRemove(fixture.Root, "y");
+        Assert.Equal(["x", "added"], client.ListSources(fixture.Root).Select(source => source.Id));
+        var removedText = File.ReadAllText(path);
+        Assert.Equal(1, removedText.Split("# note").Length - 1);
+        Assert.Contains("Sources.a = ${?later}", removedText);
+    }
+
+    [Fact]
+    public void SourceEdits_PreserveNoTrailingNewlineCrlfAndBomAcrossTwoEdits()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            "schemaVersion = 2\r\nsources = { one = { id = x, index = x } }\r\nSources = { two = { id = y, index = y } }",
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: true)
+        );
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/z");
+        var afterAdd = File.ReadAllText(path);
+        Assert.False(afterAdd.EndsWith('\n'));
+        Assert.False(afterAdd.EndsWith('\r'));
+        Assert.Contains("\r\n", afterAdd);
+        Assert.Equal(0xEF, File.ReadAllBytes(path)[0]);
+
+        client.SourceRemove(fixture.Root, "y");
+        var afterRemove = File.ReadAllText(path);
+        Assert.False(afterRemove.EndsWith('\n'));
+        Assert.False(afterRemove.EndsWith('\r'));
+        Assert.Contains("\r\n", afterRemove);
+        var bytes = File.ReadAllBytes(path);
+        Assert.Equal(0xEF, bytes[0]);
+        Assert.Equal(0xBB, bytes[1]);
+        Assert.Equal(0xBF, bytes[2]);
+        Assert.Equal(["x", "added"], client.ListSources(fixture.Root).Select(source => source.Id));
+    }
 }

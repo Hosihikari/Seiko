@@ -100,16 +100,27 @@ internal sealed class HoconRawDeclarationEntry
 
 internal sealed class HoconRawDeclaration
 {
-    public HoconRawDeclaration(string spelling, bool fromArray, bool dotted)
+    public HoconRawDeclaration(
+        string spelling,
+        bool fromArray,
+        bool dotted,
+        string? expressionText = null,
+        bool? expressionObjectShape = null
+    )
     {
         Spelling = spelling;
         FromArray = fromArray;
         Dotted = dotted;
+        ExpressionText = expressionText;
+        ExpressionObjectShape = expressionObjectShape;
     }
 
     public string Spelling { get; }
     public bool FromArray { get; }
     public bool Dotted { get; }
+    public string? ExpressionText { get; }
+    public bool? ExpressionObjectShape { get; }
+    public bool IsExpression => ExpressionText is not null;
     public List<HoconRawDeclarationEntry> Entries { get; } = [];
     public List<string> TrailingComments { get; } = [];
 }
@@ -565,10 +576,167 @@ internal static class HoconSourceText
                 continue;
             }
 
-            return false;
+            var expressionText = member.Value.Raw(document.Text);
+            bool? expressionObjectShape = null;
+            var expressionEntries = new List<HoconRawDeclarationEntry>();
+            if (
+                TryResolveWholeExpressionContribution(
+                    document,
+                    expressionText,
+                    out var resolved
+                )
+            )
+            {
+                if (resolved is ObjectContribution expressionObject)
+                {
+                    expressionObjectShape = true;
+                    foreach (var definition in expressionObject.Definitions)
+                    {
+                        expressionEntries.Add(
+                            CreateDeclarationEntry(ConvertDefinition(definition), evaluation)
+                        );
+                    }
+                }
+                else if (resolved is ArrayContribution expressionArray)
+                {
+                    expressionObjectShape = false;
+                    for (var i = 0; i < expressionArray.Items.Count; i++)
+                    {
+                        var item = expressionArray.Items[i];
+                        expressionEntries.Add(
+                            new HoconRawDeclarationEntry(
+                                i.ToString(CultureInfo.InvariantCulture),
+                                item.Parts,
+                                item.LeadingComments,
+                                item.TrailingComment
+                            )
+                            {
+                                Unmaterialized = !IsMaterializedParts(item.Parts, evaluation),
+                            }
+                        );
+                    }
+                }
+            }
+
+            var expressionDeclaration = new HoconRawDeclaration(
+                segments[0],
+                false,
+                false,
+                expressionText,
+                expressionObjectShape
+            );
+            expressionDeclaration.Entries.AddRange(expressionEntries);
+            declarations.Add(expressionDeclaration);
         }
 
         return true;
+    }
+
+    private static IEnumerable<(HoconRawDeclarationEntry Entry, bool Optional)> ReadMemberEntries(
+        HoconMember member,
+        SourceEvaluation evaluation,
+        HoconDocument document
+    )
+    {
+        var segments = member.Key.Segments;
+        if (segments.Count > 1)
+        {
+            var definition = new RawEntryDefinition(
+                segments.Skip(1).ToList(),
+                member.Operator,
+                member.Value,
+                member.Value.Raw(document.Text),
+                document.Text,
+                member.LeadingComments.ToList(),
+                member.TrailingComment
+            );
+            var entry = ConvertDefinition(definition);
+            yield return (
+                CreateDeclarationEntry(entry, evaluation),
+                IsOptionalOnlyParts(entry.Parts)
+            );
+            yield break;
+        }
+
+        if (TryFoldObjectDefinitions(member.Value, document.Text, out var definitions))
+        {
+            foreach (var definition in definitions)
+            {
+                var entry = ConvertDefinition(definition);
+                yield return (
+                    CreateDeclarationEntry(entry, evaluation),
+                    IsOptionalOnlyParts(entry.Parts)
+                );
+            }
+
+            yield break;
+        }
+
+        if (
+            TryFoldArrayItems(
+                member.Value,
+                document.Text,
+                out var items,
+                out _
+            )
+        )
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                var item = items[i];
+                var entry = new HoconRawDeclarationEntry(
+                    i.ToString(CultureInfo.InvariantCulture),
+                    item.Parts,
+                    item.LeadingComments,
+                    item.TrailingComment
+                )
+                {
+                    Unmaterialized = !IsMaterializedParts(item.Parts, evaluation),
+                };
+                yield return (entry, IsOptionalOnlyParts(item.Parts));
+            }
+
+            yield break;
+        }
+
+        var expressionText = member.Value.Raw(document.Text);
+        if (
+            TryResolveWholeExpressionContribution(
+                document,
+                expressionText,
+                out var resolved
+            )
+        )
+        {
+            if (resolved is ObjectContribution expressionObject)
+            {
+                foreach (var definition in expressionObject.Definitions)
+                {
+                    var entry = ConvertDefinition(definition);
+                    yield return (
+                        CreateDeclarationEntry(entry, evaluation),
+                        IsOptionalOnlyParts(entry.Parts)
+                    );
+                }
+            }
+            else if (resolved is ArrayContribution expressionArray)
+            {
+                for (var i = 0; i < expressionArray.Items.Count; i++)
+                {
+                    var item = expressionArray.Items[i];
+                    var entry = new HoconRawDeclarationEntry(
+                        i.ToString(CultureInfo.InvariantCulture),
+                        item.Parts,
+                        item.LeadingComments,
+                        item.TrailingComment
+                    )
+                    {
+                        Unmaterialized = !IsMaterializedParts(item.Parts, evaluation),
+                    };
+                    yield return (entry, IsOptionalOnlyParts(item.Parts));
+                }
+            }
+        }
     }
 
     private static HoconRawDeclarationEntry CreateDeclarationEntry(
@@ -798,20 +966,32 @@ internal static class HoconSourceText
     // declarations rather than invalid empty entries: the loader ignores them
     // until a definition gives them source fields, and the writer keeps their
     // text so future definitions still contribute.
-    public static HashSet<string> PendingOptionalEntryKeys(HoconDocument document)
+    public static HashSet<string> PendingOptionalEntryKeys(
+        HoconDocument document,
+        HoconRoot? parsed = null
+    )
     {
         var pending = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!TryReadDeclarations(document, new SourceEvaluation(document, null), out var declarations))
-        {
-            return pending;
-        }
-
+        var evaluation = new SourceEvaluation(document, parsed);
         var allOptional = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        foreach (var declaration in declarations)
+        foreach (var member in document.Members)
         {
-            foreach (var entry in declaration.Entries)
+            var segments = member.Key.Segments;
+            if (
+                segments.Count == 0
+                || !string.Equals(segments[0], "sources", StringComparison.OrdinalIgnoreCase)
+            )
             {
-                var optional = IsOptionalOnlyParts(entry.Parts);
+                continue;
+            }
+
+            if (member.Operator == "+=")
+            {
+                continue;
+            }
+
+            foreach (var (entry, optional) in ReadMemberEntries(member, evaluation, document))
+            {
                 allOptional[entry.Key] = allOptional.TryGetValue(entry.Key, out var previous)
                     ? previous && optional
                     : optional;

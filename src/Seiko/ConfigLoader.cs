@@ -510,7 +510,7 @@ public static class ConfigLoader
     {
         var pending = document is null
             ? null
-            : HoconSourceText.PendingOptionalEntryKeys(document);
+            : HoconSourceText.PendingOptionalEntryKeys(document, root);
         return ReadSection(root, "sources")
             .Where(entry =>
                 entry.Fields.Items.Count > 0
