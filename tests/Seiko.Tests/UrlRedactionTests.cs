@@ -762,6 +762,8 @@ public sealed class UrlRedactionTests
     [InlineData("c:abc123@localhost/a", "localhost/a")]
     [InlineData("d:pkg@foo.bar/path", "foo.bar/path")]
     [InlineData("D:PKG@123/path", "123/path")]
+    [InlineData("C:PASS@localhost//a#SECRET", "localhost//a")]
+    [InlineData("C:PASS@localhost//a?key=SECRET", "localhost//a")]
     public void Redaction_SingleLetterDriveShapeRedactsCredentialsInEveryField(
         string input,
         string expected
@@ -1020,6 +1022,13 @@ public sealed class UrlRedactionTests
     )]
     [InlineData("error https://127.0.0.1/a?x=abc 321 SECRET", "error https://127.0.0.1/a")]
     [InlineData("error https://127.0.0.1/a?x=abc 401 Hidden", "error https://127.0.0.1/a")]
+    [InlineData("error https://127.0.0.1/a?x=abc error secret", "error https://127.0.0.1/a")]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc error secret tail",
+        "error https://127.0.0.1/a"
+    )]
+    [InlineData("error https://127.0.0.1/a?x=abc failure secret", "error https://127.0.0.1/a")]
+    [InlineData("error https://127.0.0.1/a?x=abc timeout secret", "error https://127.0.0.1/a")]
     [InlineData(
         "error https://127.0.0.1/a?x=abc ECONNREFUSED",
         "error https://127.0.0.1/a ECONNREFUSED"
@@ -1276,6 +1285,46 @@ public sealed class UrlRedactionTests
         "https://127.0.0.1/a%20//x/http://localhost/a",
         "https://127.0.0.1/a //x/http://localhost/a"
     )]
+    [InlineData(
+        "https://127.0.0.1/a u:PASS@x/a",
+        "https://127.0.0.1/a%20x/a",
+        "https://127.0.0.1/a x/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a u:PASS@intranet:8080/a",
+        "https://127.0.0.1/a%20intranet:8080/a",
+        "https://127.0.0.1/a intranet:8080/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a /user:PASS@x/a",
+        "https://127.0.0.1/a%20/x/a",
+        "https://127.0.0.1/a /x/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a /user:PASS@intranet:8080/a",
+        "https://127.0.0.1/a%20/intranet:8080/a",
+        "https://127.0.0.1/a /intranet:8080/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a u:PASS@内部/a",
+        "https://127.0.0.1/a%20%E5%86%85%E9%83%A8/a",
+        "https://127.0.0.1/a 内部/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a /user:PASS@内部/a",
+        "https://127.0.0.1/a%20/%E5%86%85%E9%83%A8/a",
+        "https://127.0.0.1/a /内部/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
+        "https://127.0.0.1/c%20http://intranet/a",
+        "https://127.0.0.1/c http://intranet/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a\thttp://user:PASS@intranet/a",
+        "https://127.0.0.1/a%09http://intranet/a",
+        "https://127.0.0.1/a\thttp://intranet/a"
+    )]
     public void Redaction_StripsEmbeddedCredentialsAcrossPathBranches(
         string input,
         string structuredExpected,
@@ -1340,8 +1389,76 @@ public sealed class UrlRedactionTests
         "error https://127.0.0.1/a?x=abc read failed",
         "error https://127.0.0.1/a read failed"
     )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc HTTP 503",
+        "error https://127.0.0.1/a HTTP 503"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc status=401",
+        "error https://127.0.0.1/a status=401"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc Status=401",
+        "error https://127.0.0.1/a Status=401"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc connection reset by peer",
+        "error https://127.0.0.1/a connection reset by peer"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc CONNECTION RESET BY PEER",
+        "error https://127.0.0.1/a CONNECTION RESET BY PEER"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc SSL certificate verification failed",
+        "error https://127.0.0.1/a SSL certificate verification failed"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc invalid signature",
+        "error https://127.0.0.1/a invalid signature"
+    )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc failed to open",
+        "error https://127.0.0.1/a failed to open"
+    )]
     public void RedactText_QueryTailPreservesOrdinaryDiagnostics(string input, string expected)
     {
+        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Theory]
+    [InlineData("HTTP 503")]
+    [InlineData("status=401")]
+    [InlineData("connection reset by peer")]
+    [InlineData("SSL certificate verification failed")]
+    [InlineData("invalid signature")]
+    [InlineData("certificate expired")]
+    [InlineData("host not found")]
+    [InlineData("read failed")]
+    [InlineData("failed to open")]
+    [InlineData("status: timeout")]
+    public void RedactText_QueryTailPreservesDiagnosticsInsideWrappedMessages(string tail)
+    {
+        var input = $"source 'error https://127.0.0.1/a?x=abc {tail}' not found";
+        var expected = $"source 'error https://127.0.0.1/a {tail}' not found";
+
+        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+    }
+
+    [Theory]
+    [InlineData("error secret")]
+    [InlineData("error secret tail")]
+    [InlineData("failure secret")]
+    [InlineData("timeout secret")]
+    [InlineData("status=401 SECRET")]
+    [InlineData("error SECRET")]
+    public void RedactText_QueryTailHidesSecretsInsideWrappedMessages(string tail)
+    {
+        var input = $"source 'error https://127.0.0.1/a?x=abc {tail}' not found";
+        const string expected = "source 'error https://127.0.0.1/a' not found";
+
         Assert.Equal(expected, Urls.RedactText(input));
         Assert.Equal(expected, Urls.RedactValue(input));
     }
@@ -1354,6 +1471,43 @@ public sealed class UrlRedactionTests
 
         Assert.Equal(expected, Urls.RedactText(input));
         Assert.Equal(expected, Urls.RedactValue(input));
+        Assert.Equal(
+            "source 'error https://intranet:8080/ pkg@v1.2/bin' not found",
+            Urls.RedactText(
+                "source 'error https://intranet:8080 pkg@v1.2/bin?sig=SECRET' not found"
+            )
+        );
+    }
+
+    [Fact]
+    public void Redaction_PreservesDistinctLegalPathDataAfterNormalization()
+    {
+        const string withAt =
+            "https://127.0.0.1/a b/../c%20http://lib:12@v1.net/path";
+        const string plain = "https://127.0.0.1/a b/../c%20http://v1.net/path";
+        const string withAtLabel =
+            "https://127.0.0.1/a b/../c%20http://lib@v1/path";
+        const string plainLabel = "https://127.0.0.1/a b/../c%20http://v1/path";
+
+        Assert.Equal(
+            "https://127.0.0.1/c%20http://lib:12@v1.net/path",
+            Urls.RedactAddress(withAt)
+        );
+        Assert.Equal("https://127.0.0.1/c%20http://v1.net/path", Urls.RedactAddress(plain));
+        Assert.Equal(
+            "https://127.0.0.1/c%20http://lib@v1/path",
+            Urls.RedactAddress(withAtLabel)
+        );
+        Assert.Equal("https://127.0.0.1/c%20http://v1/path", Urls.RedactAddress(plainLabel));
+
+        Assert.NotEqual(Urls.RedactAddress(withAt), Urls.RedactAddress(plain));
+        Assert.NotEqual(Urls.RedactUrlAddress(withAt), Urls.RedactUrlAddress(plain));
+        Assert.NotEqual(Urls.RedactValue(withAt), Urls.RedactValue(plain));
+        Assert.NotEqual(Urls.Redact(new Uri(withAt)), Urls.Redact(new Uri(plain)));
+        Assert.NotEqual(Urls.RedactAddress(withAtLabel), Urls.RedactAddress(plainLabel));
+        Assert.NotEqual(Urls.RedactUrlAddress(withAtLabel), Urls.RedactUrlAddress(plainLabel));
+        Assert.NotEqual(Urls.RedactValue(withAtLabel), Urls.RedactValue(plainLabel));
+        Assert.NotEqual(Urls.Redact(new Uri(withAtLabel)), Urls.Redact(new Uri(plainLabel)));
     }
 
     [Theory]
@@ -1409,22 +1563,32 @@ public sealed class UrlRedactionTests
     }
 
     [WindowsFact]
-    public void RedactAddress_PreservesLegalDriveRelativePathWithAtSign()
+    public void RedactAddress_MasksDriveRelativePathWithAtSignRegardlessOfFilesystemState()
     {
-        var relative = $"C:pass@intranet/{Guid.NewGuid():N}/index.json";
+        var suffix = Guid.NewGuid().ToString("N");
+        var relative = $"C:pass@intranet/{suffix}/index.json";
+        var expected = $"intranet/{suffix}/index.json";
         var resolved = Path.GetFullPath(relative);
         Directory.CreateDirectory(Path.GetDirectoryName(resolved)!);
         try
         {
             File.WriteAllText(resolved, "{}");
-            Assert.Equal(relative, Urls.RedactAddress(relative));
-            Assert.Equal("intranet/" + relative[(relative.IndexOf("intranet/", StringComparison.Ordinal) + 9)..], Urls.RedactUrlAddress(relative));
+            Assert.Equal(expected, Urls.RedactAddress(relative));
+            Assert.Equal(expected, Urls.RedactUrlAddress(relative));
+            Assert.Equal(expected, Urls.RedactValue(relative));
+            Assert.Equal(expected, Urls.RedactText(relative));
         }
         finally
         {
             Directory.Delete(Path.GetDirectoryName(resolved)!, recursive: true);
         }
 
+        Assert.Equal(expected, Urls.RedactAddress(relative));
+        Assert.Equal("localhost//a", Urls.RedactAddress("C:PASS@localhost//a#SECRET"));
+        Assert.Equal("localhost//a", Urls.RedactAddress("C:PASS@localhost//a?key=SECRET"));
+        Assert.Equal("localhost//a", Urls.RedactUrlAddress("C:PASS@localhost//a#SECRET"));
+        Assert.Equal("localhost//a", Urls.RedactValue("C:PASS@localhost//a#SECRET"));
+        Assert.Equal("localhost//a", Urls.RedactText("C:PASS@localhost//a#SECRET"));
         Assert.Equal(
             "C:/127.0.0.1/q",
             Urls.RedactAddress("C:/user:PASS@127.0.0.1/q?key=SECRET")

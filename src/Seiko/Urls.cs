@@ -638,6 +638,7 @@ public static class Urls
             var words = new string[DiagnosticWordLimit];
             var count = 0;
             var wordIndex = probe;
+            var stoppedAtBoundary = false;
             for (; wordIndex < tokens.Count && count < words.Length; wordIndex++)
             {
                 if (tokens[wordIndex].Line != line)
@@ -646,10 +647,20 @@ public static class Urls
                 }
 
                 var token = tokens[wordIndex];
-                words[count++] = text[token.Start..token.End];
+                var word = text[token.Start..token.End];
+                words[count++] = word;
+                if (word[^1] is '\'' or '"')
+                {
+                    wordIndex++;
+                    stoppedAtBoundary = true;
+                    break;
+                }
             }
 
-            var hasMore = wordIndex < tokens.Count && tokens[wordIndex].Line == line;
+            var hasMore =
+                !stoppedAtBoundary
+                && wordIndex < tokens.Count
+                && tokens[wordIndex].Line == line;
             if (IsDiagnosticTail(words, count, hasMore))
             {
                 var whitespaceStart = start;
@@ -723,7 +734,12 @@ public static class Urls
                 cursor++;
             }
 
-            words[count++] = text[wordStart..cursor];
+            var word = text[wordStart..cursor];
+            words[count++] = word;
+            if (word[^1] is '\'' or '"')
+            {
+                break;
+            }
         }
 
         return count;
@@ -775,6 +791,16 @@ public static class Urls
                 return true;
             }
 
+            if (first == "failed" && second == "to" && third == "open")
+            {
+                return true;
+            }
+
+            if (first == "host" && second == "not" && third == "found")
+            {
+                return true;
+            }
+
             if (
                 first == "dns"
                 && second is "lookup" or "resolution" or "query"
@@ -794,6 +820,19 @@ public static class Urls
             }
         }
 
+        if (count == 4)
+        {
+            if (
+                first == "connection"
+                && second == "reset"
+                && CleanDiagnosticWord(words[2]) == "by"
+                && CleanDiagnosticWord(words[3]) == "peer"
+            )
+            {
+                return true;
+            }
+        }
+
         if (count == 2)
         {
             if (
@@ -804,7 +843,17 @@ public static class Urls
                 return true;
             }
 
+            if (first == "invalid" && second == "signature")
+            {
+                return true;
+            }
+
             if (first == "not" && second == "found")
+            {
+                return true;
+            }
+
+            if (first == "done" && second == "now")
             {
                 return true;
             }
@@ -864,24 +913,9 @@ public static class Urls
             }
         }
 
-        if (IsDiagnosticLead(first) && RemainingWordsAreLowerOrdinary(words, 1, count))
-        {
-            return true;
-        }
-
         if (
             IsFailureOutcome(CleanDiagnosticWord(words[count - 1]))
-            && AllWordsAreLowerOrdinary(words, 0, count)
-        )
-        {
-            return true;
-        }
-
-        if (
-            count >= 2
-            && CleanDiagnosticWord(words[count - 2]) == "not"
-            && CleanDiagnosticWord(words[count - 1]) == "found"
-            && AllWordsAreLowerOrdinary(words, 0, count)
+            && AllWordsAreOrdinary(words, 0, count)
         )
         {
             return true;
@@ -970,25 +1004,11 @@ public static class Urls
         return false;
     }
 
-    private static bool IsDiagnosticLead(string word) =>
-        word
-            is "done"
-                or "failed"
-                or "fail"
-                or "failure"
-                or "error"
-                or "missing"
-                or "retry"
-                or "succeeded"
-                or "success"
-                or "complete"
-                or "completed";
-
-    private static bool AllWordsAreLowerOrdinary(string[] words, int start, int count)
+    private static bool AllWordsAreOrdinary(string[] words, int start, int count)
     {
         for (var index = start; index < count; index++)
         {
-            if (!IsLowerOrdinaryWord(words[index]))
+            if (!IsOrdinaryWord(words[index]))
             {
                 return false;
             }
@@ -997,10 +1017,7 @@ public static class Urls
         return true;
     }
 
-    private static bool RemainingWordsAreLowerOrdinary(string[] words, int start, int count) =>
-        AllWordsAreLowerOrdinary(words, start, count);
-
-    private static bool IsLowerOrdinaryWord(string raw)
+    private static bool IsOrdinaryWord(string raw)
     {
         var word = TrimDiagnosticWord(raw);
         if (word.Length == 0)
@@ -1020,7 +1037,7 @@ public static class Urls
             }
         }
 
-        return string.Equals(word, word.ToLowerInvariant(), StringComparison.Ordinal);
+        return true;
     }
 
     private static bool IsFailureOutcome(string word) =>
@@ -1301,7 +1318,7 @@ public static class Urls
                 continue;
             }
 
-            var colon = IsExistingDriveRelativeToken(token) ? -1 : CredentialColon(token);
+            var colon = CredentialColon(token);
             if (colon >= 0)
             {
                 var atToken = -1;
@@ -1441,7 +1458,15 @@ public static class Urls
         }
 
         var prefix = token.AsSpan(0, cut);
-        var rest = token.AsSpan(cut + 1);
+        var end = token.Length;
+        var closing = '\0';
+        if (end > cut + 1 && token[end - 1] is '\'' or '"')
+        {
+            closing = token[end - 1];
+            end--;
+        }
+
+        var rest = token.AsSpan(cut + 1, end - (cut + 1));
         if (
             rest.Length == 0
             || (token[cut] == '#' && !rest.Contains('='))
@@ -1457,7 +1482,7 @@ public static class Urls
             return false;
         }
 
-        replaced = token[..cut];
+        replaced = closing == '\0' ? token[..cut] : token[..cut] + closing;
         return true;
     }
 
@@ -1674,55 +1699,6 @@ public static class Urls
     private static bool IsDriveRelativePath(string value) =>
         IsDrivePath(value) && (value.Length == 2 || value[2] is not ('/' or '\\'));
 
-    private static bool IsExistingDriveRelativePath(string value)
-    {
-        var candidate = value;
-        var cut = candidate.IndexOfAny(['?', '#']);
-        if (cut >= 0)
-        {
-            candidate = candidate[..cut];
-        }
-
-        if (!IsDriveRelativePath(candidate) || !candidate.Contains('@', StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        try
-        {
-            return File.Exists(candidate) || Directory.Exists(candidate);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return false;
-        }
-    }
-
-    private static bool IsExistingDriveRelativeToken(string token)
-    {
-        var candidate = token;
-        var cut = candidate.IndexOfAny(['?', '#']);
-        if (cut >= 0)
-        {
-            candidate = candidate[..cut];
-        }
-
-        candidate = candidate.TrimEnd('.', ',', ';', ':', '!', '?', ')', ']', '\'', '"');
-        if (!IsDriveRelativePath(candidate) || !candidate.Contains('@', StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        try
-        {
-            return File.Exists(candidate) || Directory.Exists(candidate);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return false;
-        }
-    }
-
     private static bool IsLocalPathValue(string value)
     {
         if (value.StartsWith("//", StringComparison.Ordinal))
@@ -1833,7 +1809,6 @@ public static class Urls
             if (
                 IsDriveRelativePath(trimmed)
                 && trimmed.Contains('@', StringComparison.Ordinal)
-                && !IsExistingDriveRelativePath(trimmed)
             )
             {
                 return StripMalformedAddress(trimmed);
@@ -1872,7 +1847,7 @@ public static class Urls
                 IsLocalPathValue(trimmed)
                 && (
                     !trimmed.Contains(':', StringComparison.Ordinal)
-                    || IsExistingDriveRelativePath(trimmed)
+                    || !trimmed.Contains('@', StringComparison.Ordinal)
                 )
             )
             {
@@ -1934,20 +1909,47 @@ public static class Urls
     // credential tokens with host-like suffixes are stripped.
     public static string Redact(Uri uri)
     {
-        var builder = new UriBuilder(uri)
+        var original = uri.OriginalString;
+        var pathSpan = OriginalPathSpan(original);
+        if (pathSpan is null || !HasPathWhitespace(original, pathSpan.Value))
         {
-            UserName = string.Empty,
-            Password = string.Empty,
-            Query = string.Empty,
-            Fragment = string.Empty,
-        };
-        return RedactHttpPath(
-            builder.Uri.GetLeftPart(UriPartial.Path),
-            OriginalPath(uri.OriginalString)
-        );
+            var builder = new UriBuilder(uri)
+            {
+                UserName = string.Empty,
+                Password = string.Empty,
+                Query = string.Empty,
+                Fragment = string.Empty,
+            };
+            return RedactHttpPath(builder.Uri.GetLeftPart(UriPartial.Path), null);
+        }
+
+        try
+        {
+            var markers = BuildWhitespaceMarkers(original, pathSpan.Value, out var markedOriginal);
+            var marked = new Uri(markedOriginal);
+            var markedBuilder = new UriBuilder(marked)
+            {
+                UserName = string.Empty,
+                Password = string.Empty,
+                Query = string.Empty,
+                Fragment = string.Empty,
+            };
+            return RedactHttpPath(markedBuilder.Uri.GetLeftPart(UriPartial.Path), markers);
+        }
+        catch (UriFormatException)
+        {
+            var builder = new UriBuilder(uri)
+            {
+                UserName = string.Empty,
+                Password = string.Empty,
+                Query = string.Empty,
+                Fragment = string.Empty,
+            };
+            return RedactHttpPath(builder.Uri.GetLeftPart(UriPartial.Path), null);
+        }
     }
 
-    private static string? OriginalPath(string original)
+    private static (int Start, int End)? OriginalPathSpan(string original)
     {
         var scheme = original.IndexOf("://", StringComparison.Ordinal);
         if (scheme < 0)
@@ -1967,57 +1969,83 @@ public static class Urls
             pathEnd = original.Length;
         }
 
-        return original[authorityEnd..pathEnd];
+        return (authorityEnd, pathEnd);
     }
 
-    private static List<bool> OriginalPathTokenFlags(string? originalPath)
+    private static bool HasPathWhitespace(string text, (int Start, int End) span)
     {
-        var flags = new List<bool>();
-        if (originalPath is null)
+        for (var index = span.Start; index < span.End; index++)
         {
-            return flags;
+            if (char.IsWhiteSpace(text[index]))
+            {
+                return true;
+            }
         }
 
-        var index = 0;
-        var pendingIndependent = false;
-        while (index < originalPath.Length)
+        return false;
+    }
+
+    private static Dictionary<string, string> BuildWhitespaceMarkers(
+        string original,
+        (int Start, int End) span,
+        out string markedOriginal
+    )
+    {
+        var originalPath = original[span.Start..span.End];
+        var used = new HashSet<char>(original);
+        var markerByWhitespace = new Dictionary<char, char>();
+        var encodings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var nextMarker = 0xE000;
+        for (var index = span.Start; index < span.End; index++)
         {
-            while (
-                index < originalPath.Length
-                && (char.IsWhiteSpace(originalPath[index]) || IsEncodedSpace(originalPath, index))
-            )
+            var current = original[index];
+            if (!char.IsWhiteSpace(current) || markerByWhitespace.ContainsKey(current))
             {
-                if (IsEncodedSpace(originalPath, index))
+                continue;
+            }
+
+            char marker;
+            string escape;
+            while (true)
+            {
+                if (nextMarker > 0xF8FF)
                 {
-                    index += 3;
-                    continue;
+                    throw new UriFormatException("no whitespace marker available");
                 }
 
-                pendingIndependent = true;
-                index++;
+                marker = (char)nextMarker++;
+                escape = Uri.EscapeDataString(marker.ToString());
+                if (
+                    !used.Contains(marker)
+                    && !originalPath.Contains(escape, StringComparison.OrdinalIgnoreCase)
+                )
+                {
+                    break;
+                }
             }
 
-            if (index >= originalPath.Length)
-            {
-                break;
-            }
+            used.Add(marker);
+            markerByWhitespace[current] = marker;
+            encodings[escape] = Uri.EscapeDataString(current.ToString());
+        }
 
-            flags.Add(pendingIndependent);
-            pendingIndependent = false;
-            while (
-                index < originalPath.Length
-                && !char.IsWhiteSpace(originalPath[index])
-                && !IsEncodedSpace(originalPath, index)
-            )
+        var chars = original.ToCharArray();
+        for (var index = span.Start; index < span.End; index++)
+        {
+            if (markerByWhitespace.TryGetValue(chars[index], out var marker))
             {
-                index++;
+                chars[index] = marker;
             }
         }
 
-        return flags;
+        markedOriginal = new string(chars);
+        return encodings;
     }
 
-    private static string RedactHttpPath(string value, string? originalPath)
+    private static string RedactHttpPath(
+        string value,
+        IReadOnlyDictionary<string, string>? markerEncodings
+    )
     {
         var schemeSeparator = value.IndexOf("://", StringComparison.Ordinal);
         if (schemeSeparator < 0)
@@ -2032,47 +2060,116 @@ public static class Urls
         }
 
         var path = value[pathStart..];
-        var tokenFlags = OriginalPathTokenFlags(originalPath);
         var builder = new StringBuilder(value.Length);
         builder.Append(value, 0, pathStart);
         var index = 0;
-        var tokenIndex = 0;
+        var pendingIndependent = false;
         while (index < path.Length)
         {
+            while (
+                index < path.Length
+                && TryReadPathDelimiter(
+                    path,
+                    index,
+                    markerEncodings,
+                    out var length,
+                    out var replacement,
+                    out var delimiterIndependent
+                )
+            )
+            {
+                builder.Append(replacement);
+                if (delimiterIndependent)
+                {
+                    pendingIndependent = true;
+                }
+
+                index += length;
+            }
+
+            if (index >= path.Length)
+            {
+                break;
+            }
+
             var tokenStart = index;
-            while (index < path.Length && !IsPathTokenDelimiter(path, index))
+            while (
+                index < path.Length
+                && !TryReadPathDelimiter(
+                    path,
+                    index,
+                    markerEncodings,
+                    out _,
+                    out _,
+                    out _
+                )
+            )
             {
                 index++;
             }
 
-            if (index > tokenStart)
-            {
-                var independent =
-                    tokenIndex < tokenFlags.Count && tokenFlags[tokenIndex];
-                tokenIndex++;
-                builder.Append(RedactPathDataToken(path[tokenStart..index], independent));
-            }
-
-            if (index < path.Length)
-            {
-                if (IsEncodedSpace(path, index))
-                {
-                    builder.Append("%20");
-                    index += 3;
-                }
-                else
-                {
-                    builder.Append("%20");
-                    index++;
-                }
-            }
+            var independent = pendingIndependent;
+            pendingIndependent = false;
+            builder.Append(RedactPathDataToken(path[tokenStart..index], independent));
         }
 
         return builder.ToString();
     }
 
-    private static bool IsPathTokenDelimiter(string value, int index) =>
-        char.IsWhiteSpace(value[index]) || IsEncodedSpace(value, index);
+    private static bool TryReadPathDelimiter(
+        string path,
+        int index,
+        IReadOnlyDictionary<string, string>? markerEncodings,
+        out int length,
+        out string replacement,
+        out bool independent
+    )
+    {
+        if (IsEncodedSpace(path, index))
+        {
+            length = 3;
+            replacement = "%20";
+            independent = false;
+            return true;
+        }
+
+        if (markerEncodings is not null)
+        {
+            foreach (var pair in markerEncodings)
+            {
+                if (
+                    index + pair.Key.Length <= path.Length
+                    && string.Compare(
+                        path,
+                        index,
+                        pair.Key,
+                        0,
+                        pair.Key.Length,
+                        StringComparison.OrdinalIgnoreCase
+                    ) == 0
+                )
+                {
+                    length = pair.Key.Length;
+                    replacement = pair.Value;
+                    independent = true;
+                    return true;
+                }
+            }
+        }
+
+        if (char.IsWhiteSpace(path[index]))
+        {
+            length = 1;
+            replacement = "%20";
+            independent = false;
+            return true;
+        }
+
+        length = 0;
+        replacement = "";
+        independent = false;
+        return false;
+    }
 
     private static bool IsEncodedSpace(string value, int index) =>
         index + 2 < value.Length
@@ -2128,13 +2225,9 @@ public static class Urls
             }
 
             var host = token.AsSpan(slashHostStart, slashHostEnd - slashHostStart);
-            return IsAddressLiteralHost(host) || IsPathHostLabel(host)
-                ? StripMalformedAddress(token)
-                : host.Length == 1 && IsSingleLetterHostPathData(token, slashAt)
-                    ? token
-                    : host.Length == 1
-                        ? StripMalformedAddress(token)
-                        : token;
+            return host.Length == 1 && IsSingleLetterHostPathData(token, slashAt)
+                ? token
+                : StripMalformedAddress(token);
         }
 
         if (IsDrivePath(token))
@@ -2145,22 +2238,29 @@ public static class Urls
                 return token;
             }
 
-            var hostStart = driveAt + 1;
-            var hostEnd = hostStart;
-            while (hostEnd < token.Length && token[hostEnd] is not ('/' or '\\' or '?' or '#'))
-            {
-                hostEnd++;
-            }
-
-            var host = token.AsSpan(hostStart, hostEnd - hostStart);
-            return IsAddressLiteralHost(host) || IsPathHostLabel(host)
-                ? StripMalformedAddress(token)
-                : token;
+            return IsSingleLetterDrivePathData(token)
+                ? token
+                : StripMalformedAddress(token);
         }
 
         return token.Contains('@', StringComparison.Ordinal)
             ? StripMalformedAddress(token)
             : token;
+    }
+
+    private static bool IsSingleLetterDrivePathData(string token)
+    {
+        if (
+            token.Length < 5
+            || !char.IsAsciiLetter(token[0])
+            || token[1] != ':'
+            || token[3] != '@'
+        )
+        {
+            return false;
+        }
+
+        return token.Length == 5 || token[5] is '/' or '\\' or '?' or '#';
     }
 
     private static bool IsPathHostLabel(ReadOnlySpan<char> host)

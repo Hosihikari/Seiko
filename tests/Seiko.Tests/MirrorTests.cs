@@ -4275,6 +4275,14 @@ public sealed class MirrorTests
             { "error https://127.0.0.1/a?x=abc status SECRET", "error https://127.0.0.1/a" },
             { "error https://127.0.0.1/a?x=abc error SECRET", "error https://127.0.0.1/a" },
             { "error https://127.0.0.1/a?x=abc status: timeout SECRET", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?x=abc error secret", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?x=abc error secret tail", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?x=abc failure secret", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?x=abc timeout secret", "error https://127.0.0.1/a" },
+            {
+                "error https://intranet:8080 pkg@v1.2/bin?sig=SECRET",
+                "error https://intranet:8080/ pkg@v1.2/bin"
+            },
             {
                 "error https://intranet:8080 pkg@v1.2/bin",
                 "error https://intranet:8080/ pkg@v1.2/bin"
@@ -4295,6 +4303,26 @@ public sealed class MirrorTests
                 "error https://127.0.0.1/a?x=abc read failed",
                 "error https://127.0.0.1/a read failed"
             },
+            {
+                "error https://127.0.0.1/a?x=abc status=401",
+                "error https://127.0.0.1/a status=401"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc connection reset by peer",
+                "error https://127.0.0.1/a connection reset by peer"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc SSL certificate verification failed",
+                "error https://127.0.0.1/a SSL certificate verification failed"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc invalid signature",
+                "error https://127.0.0.1/a invalid signature"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc failed to open",
+                "error https://127.0.0.1/a failed to open"
+            },
         };
 
     [Theory]
@@ -4310,11 +4338,14 @@ public sealed class MirrorTests
     [MemberData(nameof(SourceRemoveIdFreeTextCases))]
     public void Mcp_AuditRedactsSourceRemoveIdFreeTextAuditLog(string id, string expected)
     {
-        var (_, auditText) = RunSourceRemoveAudit(id);
+        var (entry, auditText) = RunSourceRemoveAudit(id);
 
         Assert.Contains("not found", auditText);
+        var argument = entry["arguments"]!["id"]!.GetValue<string>();
+        var resultText = entry["result"]!.GetValue<string>();
+        Assert.Equal(expected, argument);
         AssertNoSubstringUnless(
-            auditText,
+            argument,
             expected,
             "PASS",
             "WORD",
@@ -4322,7 +4353,20 @@ public sealed class MirrorTests
             "SECRETTAIL",
             "sig=SEC",
             "SECRET",
-            "moreSecret"
+            "moreSecret",
+            "secret"
+        );
+        AssertNoSubstringUnless(
+            resultText,
+            expected,
+            "PASS",
+            "WORD",
+            "FIRST",
+            "SECRETTAIL",
+            "sig=SEC",
+            "SECRET",
+            "moreSecret",
+            "secret"
         );
     }
 
@@ -4343,7 +4387,8 @@ public sealed class MirrorTests
             "SECRETTAIL",
             "sig=SEC",
             "SECRET",
-            "moreSecret"
+            "moreSecret",
+            "secret"
         );
     }
 
@@ -4377,6 +4422,308 @@ public sealed class MirrorTests
             "error https://127.0.0.1/a",
             entry["arguments"]!["id"]!.GetValue<string>()
         );
+
+        var (reportEntry, _) = RunSourceRemoveAudit(
+            "error https://intranet:8080 pkg@v1.2/bin?sig=SECRET"
+        );
+        Assert.Equal(
+            "source 'error https://intranet:8080/ pkg@v1.2/bin' not found",
+            reportEntry["result"]!.GetValue<string>()
+        );
+        Assert.Equal(
+            "error https://intranet:8080/ pkg@v1.2/bin",
+            reportEntry["arguments"]!["id"]!.GetValue<string>()
+        );
+    }
+
+    [Theory]
+    [InlineData("HTTP 503")]
+    [InlineData("status=401")]
+    [InlineData("connection reset by peer")]
+    [InlineData("SSL certificate verification failed")]
+    [InlineData("invalid signature")]
+    [InlineData("certificate expired")]
+    [InlineData("host not found")]
+    [InlineData("read failed")]
+    [InlineData("failed to open")]
+    [InlineData("status: timeout")]
+    public void Mcp_AuditPreservesQueryTailDiagnosticsInSourceRemoveArgumentsAndResult(
+        string tail
+    )
+    {
+        var id = $"error https://127.0.0.1/a?x=abc {tail}";
+        var expected = $"error https://127.0.0.1/a {tail}";
+        var (entry, auditText) = RunSourceRemoveAudit(id);
+
+        Assert.Equal(expected, entry["arguments"]!["id"]!.GetValue<string>());
+        Assert.Equal($"source '{expected}' not found", entry["result"]!.GetValue<string>());
+        Assert.DoesNotContain("x=abc", auditText);
+    }
+
+    [Theory]
+    [InlineData("error secret")]
+    [InlineData("error secret tail")]
+    [InlineData("failure secret")]
+    [InlineData("timeout secret")]
+    [InlineData("status=401 SECRET")]
+    [InlineData("status SECRET")]
+    [InlineData("error SECRET")]
+    [InlineData("status: timeout SECRET")]
+    public void Mcp_AuditHidesQueryTailSecretsConsistentlyInSourceRemoveArgumentsAndResult(
+        string tail
+    )
+    {
+        var id = $"error https://127.0.0.1/a?x=abc {tail}";
+        const string expected = "error https://127.0.0.1/a";
+        var (entry, auditText) = RunSourceRemoveAudit(id);
+
+        Assert.Equal(expected, entry["arguments"]!["id"]!.GetValue<string>());
+        Assert.Equal(
+            $"source '{expected}' not found",
+            entry["result"]!.GetValue<string>()
+        );
+        Assert.DoesNotContain("secret", auditText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static TheoryData<string, string, string> EmbeddedCredentialAddressFieldCases =>
+        new()
+        {
+            {
+                "index",
+                "https://127.0.0.1/a u:PASS@x/a",
+                "https://127.0.0.1/a%20x/a"
+            },
+            {
+                "index",
+                "https://127.0.0.1/a u:PASS@intranet:8080/a",
+                "https://127.0.0.1/a%20intranet:8080/a"
+            },
+            {
+                "index",
+                "https://127.0.0.1/a /user:PASS@intranet:8080/a",
+                "https://127.0.0.1/a%20/intranet:8080/a"
+            },
+            {
+                "index",
+                "https://127.0.0.1/a u:PASS@内部/a",
+                "https://127.0.0.1/a%20%E5%86%85%E9%83%A8/a"
+            },
+            {
+                "index",
+                "https://127.0.0.1/a /user:PASS@内部/a",
+                "https://127.0.0.1/a%20/%E5%86%85%E9%83%A8/a"
+            },
+            {
+                "index",
+                "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
+                "https://127.0.0.1/c%20http://intranet/a"
+            },
+            {
+                "index",
+                "https://127.0.0.1/a\thttp://user:PASS@intranet/a",
+                "https://127.0.0.1/a%09http://intranet/a"
+            },
+            {
+                "mirrors",
+                "https://127.0.0.1/a u:PASS@x/a",
+                "https://127.0.0.1/a%20x/a"
+            },
+            {
+                "mirrors",
+                "https://127.0.0.1/a u:PASS@intranet:8080/a",
+                "https://127.0.0.1/a%20intranet:8080/a"
+            },
+            {
+                "mirrors",
+                "https://127.0.0.1/a /user:PASS@intranet:8080/a",
+                "https://127.0.0.1/a%20/intranet:8080/a"
+            },
+            {
+                "mirrors",
+                "https://127.0.0.1/a u:PASS@内部/a",
+                "https://127.0.0.1/a%20%E5%86%85%E9%83%A8/a"
+            },
+            {
+                "mirrors",
+                "https://127.0.0.1/a /user:PASS@内部/a",
+                "https://127.0.0.1/a%20/%E5%86%85%E9%83%A8/a"
+            },
+            {
+                "mirrors",
+                "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
+                "https://127.0.0.1/c%20http://intranet/a"
+            },
+            {
+                "mirrors",
+                "https://127.0.0.1/a\thttp://user:PASS@intranet/a",
+                "https://127.0.0.1/a%09http://intranet/a"
+            },
+            {
+                "tokenHosts",
+                "https://127.0.0.1/a u:PASS@x/a",
+                "https://127.0.0.1/a%20x/a"
+            },
+            {
+                "tokenHosts",
+                "https://127.0.0.1/a u:PASS@intranet:8080/a",
+                "https://127.0.0.1/a%20intranet:8080/a"
+            },
+            {
+                "tokenHosts",
+                "https://127.0.0.1/a /user:PASS@intranet:8080/a",
+                "https://127.0.0.1/a%20/intranet:8080/a"
+            },
+            {
+                "tokenHosts",
+                "https://127.0.0.1/a u:PASS@内部/a",
+                "https://127.0.0.1/a%20%E5%86%85%E9%83%A8/a"
+            },
+            {
+                "tokenHosts",
+                "https://127.0.0.1/a /user:PASS@内部/a",
+                "https://127.0.0.1/a%20/%E5%86%85%E9%83%A8/a"
+            },
+            {
+                "tokenHosts",
+                "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
+                "https://127.0.0.1/c%20http://intranet/a"
+            },
+            {
+                "tokenHosts",
+                "https://127.0.0.1/a\thttp://user:PASS@intranet/a",
+                "https://127.0.0.1/a%09http://intranet/a"
+            },
+        };
+
+    [Theory]
+    [MemberData(nameof(EmbeddedCredentialAddressFieldCases))]
+    public void Mcp_AuditRedactsEmbeddedCredentialsAcrossAddressFieldsAndResults(
+        string field,
+        string input,
+        string expected
+    )
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            auditLog: audit
+        );
+        var arguments = new JsonObject
+        {
+            ["root"] = fixture.Root,
+            ["id"] = "bad",
+            ["index"] = "https://example.invalid/index.json",
+        };
+        if (field == "index")
+        {
+            arguments["index"] = input;
+        }
+        else
+        {
+            arguments[field] = new JsonArray(input);
+        }
+
+        var result = CallTool(server, "source_add", arguments);
+
+        var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        var audited = field == "index"
+            ? entry["arguments"]!["index"]!.GetValue<string>()
+            : entry["arguments"]![field]![0]!.GetValue<string>();
+        Assert.Equal(expected, audited);
+        var auditText = File.ReadAllText(audit);
+        Assert.DoesNotContain("PASS", auditText);
+        Assert.DoesNotContain("PASS", ToolText(result));
+    }
+
+    [Theory]
+    [InlineData(
+        "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
+        "https://127.0.0.1/c%20http://intranet/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a u:PASS@intranet:8080/a",
+        "https://127.0.0.1/a%20intranet:8080/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a u:PASS@内部/a",
+        "https://127.0.0.1/a%20%E5%86%85%E9%83%A8/a"
+    )]
+    public void CliSourceListAndStatus_RedactEmbeddedCredentials(string configured, string expected)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", configured)]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var list = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, list.ExitCode);
+        Assert.Equal(
+            expected,
+            JsonNode.Parse(list.Stdout)!["data"]![0]!["index"]!.GetValue<string>()
+        );
+        Assert.DoesNotContain("PASS", list.Stdout);
+
+        var status = Cli.Run(
+            ["source", "status", "--root", fixture.Root, "--offline", "--json"],
+            env
+        );
+        Assert.Equal(
+            expected,
+            JsonNode.Parse(status.Stdout)!["data"]![0]!["locations"]![0]!["url"]!
+                .GetValue<string>()
+        );
+        Assert.DoesNotContain("PASS", status.Stdout);
+    }
+
+    [WindowsFact]
+    public void Mcp_SourceAdd_MasksDriveRelativeCredentialShapeRegardlessOfDirectoryExistence()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var token = "PASS" + Guid.NewGuid().ToString("N")[..8];
+        var leaf = Guid.NewGuid().ToString("N")[..8];
+        var relativeDirectory = Path.Combine($"{token}@localhost", leaf);
+        Directory.CreateDirectory(relativeDirectory);
+        try
+        {
+            var audit = Path.Combine(fixture.Root, "audit.jsonl");
+            var server = new Seiko.McpServer.SeikoMcpServer(
+                fixture.Root,
+                allowMutations: true,
+                auditLog: audit
+            );
+            var expected = $"localhost//{leaf}";
+            foreach (var input in new[]
+            {
+                $"C:{token}@localhost//{leaf}#SECRET",
+                $"C:{token}@localhost//{leaf}?key=SECRET",
+            })
+            {
+                CallTool(
+                    server,
+                    "source_add",
+                    new JsonObject
+                    {
+                        ["root"] = fixture.Root,
+                        ["id"] = "test1",
+                        ["index"] = input,
+                    }
+                );
+                var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+                Assert.Equal(expected, entry["arguments"]!["index"]!.GetValue<string>());
+                Assert.Contains(expected, entry["result"]!.GetValue<string>());
+            }
+
+            var auditText = File.ReadAllText(audit);
+            Assert.DoesNotContain(token, auditText);
+            Assert.DoesNotContain("SECRET", auditText);
+        }
+        finally
+        {
+            Directory.Delete(Path.Combine($"{token}@localhost"), recursive: true);
+        }
     }
 
     [Theory]
@@ -4448,6 +4795,24 @@ public sealed class MirrorTests
         );
 
         Assert.Contains("PASS", error.InnerException!.Message);
+    }
+
+    [Fact]
+    public void AssertNoSubstringUnless_OnlySkipsOneExpectedOccurrence()
+    {
+        var method = typeof(MirrorTests).GetMethod(
+            "AssertNoSubstringUnless",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static
+        )!;
+        const string expected = "https://127.0.0.1/pkg/PASS/index.json";
+
+        var error = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+            method.Invoke(null, [expected + "\n" + expected, expected, new[] { "PASS" }])
+        );
+        Assert.Contains("PASS", error.InnerException!.Message);
+        Assert.Null(
+            Record.Exception(() => method.Invoke(null, [expected, expected, new[] { "PASS" }]))
+        );
     }
 
     [Theory]
@@ -5253,10 +5618,41 @@ public sealed class MirrorTests
         params string[] values
     )
     {
-        var residual = output.Replace(expected, string.Empty, StringComparison.Ordinal);
+        var index = output.IndexOf(expected, StringComparison.Ordinal);
+        var residual = index < 0 ? output : output.Remove(index, expected.Length);
         foreach (var value in values)
         {
             Assert.DoesNotContain(value, residual);
+        }
+    }
+
+    private static void AssertJsonNoSubstringUnless(
+        JsonNode? node,
+        string expected,
+        params string[] values
+    )
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+                foreach (var pair in obj)
+                {
+                    AssertNoSubstringUnless(pair.Key, expected, values);
+                    AssertJsonNoSubstringUnless(pair.Value, expected, values);
+                }
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                {
+                    AssertJsonNoSubstringUnless(item, expected, values);
+                }
+                break;
+            case JsonValue value when value.TryGetValue<string>(out var text):
+                var message = text.StartsWith(expected + ": ", StringComparison.Ordinal)
+                    ? text[(expected.Length + 2)..]
+                    : text;
+                AssertNoSubstringUnless(message, expected, values);
+                break;
         }
     }
 
@@ -6535,15 +6931,22 @@ public sealed class MirrorTests
         var location = Assert.Single(status.Locations);
         Assert.Equal(redacted, location.Url);
         Assert.True(status.Selected is null || status.Selected == redacted);
-        var problems = string.Join("\n", status.Problems.Concat(location.Problems));
-        AssertNoSubstringUnless(problems, redacted, "PASS");
-        Assert.DoesNotContain("key=SEC", problems);
+        var problems = status.Problems.Concat(location.Problems).ToArray();
+        Assert.Contains("index not found", string.Join("\n", problems));
+        foreach (var problem in problems)
+        {
+            var message = problem.StartsWith(redacted + ": ", StringComparison.Ordinal)
+                ? problem[(redacted.Length + 2)..]
+                : problem;
+            AssertNoSubstringUnless(message, redacted, "PASS");
+            Assert.DoesNotContain("key=SEC", message);
+        }
         var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
         var json = Cli.Run(
             ["source", "status", "--root", fixture.Root, "--offline", "--json"],
             env
         );
-        AssertNoSubstringUnless(json.Stdout, redacted, "PASS");
+        AssertJsonNoSubstringUnless(JsonNode.Parse(json.Stdout), redacted, "PASS");
         Assert.DoesNotContain("key=SEC", json.Stdout);
         Assert.Equal(
             redacted,
@@ -6631,7 +7034,7 @@ public sealed class MirrorTests
         using var fixture = new Fixture();
         var unique = "seiko-drive-relative-" + Guid.NewGuid().ToString("N");
         var relative = $"C:pkg@v1/{unique}/index.json";
-        var expected = $"C:pkg@v1/{unique}/index.json";
+        var expected = $"v1/{unique}/index.json";
         var resolved = Path.GetFullPath(relative);
         Directory.CreateDirectory(Path.GetDirectoryName(resolved)!);
         try
