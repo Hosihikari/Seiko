@@ -8128,6 +8128,35 @@ public sealed class MirrorTests
     }
 
     [Theory]
+    [InlineData(
+        "C:first/a@v1/index.json # https://user:PASS@x/a",
+        "C:first/a@v1/index.json # https://x/a"
+    )]
+    [InlineData("C:file # https://user:PASS@x/a", "C:file # https://x/a")]
+    [InlineData(
+        "C:first/a@v1/index.json //ACCESSKEY@intranet/a",
+        "C:first/a@v1/index.json //intranet/a"
+    )]
+    public void Mcp_AuditRedactsIndependentAddressesAfterDriveRelativePath(
+        string id,
+        string expected
+    )
+    {
+        var (entry, auditText) = RunSourceRemoveAudit(id);
+
+        Assert.Equal(expected, entry["arguments"]!["id"]!.GetValue<string>());
+        Assert.Equal($"source '{expected}' not found", entry["result"]!.GetValue<string>());
+        Assert.DoesNotContain("PASS", auditText);
+        Assert.DoesNotContain("ACCESSKEY", auditText);
+
+        var (addEntry, addAuditText, _) = RunSourceAddAudit("index", id);
+
+        Assert.Equal(expected, addEntry["arguments"]!["index"]!.GetValue<string>());
+        Assert.DoesNotContain("PASS", addAuditText);
+        Assert.DoesNotContain("ACCESSKEY", addAuditText);
+    }
+
+    [Theory]
     [InlineData("done SECRET@account", false)]
     [InlineData("failed SECRET@account", false)]
     [InlineData("timeout KEY=SECRET@account", false)]

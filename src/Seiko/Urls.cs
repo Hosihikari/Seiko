@@ -31,6 +31,18 @@ public static class Urls
             return text;
         }
 
+        return TryRedactDriveRelativeWithTail(text, allowLocalPath: true, out var redacted)
+            ? redacted
+            : RedactFreeText(text);
+    }
+
+    private static bool TryRedactDriveRelativeWithTail(
+        string text,
+        bool allowLocalPath,
+        out string redacted
+    )
+    {
+        redacted = text;
         var leading = 0;
         while (leading < text.Length && char.IsWhiteSpace(text[leading]))
         {
@@ -43,19 +55,136 @@ public static class Urls
             trailing--;
         }
 
-        if (
-            leading < trailing
-            && IsDriveRelativePath(text[leading..trailing])
-            && text.AsSpan(leading, trailing - leading).Contains('@')
-        )
+        if (leading >= trailing)
         {
-            return text[..leading]
-                + RedactStructuredAddress(text[leading..trailing], allowLocalPath: true)
-                + text[trailing..];
+            return false;
         }
 
+        var trimmed = text[leading..trailing];
+        if (
+            !IsDriveRelativePath(trimmed)
+            || !trimmed.Contains('@', StringComparison.Ordinal)
+        )
+        {
+            return false;
+        }
+
+        var tokenStart = leading;
+        var tokenEnd = tokenStart;
+        var localEnd = trailing;
+        var hasFirstToken = false;
+        while (tokenStart < trailing)
+        {
+            while (tokenStart < trailing && char.IsWhiteSpace(text[tokenStart]))
+            {
+                tokenStart++;
+            }
+
+            if (tokenStart >= trailing)
+            {
+                break;
+            }
+
+            tokenEnd = tokenStart;
+            while (tokenEnd < trailing && !char.IsWhiteSpace(text[tokenEnd]))
+            {
+                tokenEnd++;
+            }
+
+            if (
+                hasFirstToken
+                && IsEmbeddedAddressToken(text, tokenStart, tokenEnd)
+            )
+            {
+                localEnd = tokenStart;
+                while (localEnd > leading && char.IsWhiteSpace(text[localEnd - 1]))
+                {
+                    localEnd--;
+                }
+
+                break;
+            }
+
+            hasFirstToken = true;
+            tokenStart = tokenEnd;
+        }
+
+        var local = text[leading..localEnd];
+        var localRedacted = RedactStructuredAddressCore(local, allowLocalPath);
+        if (localEnd == trailing)
+        {
+            redacted = text[..leading] + localRedacted + text[trailing..];
+            return true;
+        }
+
+        var tail = text[localEnd..trailing];
+        redacted =
+            text[..leading] + localRedacted + RedactFreeText(tail) + text[trailing..];
+        return true;
+    }
+
+    private static bool IsEmbeddedAddressToken(string text, int start, int end)
+    {
+        if (TokenStartsHttp(text, start, end))
+        {
+            return true;
+        }
+
+        var lead = start;
+        while (lead < end && IsAddressWrapper(text[lead]))
+        {
+            lead++;
+        }
+
+        var trail = end;
+        while (
+            trail > lead
+            && text[trail - 1] is ')' or ']' or '}' or '\'' or '"' or ',' or ';'
+        )
+        {
+            trail--;
+        }
+
+        if (trail <= lead)
+        {
+            return false;
+        }
+
+        var core = text.AsSpan(lead, trail - lead);
+        if (
+            (core.StartsWith("//", StringComparison.Ordinal)
+                || core.StartsWith("\\\\", StringComparison.Ordinal))
+            && core.Contains('@')
+        )
+        {
+            return true;
+        }
+
+        var at = core.IndexOf('@');
+        if (at <= 0)
+        {
+            return false;
+        }
+
+        var colon = core[..at].IndexOf(':');
+        if (colon <= 0)
+        {
+            return false;
+        }
+
+        return !(
+            colon == 1
+            && char.IsAsciiLetter(core[0])
+            && core.Length > 2
+            && core[2] is not ('/' or '\\')
+        );
+    }
+
+    private static string RedactFreeText(string text)
+    {
         var builder = new StringBuilder(text.Length);
         var cursor = 0;
+        var hadUrl = false;
         QuotedUrlScan? quotedScan = null;
         FreeTextTokens? tokens = null;
         while (cursor < text.Length)
@@ -63,7 +192,7 @@ public static class Urls
             var urlStart = FindNextHttp(text, cursor);
             if (urlStart < 0)
             {
-                builder.Append(RedactProse(text[cursor..]));
+                builder.Append(RedactProse(text[cursor..], preserveIdentity: hadUrl));
                 break;
             }
 
@@ -75,10 +204,11 @@ public static class Urls
                     proseEnd--;
                 }
 
-                builder.Append(RedactProse(text[cursor..proseEnd]));
+                builder.Append(RedactProse(text[cursor..proseEnd], preserveIdentity: hadUrl));
                 builder.Append(text, proseEnd, urlStart - proseEnd);
             }
 
+            hadUrl = true;
             var quoted = urlStart > 0 && text[urlStart - 1] is '\'' or '"';
             if (quoted)
             {
@@ -1477,6 +1607,15 @@ public static class Urls
                 continue;
             }
 
+            if (
+                token.Contains('@', StringComparison.Ordinal)
+                && IsWrappedUnambiguousDrivePath(token)
+            )
+            {
+                current++;
+                continue;
+            }
+
             var colon = CredentialColon(token);
             if (colon >= 0)
             {
@@ -1629,6 +1768,31 @@ public static class Urls
 
         var value = token.IndexOf(':');
         return value > 0 && value < token.Length - 1 ? value : -1;
+    }
+
+    private static bool IsWrappedUnambiguousDrivePath(string token)
+    {
+        var lead = 0;
+        while (lead < token.Length && token[lead] is '\'' or '"' or '(' or '[')
+        {
+            lead++;
+        }
+
+        var trail = token.Length;
+        while (trail > lead && token[trail - 1] is '\'' or '"' or ')' or ']')
+        {
+            trail--;
+        }
+
+        if (trail <= lead || lead == 0 && trail == token.Length)
+        {
+            return false;
+        }
+
+        var core = token[lead..trail];
+        return IsDriveRelativePath(core)
+            && !LocalHasCredentialColon(core)
+            && !IsAmbiguousDriveRelativePath(core);
     }
 
     private static bool TryStripQuotedNetworkCredential(string token, out string replaced)
@@ -2012,6 +2176,18 @@ public static class Urls
         RedactStructuredAddress(value, allowLocalPath: false);
 
     private static string RedactStructuredAddress(string value, bool allowLocalPath = true)
+    {
+        if (
+            TryRedactDriveRelativeWithTail(value, allowLocalPath, out var redacted)
+        )
+        {
+            return redacted;
+        }
+
+        return RedactStructuredAddressCore(value, allowLocalPath);
+    }
+
+    private static string RedactStructuredAddressCore(string value, bool allowLocalPath)
     {
         var trimmed = value.Trim();
         if (trimmed.Length == 0)

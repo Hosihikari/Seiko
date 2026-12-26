@@ -1927,6 +1927,26 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
+    [InlineData(
+        "C:first/a@v1/index.json # https://user:PASS@x/a",
+        "C:first/a@v1/index.json # https://x/a"
+    )]
+    [InlineData("C:file # https://user:PASS@x/a", "C:file # https://x/a")]
+    [InlineData(
+        "C:first/a@v1/index.json //ACCESSKEY@intranet/a",
+        "C:first/a@v1/index.json //intranet/a"
+    )]
+    public void Redaction_RedactsIndependentAddressesAfterDriveRelativePath(
+        string input,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Urls.RedactAddress(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+        Assert.Equal(expected, Urls.RedactText(input));
+    }
+
+    [Theory]
     [InlineData("https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:*@v/r")]
     [InlineData("https://127.0.0.1/p v/r", "https://127.0.0.1/p%20v/r")]
     [InlineData("https://127.0.0.1/p%20q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:*@v/r")]
