@@ -7896,6 +7896,161 @@ public sealed class MirrorTests
         Assert.Empty(mirror.Requests);
     }
 
+    [WindowsFact]
+    public void SourceAdd_DisplaysDistinctReachableDriveRelativeDirectories()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var tag = Guid.NewGuid().ToString("N")[..12];
+        var firstRelative = $"C:seiko-drive-first-{tag}/a@v1/index.json";
+        var secondRelative = $"C:seiko-drive-second-{tag}/a@v1/index.json";
+        var firstResolved = Path.GetFullPath(firstRelative);
+        var secondResolved = Path.GetFullPath(secondRelative);
+        Directory.CreateDirectory(Path.GetDirectoryName(firstResolved)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(secondResolved)!);
+        File.WriteAllText(firstResolved, "{\"schemaVersion\":2,\"sei\":[]}");
+        File.WriteAllText(secondResolved, "{\"schemaVersion\":2,\"sei\":[]}");
+        try
+        {
+            var audit = Path.Combine(fixture.Root, "audit.jsonl");
+            var server = new Seiko.McpServer.SeikoMcpServer(
+                fixture.Root,
+                allowMutations: true,
+                defaultStore: fixture.StoreDirectory,
+                auditLog: audit
+            );
+            foreach (var (id, index) in new[]
+            {
+                ("first", firstRelative),
+                ("second", secondRelative),
+            })
+            {
+                var add = CallTool(
+                    server,
+                    "source_add",
+                    new JsonObject
+                    {
+                        ["root"] = fixture.Root,
+                        ["id"] = id,
+                        ["index"] = index,
+                    }
+                );
+                Assert.False(add["isError"]!.GetValue<bool>());
+                Assert.Contains(index, ToolText(add));
+            }
+
+            var listedRaw = new SeikoClient()
+                .ListSources(fixture.Root)
+                .ToDictionary(source => source.Id, source => source.Index);
+            Assert.Equal(firstRelative, listedRaw["first"]);
+            Assert.Equal(secondRelative, listedRaw["second"]);
+
+            var cliList = Cli.Run(
+                ["source", "list", "--root", fixture.Root, "--json"],
+                new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory }
+            );
+            Assert.Equal(0, cliList.ExitCode);
+            var cliListData = JsonNode.Parse(cliList.Stdout)!["data"]!.AsArray();
+            Assert.Equal(
+                firstRelative,
+                cliListData.Single(node => node!["id"]!.GetValue<string>() == "first")!["index"]!
+                    .GetValue<string>()
+            );
+            Assert.Equal(
+                secondRelative,
+                cliListData.Single(node => node!["id"]!.GetValue<string>() == "second")!["index"]!
+                    .GetValue<string>()
+            );
+
+            var statuses = new SeikoClient()
+                .SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+                .ToDictionary(status => status.Id);
+            foreach (var (id, relative) in new[]
+            {
+                ("first", firstRelative),
+                ("second", secondRelative),
+            })
+            {
+                Assert.True(statuses[id].Reachable);
+                Assert.Equal(relative, statuses[id].Selected);
+                Assert.Single(
+                    statuses[id].Locations,
+                    location => location.Url == relative
+                );
+            }
+
+            var cliStatus = Cli.Run(
+                ["source", "status", "--root", fixture.Root, "--offline", "--json"],
+                new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory }
+            );
+            var cliStatusUrls = JsonNode.Parse(cliStatus.Stdout)!["data"]!.AsArray()
+                .SelectMany(node =>
+                    node!["locations"]!.AsArray().Select(location => location!["url"]!.GetValue<string>())
+                )
+                .ToArray();
+            Assert.Contains(firstRelative, cliStatusUrls);
+            Assert.Contains(secondRelative, cliStatusUrls);
+
+            var mcpList = CallTool(
+                server,
+                "source_list",
+                new JsonObject { ["root"] = fixture.Root }
+            );
+            Assert.False(mcpList["isError"]!.GetValue<bool>());
+            var mcpListData = JsonNode.Parse(ToolText(mcpList))!.AsArray();
+            Assert.Equal(
+                firstRelative,
+                mcpListData.Single(node => node!["id"]!.GetValue<string>() == "first")!["index"]!
+                    .GetValue<string>()
+            );
+            Assert.Equal(
+                secondRelative,
+                mcpListData.Single(node => node!["id"]!.GetValue<string>() == "second")!["index"]!
+                    .GetValue<string>()
+            );
+
+            var mcpStatus = CallTool(
+                server,
+                "source_status",
+                new JsonObject { ["root"] = fixture.Root, ["offline"] = true }
+            );
+            Assert.False(mcpStatus["isError"]!.GetValue<bool>());
+            var mcpStatusUrls = JsonNode.Parse(ToolText(mcpStatus))!.AsArray()
+                .SelectMany(node =>
+                    node!["locations"]!.AsArray().Select(location => location!["url"]!.GetValue<string>())
+                )
+                .ToArray();
+            Assert.Contains(firstRelative, mcpStatusUrls);
+            Assert.Contains(secondRelative, mcpStatusUrls);
+
+            var auditEntries = File.ReadAllLines(audit)
+                .Select(line => JsonNode.Parse(line))
+                .Where(entry => entry?["tool"]?.GetValue<string>() == "source_add")
+                .Select(entry => entry!)
+                .ToArray();
+            Assert.Equal(
+                firstRelative,
+                auditEntries.Single(entry => entry["arguments"]!["id"]!.GetValue<string>() == "first")![
+                    "arguments"
+                ]!["index"]!.GetValue<string>()
+            );
+            Assert.Equal(
+                secondRelative,
+                auditEntries.Single(entry => entry["arguments"]!["id"]!.GetValue<string>() == "second")![
+                    "arguments"
+                ]!["index"]!.GetValue<string>()
+            );
+            var auditText = File.ReadAllText(audit);
+            Assert.Contains(firstRelative, auditText);
+            Assert.Contains(secondRelative, auditText);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(firstResolved)!)!, true);
+            Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(secondResolved)!)!, true);
+        }
+    }
+
     private sealed class RoutingHandler : HttpMessageHandler
     {
         private readonly Func<Uri, HttpResponseMessage> _respond;

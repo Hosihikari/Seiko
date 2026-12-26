@@ -466,6 +466,8 @@ public sealed class UrlRedactionTests
     [InlineData("C:\\pkg\\v1\\index.json")]
     [InlineData("d:/pkg@v1/index.json")]
     [InlineData("D:PKG/123/path")]
+    [InlineData("C:first/a@v1/index.json")]
+    [InlineData("C:second/a@v1/index.json")]
     [InlineData("foo//a@v1.2/#pkg")]
     public void RedactAddress_PreservesUnambiguousLocalPaths(string path)
     {
@@ -482,6 +484,7 @@ public sealed class UrlRedactionTests
     [InlineData("c:pkg@localhost/path", "localhost/path")]
     [InlineData("d:pkg@foo.bar/path", "foo.bar/path")]
     [InlineData("D:PKG@123/path", "123/path")]
+    [InlineData("C:pkg@v1/a b#prod", "v1/a b")]
     [InlineData("foo//a@v1.2/#pkg", "foo//a@v1.2/#pkg")]
     public void RedactValueAndText_RedactDriveRelativeTokens(string path, string expected)
     {
@@ -1698,4 +1701,20 @@ public sealed class UrlRedactionTests
         Assert.DoesNotContain("PASS", Urls.RedactText(input));
     }
 
+    [Fact]
+    public void Redaction_PreservesDistinctReachableDriveRelativeLocalPaths()
+    {
+        const string first = "C:first/a@v1/index.json";
+        const string second = "C:second/a@v1/index.json";
+
+        Assert.Equal(first, Urls.RedactAddress(first));
+        Assert.Equal(second, Urls.RedactAddress(second));
+        Assert.Equal(first, Urls.RedactValue(first));
+        Assert.Equal(second, Urls.RedactValue(second));
+        Assert.Equal(first, Urls.RedactText(first));
+        Assert.Equal(second, Urls.RedactText(second));
+        Assert.NotEqual(Urls.RedactAddress(first), Urls.RedactAddress(second));
+        Assert.NotEqual(Urls.RedactValue(first), Urls.RedactValue(second));
+        Assert.NotEqual(Urls.RedactText(first), Urls.RedactText(second));
+    }
 }

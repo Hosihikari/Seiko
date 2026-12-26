@@ -31,6 +31,29 @@ public static class Urls
             return text;
         }
 
+        var leading = 0;
+        while (leading < text.Length && char.IsWhiteSpace(text[leading]))
+        {
+            leading++;
+        }
+
+        var trailing = text.Length;
+        while (trailing > leading && char.IsWhiteSpace(text[trailing - 1]))
+        {
+            trailing--;
+        }
+
+        if (
+            leading < trailing
+            && IsDriveRelativePath(text[leading..trailing])
+            && text.AsSpan(leading, trailing - leading).Contains('@')
+        )
+        {
+            return text[..leading]
+                + RedactStructuredAddress(text[leading..trailing], allowLocalPath: true)
+                + text[trailing..];
+        }
+
         var builder = new StringBuilder(text.Length);
         var cursor = 0;
         QuotedUrlScan? quotedScan = null;
@@ -1488,10 +1511,18 @@ public static class Urls
             return -1;
         }
 
-        if (IsDrivePath(token) && token.Length > 2 && token[2] is '/' or '\\')
+        if (IsDrivePath(token))
         {
-            var driveColon = token.IndexOf(':', 2);
-            return driveColon > 0 && driveColon < token.Length - 1 ? driveColon : -1;
+            if (token.Length > 2 && token[2] is '/' or '\\')
+            {
+                var driveColon = token.IndexOf(':', 2);
+                return driveColon > 0 && driveColon < token.Length - 1 ? driveColon : -1;
+            }
+
+            // A drive-relative path whose `@` already follows a directory
+            // separator is a legal local path; its drive colon is not
+            // userinfo punctuation.
+            return IsAmbiguousDriveRelativePath(token) ? 1 : -1;
         }
 
         var value = token.IndexOf(':');
@@ -1694,6 +1725,27 @@ public static class Urls
     private static bool IsDriveRelativePath(string value) =>
         IsDrivePath(value) && (value.Length == 2 || value[2] is not ('/' or '\\'));
 
+    private static bool IsAmbiguousDriveRelativePath(string value)
+    {
+        if (!IsDriveRelativePath(value))
+        {
+            return false;
+        }
+
+        var pathEnd = value.IndexOfAny(['?', '#']);
+        var path = pathEnd < 0 ? value : value[..pathEnd];
+        var at = path.IndexOf('@', 2);
+        if (at < 0)
+        {
+            return false;
+        }
+
+        var firstSeparator = path.IndexOfAny(['/', '\\'], 2);
+        return firstSeparator < 0
+            || at < firstSeparator
+            || LocalHasCredentialColon(path);
+    }
+
     private static bool IsLocalPathValue(string value)
     {
         if (value.StartsWith("//", StringComparison.Ordinal))
@@ -1731,6 +1783,12 @@ public static class Urls
 
     private static bool LocalHasCredentialColon(string value)
     {
+        var queryOrFragment = value.IndexOfAny(['?', '#']);
+        if (queryOrFragment >= 0)
+        {
+            value = value[..queryOrFragment];
+        }
+
         var lastAt = value.LastIndexOf('@');
         if (lastAt < 0)
         {
@@ -1801,10 +1859,7 @@ public static class Urls
                 return StripMalformedAddress(trimmed);
             }
 
-            if (
-                IsDriveRelativePath(trimmed)
-                && trimmed.Contains('@', StringComparison.Ordinal)
-            )
+            if (IsAmbiguousDriveRelativePath(trimmed))
             {
                 return StripMalformedAddress(trimmed);
             }
@@ -1832,6 +1887,14 @@ public static class Urls
         }
 
         if (StartsHttpScheme(trimmed) && TryStrictHttp(trimmed, out _))
+        {
+            return RedactStructuredAddress(text, allowLocalPath: true);
+        }
+
+        if (
+            IsDriveRelativePath(trimmed)
+            && trimmed.Contains('@', StringComparison.Ordinal)
+        )
         {
             return RedactStructuredAddress(text, allowLocalPath: true);
         }
