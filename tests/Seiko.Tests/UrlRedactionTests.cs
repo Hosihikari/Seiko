@@ -441,8 +441,8 @@ public sealed class UrlRedactionTests
         "error https://127.0.0.1/a Failed to open"
     )]
     [InlineData("error https://127.0.0.1/a?x=abc 503", "error https://127.0.0.1/a 503")]
-    [InlineData("error C:pkg@v1.2/index.json", "error v1.2/index.json")]
-    [InlineData("error c:pkg@v1/index.json", "error v1/index.json")]
+    [InlineData("error C:pkg@v1.2/index.json", "error C:***@v1.2/index.json")]
+    [InlineData("error c:pkg@v1/index.json", "error c:***@v1/index.json")]
     public void RedactText_RemovesLexicalSecretsAndKeepsDiagnostics(string input, string expected)
     {
         Assert.Equal(expected, Urls.RedactText(input));
@@ -476,16 +476,16 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData("C:dir@localhost//a b", "localhost//a b")]
-    [InlineData("C:Dir@localhost/path", "localhost/path")]
-    [InlineData("c:pkg@v1/index.json", "v1/index.json")]
-    [InlineData("C:pkg@v1/index.json", "v1/index.json")]
-    [InlineData("C:pkg@v1.2/index.json", "v1.2/index.json")]
-    [InlineData("c:pkg@foo.bar/path", "foo.bar/path")]
-    [InlineData("c:pkg@localhost/path", "localhost/path")]
-    [InlineData("d:pkg@foo.bar/path", "foo.bar/path")]
-    [InlineData("D:PKG@123/path", "123/path")]
-    [InlineData("C:pkg@v1/a b#prod", "v1/a b")]
+    [InlineData("C:dir@localhost//a b", "C:***@localhost//a b")]
+    [InlineData("C:Dir@localhost/path", "C:***@localhost/path")]
+    [InlineData("c:pkg@v1/index.json", "c:***@v1/index.json")]
+    [InlineData("C:pkg@v1/index.json", "C:***@v1/index.json")]
+    [InlineData("C:pkg@v1.2/index.json", "C:***@v1.2/index.json")]
+    [InlineData("c:pkg@foo.bar/path", "c:***@foo.bar/path")]
+    [InlineData("c:pkg@localhost/path", "c:***@localhost/path")]
+    [InlineData("d:pkg@foo.bar/path", "d:***@foo.bar/path")]
+    [InlineData("D:PKG@123/path", "D:***@123/path")]
+    [InlineData("C:pkg@v1/a b#prod", "C:***@v1/a b#****")]
     [InlineData("foo//a@v1.2/#pkg", "foo//a@v1.2/#pkg")]
     public void RedactValueAndText_RedactDriveRelativeTokens(string path, string expected)
     {
@@ -524,12 +524,12 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData("error u:PASS@intranet/a", "error intranet/a")]
-    [InlineData("error u:PASS@localhost//a", "error localhost//a")]
-    [InlineData("error c:pkg@foo.bar/path", "error foo.bar/path")]
-    [InlineData("error c:pkg@localhost/path", "error localhost/path")]
-    [InlineData("error d:pkg@foo.bar/path", "error foo.bar/path")]
-    [InlineData("error D:PKG@123/path", "error 123/path")]
+    [InlineData("error u:PASS@intranet/a", "error u:****@intranet/a")]
+    [InlineData("error u:PASS@localhost//a", "error u:****@localhost//a")]
+    [InlineData("error c:pkg@foo.bar/path", "error c:***@foo.bar/path")]
+    [InlineData("error c:pkg@localhost/path", "error c:***@localhost/path")]
+    [InlineData("error d:pkg@foo.bar/path", "error d:***@foo.bar/path")]
+    [InlineData("error D:PKG@123/path", "error D:***@123/path")]
     public void RedactText_RedactsDriveShapeCredentialsWithoutHostHeuristics(
         string input,
         string expected
@@ -595,13 +595,13 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData("u:PASS@intranet/a", "intranet/a", "intranet/a")]
-    [InlineData("u:pass@intranet/a", "intranet/a", "intranet/a")]
-    [InlineData("u:PaSs@localhost//a", "localhost//a", "localhost//a")]
-    [InlineData("u:abc123@localhost/a", "localhost/a", "localhost/a")]
-    [InlineData("U:pAsS@intranet/a", "intranet/a", "intranet/a")]
-    [InlineData("u:pass@127.0.0.1/path", "127.0.0.1/path", "127.0.0.1/path")]
-    [InlineData("d:pkg@foo.bar/path", "foo.bar/path", "foo.bar/path")]
+    [InlineData("u:PASS@intranet/a", "u:****@intranet/a", "intranet/a")]
+    [InlineData("u:pass@intranet/a", "u:****@intranet/a", "intranet/a")]
+    [InlineData("u:PaSs@localhost//a", "u:****@localhost//a", "localhost//a")]
+    [InlineData("u:abc123@localhost/a", "u:******@localhost/a", "localhost/a")]
+    [InlineData("U:pAsS@intranet/a", "U:****@intranet/a", "intranet/a")]
+    [InlineData("u:pass@127.0.0.1/path", "u:****@127.0.0.1/path", "127.0.0.1/path")]
+    [InlineData("d:pkg@foo.bar/path", "d:***@foo.bar/path", "foo.bar/path")]
     [InlineData(
         "file:///user:PASS@localhost/a?sig=SECRET",
         "file:///localhost/a",
@@ -761,20 +761,21 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData("c:pass@intranet/a", "intranet/a")]
-    [InlineData("C:PASS@localhost//a", "localhost//a")]
-    [InlineData("c:abc123@localhost/a", "localhost/a")]
-    [InlineData("d:pkg@foo.bar/path", "foo.bar/path")]
-    [InlineData("D:PKG@123/path", "123/path")]
-    [InlineData("C:PASS@localhost//a#SECRET", "localhost//a")]
-    [InlineData("C:PASS@localhost//a?key=SECRET", "localhost//a")]
+    [InlineData("c:pass@intranet/a", "c:****@intranet/a", "intranet/a")]
+    [InlineData("C:PASS@localhost//a", "C:****@localhost//a", "localhost//a")]
+    [InlineData("c:abc123@localhost/a", "c:******@localhost/a", "localhost/a")]
+    [InlineData("d:pkg@foo.bar/path", "d:***@foo.bar/path", "foo.bar/path")]
+    [InlineData("D:PKG@123/path", "D:***@123/path", "123/path")]
+    [InlineData("C:PASS@localhost//a#SECRET", "C:****@localhost//a#******", "localhost//a")]
+    [InlineData("C:PASS@localhost//a?key=SECRET", "C:****@localhost//a", "localhost//a")]
     public void Redaction_SingleLetterDriveShapeRedactsCredentialsInEveryField(
         string input,
-        string expected
+        string expected,
+        string urlExpected
     )
     {
         Assert.Equal(expected, Urls.RedactAddress(input));
-        Assert.Equal(expected, Urls.RedactUrlAddress(input));
+        Assert.Equal(urlExpected, Urls.RedactUrlAddress(input));
         Assert.Equal(expected, Urls.RedactValue(input));
         Assert.Equal(expected, Urls.RedactText(input));
         Assert.Equal("error " + expected, Urls.RedactText("error " + input));
@@ -1776,14 +1777,15 @@ public sealed class UrlRedactionTests
     {
         var suffix = Guid.NewGuid().ToString("N");
         var relative = $"C:pass@intranet/{suffix}/index.json";
-        var expected = $"intranet/{suffix}/index.json";
+        var expected = $"C:****@intranet/{suffix}/index.json";
+        var urlExpected = $"intranet/{suffix}/index.json";
         var resolved = Path.GetFullPath(relative);
         Directory.CreateDirectory(Path.GetDirectoryName(resolved)!);
         try
         {
             File.WriteAllText(resolved, "{}");
             Assert.Equal(expected, Urls.RedactAddress(relative));
-            Assert.Equal(expected, Urls.RedactUrlAddress(relative));
+            Assert.Equal(urlExpected, Urls.RedactUrlAddress(relative));
             Assert.Equal(expected, Urls.RedactValue(relative));
             Assert.Equal(expected, Urls.RedactText(relative));
         }
@@ -1793,11 +1795,11 @@ public sealed class UrlRedactionTests
         }
 
         Assert.Equal(expected, Urls.RedactAddress(relative));
-        Assert.Equal("localhost//a", Urls.RedactAddress("C:PASS@localhost//a#SECRET"));
-        Assert.Equal("localhost//a", Urls.RedactAddress("C:PASS@localhost//a?key=SECRET"));
+        Assert.Equal("C:****@localhost//a#******", Urls.RedactAddress("C:PASS@localhost//a#SECRET"));
+        Assert.Equal("C:****@localhost//a", Urls.RedactAddress("C:PASS@localhost//a?key=SECRET"));
         Assert.Equal("localhost//a", Urls.RedactUrlAddress("C:PASS@localhost//a#SECRET"));
-        Assert.Equal("localhost//a", Urls.RedactValue("C:PASS@localhost//a#SECRET"));
-        Assert.Equal("localhost//a", Urls.RedactText("C:PASS@localhost//a#SECRET"));
+        Assert.Equal("C:****@localhost//a#******", Urls.RedactValue("C:PASS@localhost//a#SECRET"));
+        Assert.Equal("C:****@localhost//a#******", Urls.RedactText("C:PASS@localhost//a#SECRET"));
         Assert.Equal(
             "C:/127.0.0.1/q",
             Urls.RedactAddress("C:/user:PASS@127.0.0.1/q?key=SECRET")
@@ -1942,4 +1944,31 @@ public sealed class UrlRedactionTests
         Assert.DoesNotContain("PASS", expected);
     }
 
+    [Fact]
+    public void Redaction_FirstSegmentDriveRelativeIdentityAndHashDirectoriesRemainDistinct()
+    {
+        const string first = "C:first@v1/index.json";
+        const string second = "C:second@v1/index.json";
+        const string firstRedacted = "C:*****@v1/index.json";
+        const string secondRedacted = "C:******@v1/index.json";
+
+        Assert.Equal(firstRedacted, Urls.RedactAddress(first));
+        Assert.Equal(secondRedacted, Urls.RedactAddress(second));
+        Assert.Equal(firstRedacted, Urls.RedactValue(first));
+        Assert.Equal(secondRedacted, Urls.RedactValue(second));
+        Assert.Equal(firstRedacted, Urls.RedactText(first));
+        Assert.Equal(secondRedacted, Urls.RedactText(second));
+        Assert.NotEqual(Urls.RedactAddress(first), Urls.RedactAddress(second));
+
+        const string hashDirectory = "C:pkg@v1/a b#prod/index.json";
+        const string plainDirectory = "C:pkg@v1/a b/index.json";
+        Assert.Equal("C:***@v1/a b#prod/index.json", Urls.RedactAddress(hashDirectory));
+        Assert.Equal("C:***@v1/a b/index.json", Urls.RedactAddress(plainDirectory));
+        Assert.NotEqual(
+            Urls.RedactAddress(hashDirectory),
+            Urls.RedactAddress(plainDirectory)
+        );
+        Assert.Equal("C:***@v1/a b#****", Urls.RedactAddress("C:pkg@v1/a b#prod"));
+        Assert.Equal("C:***@v1/a b", Urls.RedactAddress("C:pkg@v1/a b"));
+    }
 }

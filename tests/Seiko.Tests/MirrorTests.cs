@@ -4865,11 +4865,11 @@ public sealed class MirrorTests
                 allowMutations: true,
                 auditLog: audit
             );
-            var expected = $"localhost//{leaf}";
-            foreach (var input in new[]
+            var maskedToken = new string('*', token.Length);
+            foreach (var (input, expected) in new[]
             {
-                $"C:{token}@localhost//{leaf}#SECRET",
-                $"C:{token}@localhost//{leaf}?key=SECRET",
+                ($"C:{token}@localhost//{leaf}#SECRET", $"C:{maskedToken}@localhost//{leaf}#******"),
+                ($"C:{token}@localhost//{leaf}?key=SECRET", $"C:{maskedToken}@localhost//{leaf}"),
             })
             {
                 CallTool(
@@ -5181,7 +5181,7 @@ public sealed class MirrorTests
     }
 
     [Theory]
-    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:****@127.0.0.1/a")]
     [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
     public void SourceStatus_PreservesDriveRelativePrimaryAddress(string index, string expected)
     {
@@ -5203,7 +5203,7 @@ public sealed class MirrorTests
     }
 
     [Theory]
-    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:****@127.0.0.1/a")]
     [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
     public void ListSources_AddressPreservesDriveRelativePrimaryAddress(
         string index,
@@ -5219,7 +5219,7 @@ public sealed class MirrorTests
     }
 
     [Theory]
-    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:****@127.0.0.1/a")]
     [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
     public void SourceListCli_PreservesDriveRelativePrimaryAddress(string index, string expected)
     {
@@ -5238,7 +5238,7 @@ public sealed class MirrorTests
     }
 
     [Theory]
-    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:****@127.0.0.1/a")]
     [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
     public void SourceListMcp_PreservesDriveRelativePrimaryAddress(string index, string expected)
     {
@@ -5666,18 +5666,25 @@ public sealed class MirrorTests
     public static TheoryData<string, string, string> StructuredLocalPathCases =>
         new()
         {
-            { "c:pkg@v1/index.json", "v1/index.json", "v1/index.json" },
-            { "C:pkg@v1/index.json", "v1/index.json", "v1/index.json" },
-            { "C:pkg@v1.2/index.json", "v1.2/index.json", "v1.2/index.json" },
-            { "C:dir@localhost//a b", "localhost//a b", "localhost//a b" },
-            { "C:Dir@localhost/path", "localhost/path", "localhost/path" },
-            { "c:pkg@foo.bar/path", "foo.bar/path", "foo.bar/path" },
-            { "c:pkg@localhost/path", "localhost/path", "localhost/path" },
-            { "c:PKG@foo.bar/index.json", "foo.bar/index.json", "foo.bar/index.json" },
-            { "c:pkg@123/path", "123/path", "123/path" },
-            { "c:PKG@localhost/path", "localhost/path", "localhost/path" },
-            { "d:pkg@foo.bar/path", "foo.bar/path", "foo.bar/path" },
-            { "D:PKG@123/path", "123/path", "123/path" },
+            { "c:pkg@v1/index.json", "c:***@v1/index.json", "v1/index.json" },
+            { "C:pkg@v1/index.json", "C:***@v1/index.json", "v1/index.json" },
+            { "C:pkg@v1.2/index.json", "C:***@v1.2/index.json", "v1.2/index.json" },
+            { "C:dir@localhost//a b", "C:***@localhost//a b", "localhost//a b" },
+            { "C:Dir@localhost/path", "C:***@localhost/path", "localhost/path" },
+            { "c:pkg@foo.bar/path", "c:***@foo.bar/path", "foo.bar/path" },
+            { "c:pkg@localhost/path", "c:***@localhost/path", "localhost/path" },
+            { "c:PKG@foo.bar/index.json", "c:***@foo.bar/index.json", "foo.bar/index.json" },
+            { "c:pkg@123/path", "c:***@123/path", "123/path" },
+            { "c:PKG@localhost/path", "c:***@localhost/path", "localhost/path" },
+            { "d:pkg@foo.bar/path", "d:***@foo.bar/path", "foo.bar/path" },
+            { "D:PKG@123/path", "D:***@123/path", "123/path" },
+            { "C:first@v1/index.json", "C:*****@v1/index.json", "v1/index.json" },
+            { "C:second@v1/index.json", "C:******@v1/index.json", "v1/index.json" },
+            {
+                "C:pkg@v1/a b#prod/index.json",
+                "C:***@v1/a b#prod/index.json",
+                "v1/a b"
+            },
             { "foo//a@v1.2/#pkg", "foo//a@v1.2/#pkg", "foo//a@v1.2/" },
         };
 
@@ -7358,7 +7365,7 @@ public sealed class MirrorTests
         using var fixture = new Fixture();
         var unique = "seiko-drive-relative-" + Guid.NewGuid().ToString("N");
         var relative = $"C:pkg@v1/{unique}/index.json";
-        var expected = $"v1/{unique}/index.json";
+        var expected = $"C:***@v1/{unique}/index.json";
         var resolved = Path.GetFullPath(relative);
         Directory.CreateDirectory(Path.GetDirectoryName(resolved)!);
         try
@@ -8119,6 +8126,7 @@ public sealed class MirrorTests
             return Task.FromResult(_respond(request.RequestUri!));
         }
     }
+
     [Theory]
     [InlineData("done SECRET@account", false)]
     [InlineData("failed SECRET@account", false)]
@@ -8240,4 +8248,115 @@ public sealed class MirrorTests
         }
     }
 
+    [WindowsFact]
+    public void SourceAdd_DisplaysDistinctFirstSegmentAtDirectoriesAndHashPath()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var tag = Guid.NewGuid().ToString("N")[..12];
+        var firstDirectory = $"first{tag}";
+        var secondDirectory = $"second{tag}";
+        var hashDirectory = $"pkg{tag}";
+        var firstRelative = $"C:{firstDirectory}@v1/index.json";
+        var secondRelative = $"C:{secondDirectory}@v1/index.json";
+        var hashRelative = $"C:{hashDirectory}@v1/a b#prod/index.json";
+        var firstResolved = Path.GetFullPath(firstRelative);
+        var secondResolved = Path.GetFullPath(secondRelative);
+        var hashResolved = Path.GetFullPath(hashRelative);
+        Directory.CreateDirectory(Path.GetDirectoryName(firstResolved)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(secondResolved)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(hashResolved)!);
+        File.WriteAllText(firstResolved, "{\"schemaVersion\":2,\"sei\":[]}");
+        File.WriteAllText(secondResolved, "{\"schemaVersion\":2,\"sei\":[]}");
+        File.WriteAllText(hashResolved, "{\"schemaVersion\":2,\"sei\":[]}");
+        try
+        {
+            var firstExpected = $"C:{new string('*', firstDirectory.Length)}@v1/index.json";
+            var secondExpected = $"C:{new string('*', secondDirectory.Length)}@v1/index.json";
+            var hashExpected = $"C:{new string('*', hashDirectory.Length)}@v1/a b#prod/index.json";
+            var audit = Path.Combine(fixture.Root, "audit.jsonl");
+            var server = new Seiko.McpServer.SeikoMcpServer(
+                fixture.Root,
+                allowMutations: true,
+                defaultStore: fixture.StoreDirectory,
+                auditLog: audit
+            );
+            foreach (var (id, index, expected) in new[]
+            {
+                ("first", firstRelative, firstExpected),
+                ("second", secondRelative, secondExpected),
+                ("hash", hashRelative, hashExpected),
+            })
+            {
+                var add = CallTool(
+                    server,
+                    "source_add",
+                    new JsonObject
+                    {
+                        ["root"] = fixture.Root,
+                        ["id"] = id,
+                        ["index"] = index,
+                    }
+                );
+                Assert.False(add["isError"]!.GetValue<bool>());
+                Assert.Contains(expected, ToolText(add));
+            }
+
+            var entryText = File.ReadAllText(audit);
+            Assert.DoesNotContain("first" + tag, entryText);
+            Assert.DoesNotContain("second" + tag, entryText);
+            Assert.DoesNotContain("pkg" + tag, entryText);
+
+            var statuses = new SeikoClient()
+                .SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+                .ToDictionary(status => status.Id);
+            Assert.True(statuses["first"].Reachable);
+            Assert.True(statuses["second"].Reachable);
+            Assert.True(statuses["hash"].Reachable);
+            Assert.Equal(firstExpected, statuses["first"].Selected);
+            Assert.Equal(secondExpected, statuses["second"].Selected);
+            Assert.Equal(hashExpected, statuses["hash"].Selected);
+            Assert.Single(statuses["first"].Locations, location => location.Url == firstExpected);
+            Assert.Single(statuses["second"].Locations, location => location.Url == secondExpected);
+            Assert.Single(statuses["hash"].Locations, location => location.Url == hashExpected);
+            Assert.NotEqual(statuses["first"].Selected, statuses["second"].Selected);
+
+            var cliList = Cli.Run(
+                ["source", "list", "--root", fixture.Root, "--json"],
+                new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory }
+            );
+            Assert.Equal(0, cliList.ExitCode);
+            var cliData = JsonNode.Parse(cliList.Stdout)!["data"]!.AsArray();
+            Assert.Equal(
+                firstExpected,
+                cliData.Single(node => node!["id"]!.GetValue<string>() == "first")!["index"]!
+                    .GetValue<string>()
+            );
+            Assert.Equal(
+                secondExpected,
+                cliData.Single(node => node!["id"]!.GetValue<string>() == "second")!["index"]!
+                    .GetValue<string>()
+            );
+            Assert.Equal(
+                hashExpected,
+                cliData.Single(node => node!["id"]!.GetValue<string>() == "hash")!["index"]!
+                    .GetValue<string>()
+            );
+        }
+        finally
+        {
+            Directory.Delete(
+                Path.Combine(Directory.GetCurrentDirectory(), firstDirectory + "@v1"),
+                true
+            );
+            Directory.Delete(
+                Path.Combine(Directory.GetCurrentDirectory(), secondDirectory + "@v1"),
+                true
+            );
+            Directory.Delete(
+                Path.Combine(Directory.GetCurrentDirectory(), hashDirectory + "@v1"),
+                true
+            );
+        }
+    }
 }

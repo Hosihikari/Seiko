@@ -2033,7 +2033,7 @@ public static class Urls
 
             if (IsAmbiguousDriveRelativePath(trimmed))
             {
-                return StripMalformedAddress(trimmed);
+                return MaskLocalDrivePathIdentity(trimmed);
             }
 
             if (trimmed.Contains('?', StringComparison.Ordinal))
@@ -2076,7 +2076,8 @@ public static class Urls
             if (
                 IsLocalPathValue(trimmed)
                 && (
-                    !trimmed.Contains(':', StringComparison.Ordinal)
+                    IsDriveRelativePath(trimmed)
+                    || !trimmed.Contains(':', StringComparison.Ordinal)
                     || !trimmed.Contains('@', StringComparison.Ordinal)
                 )
             )
