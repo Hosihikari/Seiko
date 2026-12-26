@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Hocon;
 using Xunit;
 using static Seiko.Tests.Fixture;
 using static Seiko.Tests.TestMcp;
@@ -44,13 +46,25 @@ public sealed class MirrorTests
         }
     }
 
-    private static int FreePort()
+    private static async Task WaitForRequestAsync(TestHttpServer server, string path)
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (!server.Requests.Any(request => request.Path == path))
+        {
+            if (DateTime.UtcNow > deadline)
+            {
+                throw new TimeoutException($"request {path} was not observed");
+            }
+
+            await Task.Delay(10);
+        }
+    }
+
+    private static (Socket Holder, int Port) ReserveClosedPort()
+    {
+        var holder = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        holder.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        return (holder, ((IPEndPoint)holder.LocalEndPoint!).Port);
     }
 
     [Fact]
@@ -61,31 +75,32 @@ public sealed class MirrorTests
 
         void Load(string primary, params string[] mirrors)
         {
-            WriteSourcesConfig(
-                fixture,
-                [SourceBlock("src", primary, mirrors)]
-            );
+            WriteSourcesConfig(fixture, [SourceBlock("src", primary, mirrors)]);
             ConfigLoader.Load(fixture.Root);
         }
 
         var duplicatePrimaryMirror = Assert.Throws<SeikoException>(() =>
-            Load(
-                "https://EXAMPLE.invalid:443/index.json",
-                "https://example.invalid/index.json"
-            )
+            Load("https://EXAMPLE.invalid:443/index.json", "https://example.invalid/index.json")
         );
         Assert.Equal("config", duplicatePrimaryMirror.Code);
         Assert.Contains("duplicate", duplicatePrimaryMirror.Message);
 
         var duplicate = Assert.Throws<SeikoException>(() =>
-            Load("https://a.example/index.json", "https://B.example/index.json", "HTTPS://b.example:443/index.json")
+            Load(
+                "https://a.example/index.json",
+                "https://B.example/index.json",
+                "HTTPS://b.example:443/index.json"
+            )
         );
         Assert.Equal("config", duplicate.Code);
         Assert.Contains("duplicate", duplicate.Message);
         Assert.Contains("https://b.example/index.json", duplicate.Message);
 
         var userinfo = Assert.Throws<SeikoException>(() =>
-            Load("https://example.invalid/index.json", "https://user:secret@mirror.example/index.json")
+            Load(
+                "https://example.invalid/index.json",
+                "https://user:secret@mirror.example/index.json"
+            )
         );
         Assert.Equal("config", userinfo.Code);
         Assert.Contains("userinfo", userinfo.Message);
@@ -125,7 +140,10 @@ public sealed class MirrorTests
             "https://example.invalid/index.json/"
         );
         Assert.Equal(
-            ["https://example.invalid/index.json?signature=1", "https://example.invalid/index.json/"],
+            [
+                "https://example.invalid/index.json?signature=1",
+                "https://example.invalid/index.json/",
+            ],
             Assert.Single(ConfigLoader.Load(fixture.Root).Sources).Mirrors
         );
     }
@@ -150,7 +168,10 @@ public sealed class MirrorTests
         );
         var source = Assert.Single(client.ListSources(fixture.Root), item => item.Id == "remote");
         Assert.Equal(
-            ["https://mirror1.example.invalid/index.json", "https://mirror2.example.invalid/index.json"],
+            [
+                "https://mirror1.example.invalid/index.json",
+                "https://mirror2.example.invalid/index.json",
+            ],
             source.Mirrors
         );
         Assert.Contains("mirrors = [", File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf")));
@@ -204,13 +225,7 @@ public sealed class MirrorTests
         using var mirror = new TestHttpServer(fixture.SourceDirectory);
         WriteSourcesConfig(
             fixture,
-            [
-                SourceBlock(
-                    "src",
-                    primary.BaseUrl + "index.json",
-                    [mirror.BaseUrl + "index.json"]
-                ),
-            ],
+            [SourceBlock("src", primary.BaseUrl + "index.json", [mirror.BaseUrl + "index.json"])],
             new SpecFixture("hello", "[1.0.0]")
         );
 
@@ -247,12 +262,14 @@ public sealed class MirrorTests
     {
         using var fixture = HelloFixture();
         using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        var (portHolder, closedPort) = ReserveClosedPort();
+        using var heldPort = portHolder;
         WriteSourcesConfig(
             fixture,
             [
                 SourceBlock(
                     "src",
-                    $"http://127.0.0.1:{FreePort()}/index.json",
+                    $"http://127.0.0.1:{closedPort}/index.json",
                     [mirror.BaseUrl + "index.json"]
                 ),
             ],
@@ -262,6 +279,244 @@ public sealed class MirrorTests
         var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
 
         Assert.Equal(1, result.SeiInstalled);
+    }
+
+    [Fact]
+    public void Sync_TriesLocationsInDeclarationOrder()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    server.BaseUrl + "missing-primary/index.json",
+                    [server.BaseUrl + "missing-mirror1/index.json", server.BaseUrl + "index.json"]
+                ),
+            ],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(1, result.SeiInstalled);
+        Assert.Equal(
+            ["/missing-primary/index.json", "/missing-mirror1/index.json", "/index.json"],
+            server.Requests.Take(3).Select(request => request.Path).ToArray()
+        );
+    }
+
+    [Fact]
+    public void Sync_FallsBackToMirrorAfterRootReadTimeout()
+    {
+        using var fixture = HelloFixture();
+        File.WriteAllText(
+            Path.Combine(fixture.SourceDirectory, "slow.json"),
+            "{\"schemaVersion\":2,\"sei\":[]}"
+        );
+        using var primary = new TestHttpServer(fixture.SourceDirectory)
+        {
+            StallBodyPath = "slow.json",
+            StallDelay = TimeSpan.FromSeconds(10),
+        };
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primary.BaseUrl + "slow.json", [mirror.BaseUrl + "index.json"])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+        var prior = HttpSource.IdleTimeoutOverride;
+        HttpSource.IdleTimeoutOverride = TimeSpan.FromMilliseconds(500);
+        try
+        {
+            var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+            Assert.Equal(1, result.SeiInstalled);
+            Assert.Contains(primary.Requests, request => request.Path == "/slow.json");
+            Assert.Contains(mirror.Requests, request => request.Path == "/index.json");
+        }
+        finally
+        {
+            HttpSource.IdleTimeoutOverride = prior;
+        }
+    }
+
+    [Fact]
+    public void SourceStatus_ReportsTimedOutLocationAndStillProbesMirror()
+    {
+        using var fixture = HelloFixture();
+        using var primary = new TestHttpServer(fixture.SourceDirectory)
+        {
+            StallBodyPath = "index.json",
+            StallDelay = TimeSpan.FromSeconds(10),
+        };
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        var primaryUrl = primary.BaseUrl + "index.json";
+        var mirrorUrl = mirror.BaseUrl + "index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primaryUrl, [mirrorUrl])]);
+        var prior = HttpSource.IdleTimeoutOverride;
+        HttpSource.IdleTimeoutOverride = TimeSpan.FromMilliseconds(500);
+        try
+        {
+            var status = Assert.Single(
+                new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+            );
+
+            Assert.True(status.Reachable);
+            Assert.Equal(mirrorUrl, status.Selected);
+            Assert.False(status.Locations[0].Reachable);
+            Assert.Contains(status.Locations[0].Problems, problem => problem.Contains("timed out"));
+            Assert.True(status.Locations[1].Reachable);
+            Assert.True(status.Locations[1].Selected);
+            Assert.Contains(mirror.Requests, request => request.Path == "/index.json");
+        }
+        finally
+        {
+            HttpSource.IdleTimeoutOverride = prior;
+        }
+    }
+
+    [Fact]
+    public async Task HttpSource_TimeoutOverrideIsIsolatedPerExecutionContext()
+    {
+        var prior = HttpSource.IdleTimeoutOverride;
+        HttpSource.IdleTimeoutOverride = TimeSpan.FromMilliseconds(50);
+        try
+        {
+            var ready = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
+            var changed = Task.Run(async () =>
+            {
+                HttpSource.IdleTimeoutOverride = TimeSpan.FromMilliseconds(123);
+                ready.SetResult();
+                await Task.Delay(50);
+                Assert.Equal(TimeSpan.FromMilliseconds(123), HttpSource.IdleTimeoutOverride);
+            });
+
+            await ready.Task;
+            Assert.Equal(TimeSpan.FromMilliseconds(50), HttpSource.IdleTimeoutOverride);
+            await changed;
+            Assert.Equal(TimeSpan.FromMilliseconds(50), HttpSource.IdleTimeoutOverride);
+        }
+        finally
+        {
+            HttpSource.IdleTimeoutOverride = prior;
+        }
+    }
+
+    [Fact]
+    public async Task HttpSource_TimeoutOverridesApplyIndependentlyToParallelRequests()
+    {
+        using var fixture = HelloFixture();
+        File.WriteAllText(
+            Path.Combine(fixture.SourceDirectory, "slow.json"),
+            "{\"schemaVersion\":2,\"sei\":[]}"
+        );
+        using var server = new TestHttpServer(fixture.SourceDirectory)
+        {
+            StallBodyPath = "slow.json",
+            StallDelay = TimeSpan.FromMilliseconds(600),
+        };
+        var config = new SourceConfig { Id = "src", Index = server.BaseUrl + "slow.json" };
+        var shortReady = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var longReady = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async Task<(bool Succeeded, string? Error)> FetchAsync(
+            TimeSpan timeout,
+            TaskCompletionSource ready
+        )
+        {
+            var prior = HttpSource.IdleTimeoutOverride;
+            HttpSource.IdleTimeoutOverride = timeout;
+            try
+            {
+                ready.SetResult();
+                await go.Task;
+                try
+                {
+                    using var session = new DownloadSession(1, CancellationToken.None);
+                    using var source = new HttpSource(
+                        config,
+                        proxy: null,
+                        session,
+                        metadataRoot: null,
+                        offline: false
+                    );
+                    _ = source.Index;
+                    return (true, null);
+                }
+                catch (Exception ex)
+                {
+                    return (false, ex.Message);
+                }
+            }
+            finally
+            {
+                HttpSource.IdleTimeoutOverride = prior;
+            }
+        }
+
+        var shortTask = Task.Run(() => FetchAsync(TimeSpan.FromMilliseconds(150), shortReady));
+        var longTask = Task.Run(() => FetchAsync(TimeSpan.FromSeconds(3), longReady));
+        await Task.WhenAll(shortReady.Task, longReady.Task);
+        go.SetResult();
+
+        var shortResult = await shortTask;
+        var longResult = await longTask;
+
+        Assert.True(longResult.Succeeded, longResult.Error);
+        Assert.False(shortResult.Succeeded);
+        Assert.Contains("timed out", shortResult.Error);
+    }
+
+    [Fact]
+    public void SourceStatus_ProbesAllTimedOutLocationsIndependently()
+    {
+        using var fixture = HelloFixture();
+        using var primary = new TestHttpServer(fixture.SourceDirectory)
+        {
+            StallBodyPath = "index.json",
+            StallDelay = TimeSpan.FromSeconds(10),
+        };
+        using var mirror = new TestHttpServer(fixture.SourceDirectory)
+        {
+            StallBodyPath = "index.json",
+            StallDelay = TimeSpan.FromSeconds(10),
+        };
+        var primaryUrl = primary.BaseUrl + "index.json";
+        var mirrorUrl = mirror.BaseUrl + "index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primaryUrl, [mirrorUrl])]);
+        var prior = HttpSource.IdleTimeoutOverride;
+        HttpSource.IdleTimeoutOverride = TimeSpan.FromMilliseconds(500);
+        try
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var status = Assert.Single(
+                new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+            );
+            watch.Stop();
+
+            Assert.False(status.Reachable);
+            Assert.Null(status.Selected);
+            Assert.Equal(2, status.Locations.Count);
+            Assert.All(status.Locations, location =>
+            {
+                Assert.False(location.Reachable);
+                Assert.Contains(location.Problems, problem => problem.Contains("timed out"));
+            });
+            Assert.True(watch.Elapsed >= TimeSpan.FromMilliseconds(800));
+        }
+        finally
+        {
+            HttpSource.IdleTimeoutOverride = prior;
+        }
     }
 
     [Fact]
@@ -303,13 +558,7 @@ public sealed class MirrorTests
         using var mirror = new TestHttpServer(fixture.SourceDirectory);
         WriteSourcesConfig(
             fixture,
-            [
-                SourceBlock(
-                    "src",
-                    primary.BaseUrl + "index.json",
-                    [mirror.BaseUrl + "index.json"]
-                ),
-            ],
+            [SourceBlock("src", primary.BaseUrl + "index.json", [mirror.BaseUrl + "index.json"])],
             new SpecFixture("hello", "[1.0.0]")
         );
 
@@ -333,13 +582,7 @@ public sealed class MirrorTests
         using var mirror = new TestHttpServer(fixture.SourceDirectory);
         WriteSourcesConfig(
             fixture,
-            [
-                SourceBlock(
-                    "src",
-                    primary.BaseUrl + "index.json",
-                    [mirror.BaseUrl + "index.json"]
-                ),
-            ],
+            [SourceBlock("src", primary.BaseUrl + "index.json", [mirror.BaseUrl + "index.json"])],
             new SpecFixture("hello", "[1.0.0]")
         );
 
@@ -353,12 +596,52 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void HttpSource_SelectedFirstMirrorIsStickyAfterName404WithAnotherMirror()
+    {
+        using var fixture = HelloFixture();
+        var primaryRoot = Path.Combine(fixture.Root, "primary-empty");
+        var mirror1Root = Path.Combine(fixture.Root, "mirror1-index-only");
+        Directory.CreateDirectory(primaryRoot);
+        Directory.CreateDirectory(mirror1Root);
+        File.Copy(
+            Path.Combine(fixture.SourceDirectory, "index.json"),
+            Path.Combine(mirror1Root, "index.json")
+        );
+        using var primary = new TestHttpServer(primaryRoot);
+        using var mirror1 = new TestHttpServer(mirror1Root);
+        using var mirror2 = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    primary.BaseUrl + "index.json",
+                    [mirror1.BaseUrl + "index.json", mirror2.BaseUrl + "index.json"]
+                ),
+            ],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Info(fixture.Root, "hello", storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("not found", error.Message);
+        Assert.Contains(mirror1.Requests, request => request.Path == "/index.json");
+        Assert.Contains(mirror1.Requests, request => request.Path == "/sei/hello.json");
+        Assert.Empty(mirror2.Requests);
+    }
+
+    [Fact]
     public void HttpSource_UsesMirrorHostTokenAndResolvesRelativeArtifactsAgainstIt()
     {
         const string PrimaryHost = "primary.example";
         const string MirrorHost = "mirror.example";
         var primaryVariable = HttpSource.TokenEnvironmentName(PrimaryHost);
         var mirrorVariable = HttpSource.TokenEnvironmentName(MirrorHost);
+        var priorPrimary = Environment.GetEnvironmentVariable(primaryVariable);
+        var priorMirror = Environment.GetEnvironmentVariable(mirrorVariable);
         Environment.SetEnvironmentVariable(primaryVariable, "primary-token");
         Environment.SetEnvironmentVariable(mirrorVariable, "mirror-token");
         try
@@ -406,9 +689,99 @@ public sealed class MirrorTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable(primaryVariable, null);
-            Environment.SetEnvironmentVariable(mirrorVariable, null);
+            Environment.SetEnvironmentVariable(primaryVariable, priorPrimary);
+            Environment.SetEnvironmentVariable(mirrorVariable, priorMirror);
         }
+    }
+
+    [Fact]
+    public void HttpSource_IsolatesTokensAcrossMultipleMirrors()
+    {
+        const string PrimaryHost = "primary.example";
+        const string Mirror1Host = "mirror1.example";
+        const string Mirror2Host = "mirror2.example";
+        var primaryVariable = HttpSource.TokenEnvironmentName(PrimaryHost);
+        var mirror1Variable = HttpSource.TokenEnvironmentName(Mirror1Host);
+        var mirror2Variable = HttpSource.TokenEnvironmentName(Mirror2Host);
+        var priorPrimary = Environment.GetEnvironmentVariable(primaryVariable);
+        var priorMirror1 = Environment.GetEnvironmentVariable(mirror1Variable);
+        var priorMirror2 = Environment.GetEnvironmentVariable(mirror2Variable);
+        Environment.SetEnvironmentVariable(primaryVariable, "primary-token");
+        Environment.SetEnvironmentVariable(mirror1Variable, "mirror1-token");
+        Environment.SetEnvironmentVariable(mirror2Variable, "mirror2-token");
+        try
+        {
+            var indexJson = JsonSerializer.SerializeToUtf8Bytes(
+                new IndexRoot { Sei = ["hello"] },
+                SeikoJsonContext.Default.IndexRoot
+            );
+            var handler = new RoutingHandler(uri =>
+                uri.Host == Mirror2Host
+                    ? new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(indexJson),
+                    }
+                    : new HttpResponseMessage(HttpStatusCode.NotFound)
+            );
+            using var session = new DownloadSession(1, CancellationToken.None);
+            using var source = new HttpSource(
+                new SourceConfig
+                {
+                    Id = "src",
+                    Index = $"https://{PrimaryHost}/index.json",
+                    Mirrors =
+                    [
+                        $"https://{Mirror1Host}/index.json",
+                        $"https://{Mirror2Host}/index.json",
+                    ],
+                },
+                proxy: null,
+                session,
+                metadataRoot: null,
+                offline: false,
+                handler
+            );
+
+            Assert.Equal(3, handler.Requests.Count);
+            Assert.Equal("Bearer primary-token", handler.Requests[0].Authorization);
+            Assert.Equal("Bearer mirror1-token", handler.Requests[1].Authorization);
+            Assert.Equal("Bearer mirror2-token", handler.Requests[2].Authorization);
+            Assert.Equal(
+                "https://mirror2.example/artifacts/hello.zip",
+                source.ResolveArtifact(new ArtifactLocation { Url = "artifacts/hello.zip" })
+            );
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(primaryVariable, priorPrimary);
+            Environment.SetEnvironmentVariable(mirror1Variable, priorMirror1);
+            Environment.SetEnvironmentVariable(mirror2Variable, priorMirror2);
+        }
+    }
+
+    private static void CacheHelloSourceMetadata(Fixture fixture, Uri location)
+    {
+        var index = JsonSerializer.Deserialize(
+            File.ReadAllBytes(Path.Combine(fixture.SourceDirectory, "index.json")),
+            SeikoJsonContext.Default.IndexRoot
+        )!;
+        MetadataCache.Write(
+            MetadataCache.PathFor(fixture.StoreDirectory, location.AbsoluteUri),
+            index,
+            SeikoJsonContext.Default.IndexRoot
+        );
+        var sei = JsonSerializer.Deserialize(
+            File.ReadAllBytes(Path.Combine(fixture.SourceDirectory, "sei", "hello.json")),
+            SeikoJsonContext.Default.SeiIndex
+        )!;
+        MetadataCache.Write(
+            MetadataCache.PathFor(
+                fixture.StoreDirectory,
+                new Uri(location, "sei/hello.json").AbsoluteUri
+            ),
+            sei,
+            SeikoJsonContext.Default.SeiIndex
+        );
     }
 
     [Fact]
@@ -416,6 +789,14 @@ public sealed class MirrorTests
     {
         using var fixture = HelloFixture();
         using var server = new TestHttpServer(fixture.SourceDirectory);
+        var localIndex = Path.Combine(fixture.SourceDirectory, "index.json").Replace('\\', '/');
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", localIndex)],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
         var primaryUrl = server.BaseUrl + "missing/index.json";
         var mirrorUrl = server.BaseUrl + "index.json";
         WriteSourcesConfig(
@@ -423,8 +804,7 @@ public sealed class MirrorTests
             [SourceBlock("src", primaryUrl, [mirrorUrl])],
             new SpecFixture("hello", "[1.0.0]")
         );
-        var client = new SeikoClient();
-        client.Sync(fixture.Root, fixture.StoreDirectory);
+        CacheHelloSourceMetadata(fixture, new Uri(mirrorUrl));
 
         var info = client.Info(
             fixture.Root,
@@ -441,6 +821,49 @@ public sealed class MirrorTests
 
         Assert.Equal("hello", info.Name);
         Assert.Equal(1, replay.SeiInstalled);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public void SourceStatus_OfflinePrefersValidPrimaryCacheAndMakesNoRequests()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        var primary = new Uri(server.BaseUrl + "primary/index.json");
+        var mirror = new Uri(server.BaseUrl + "mirror/index.json");
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primary.AbsoluteUri, [mirror.AbsoluteUri])]
+        );
+        MetadataCache.Write(
+            MetadataCache.PathFor(fixture.StoreDirectory, primary.AbsoluteUri),
+            new IndexRoot { Sei = ["hello"] },
+            SeikoJsonContext.Default.IndexRoot
+        );
+        MetadataCache.Write(
+            MetadataCache.PathFor(fixture.StoreDirectory, mirror.AbsoluteUri),
+            new IndexRoot { Sei = ["one", "two"] },
+            SeikoJsonContext.Default.IndexRoot
+        );
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(primary.AbsoluteUri, status.Selected);
+        Assert.Equal(1, status.SeiCount);
+        Assert.Equal(2, status.Locations.Count);
+        Assert.True(status.Locations[0].Reachable);
+        Assert.True(status.Locations[0].Selected);
+        Assert.True(status.Locations[1].Reachable);
+        Assert.False(status.Locations[1].Selected);
+        Assert.Equal(2, status.Locations[1].SeiCount);
+        Assert.Empty(server.Requests);
     }
 
     [Fact]
@@ -476,6 +899,12 @@ public sealed class MirrorTests
 
         File.Delete(mirrorPath);
         Assert.Equal(primary, SourceUrls.SelectOfflineLocation(config, fixture.StoreDirectory));
+        var (location, cached) = SourceUrls.FindFirstCachedLocation(
+            fixture.StoreDirectory,
+            [primary, mirror]
+        );
+        Assert.Equal(primary, location);
+        Assert.Null(cached);
     }
 
     [Fact]
@@ -561,6 +990,85 @@ public sealed class MirrorTests
     }
 
     [Fact]
+    public void SourceStatus_SelectsMirrorWhenPrimarySchemaIsUnsupported()
+    {
+        using var fixture = HelloFixture();
+        var primaryRoot = Path.Combine(fixture.Root, "primary-bad-schema");
+        Directory.CreateDirectory(primaryRoot);
+        File.WriteAllText(
+            Path.Combine(primaryRoot, "index.json"),
+            "{\"schemaVersion\":1,\"sei\":[]}"
+        );
+        using var primary = new TestHttpServer(primaryRoot);
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        var primaryUrl = primary.BaseUrl + "index.json";
+        var mirrorUrl = mirror.BaseUrl + "index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primaryUrl, [mirrorUrl])]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(mirrorUrl, status.Selected);
+        Assert.Equal(1, status.SeiCount);
+        Assert.True(status.CatalogPresent);
+        Assert.False(status.Locations[0].Reachable);
+        Assert.True(status.Locations[1].Selected);
+        Assert.Contains(status.Problems, problem =>
+            problem.Contains(primaryUrl) && problem.Contains("schemaVersion")
+        );
+
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var cli = Cli.Run(["source", "status", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, cli.ExitCode);
+        var row = JsonNode.Parse(cli.Stdout)!["data"]!
+            .AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "src")!;
+        Assert.Equal(mirrorUrl, row["selected"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Cli_SourceStatusAllLocationsFailExitsOneWithNullSelected()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        var primaryUrl = server.BaseUrl + "missing-one/index.json";
+        var mirrorUrl = server.BaseUrl + "missing-two/index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primaryUrl, [mirrorUrl])]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var json = Cli.Run(["source", "status", "--root", fixture.Root, "--json"], env);
+
+        Assert.Equal(1, json.ExitCode);
+        var row = JsonNode.Parse(json.Stdout)!["data"]!
+            .AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "src")!
+            .AsObject();
+        Assert.False(row["reachable"]!.GetValue<bool>());
+        Assert.True(row.ContainsKey("selected"));
+        Assert.Null(row["selected"]);
+        Assert.True(row.ContainsKey("seiCount"));
+        Assert.Null(row["seiCount"]);
+        Assert.False(row["catalogPresent"]!.GetValue<bool>());
+        var locations = row["locations"]!.AsArray();
+        Assert.Equal(2, locations.Count);
+        Assert.All(locations, location => Assert.False(location!["reachable"]!.GetValue<bool>()));
+        Assert.All(locations, location => Assert.False(location!["selected"]!.GetValue<bool>()));
+        Assert.Contains(row["problems"]!.AsArray(), problem =>
+            problem!.GetValue<string>().Contains(primaryUrl)
+        );
+        Assert.Contains(row["problems"]!.AsArray(), problem =>
+            problem!.GetValue<string>().Contains(mirrorUrl)
+        );
+
+        var human = Cli.Run(["source", "status", "--root", fixture.Root], env);
+        Assert.Equal(1, human.ExitCode);
+        Assert.Contains(primaryUrl, human.Stdout);
+        Assert.Contains(mirrorUrl, human.Stdout);
+    }
+
+    [Fact]
     public void Cli_SourceAddMirrorsListAndStatusExitZeroWhenMirrorWorks()
     {
         using var fixture = HelloFixture();
@@ -568,10 +1076,7 @@ public sealed class MirrorTests
         fixture.WriteConfig("win-x64");
         var primaryUrl = server.BaseUrl + "missing/index.json";
         var mirrorUrl = server.BaseUrl + "index.json";
-        var env = new Dictionary<string, string>
-        {
-            ["SEIKO_STORE"] = fixture.StoreDirectory,
-        };
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
 
         var add = Cli.Run(
             [
@@ -588,15 +1093,15 @@ public sealed class MirrorTests
             env
         );
         Assert.Equal(0, add.ExitCode);
-        var added = JsonNode
-            .Parse(add.Stdout)!["data"]!.AsArray()
+        var added = JsonNode.Parse(add.Stdout)!["data"]!
+            .AsArray()
             .Single(item => item!["id"]!.GetValue<string>() == "src")!;
         Assert.Equal(mirrorUrl, added["mirrors"]![0]!.GetValue<string>());
 
         var list = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
         Assert.Equal(0, list.ExitCode);
-        var listed = JsonNode
-            .Parse(list.Stdout)!["data"]!.AsArray()
+        var listed = JsonNode.Parse(list.Stdout)!["data"]!
+            .AsArray()
             .Single(item => item!["id"]!.GetValue<string>() == "src")!;
         Assert.Equal(mirrorUrl, listed["mirrors"]![0]!.GetValue<string>());
         var humanList = Cli.Run(["source", "list", "--root", fixture.Root], env);
@@ -606,15 +1111,14 @@ public sealed class MirrorTests
 
         var jsonStatus = Cli.Run(["source", "status", "--root", fixture.Root, "--json"], env);
         Assert.Equal(0, jsonStatus.ExitCode);
-        var row = JsonNode
-            .Parse(jsonStatus.Stdout)!["data"]!.AsArray()
+        var row = JsonNode.Parse(jsonStatus.Stdout)!["data"]!
+            .AsArray()
             .Single(item => item!["id"]!.GetValue<string>() == "src")!;
         Assert.True(row["reachable"]!.GetValue<bool>());
         Assert.Equal(mirrorUrl, row["selected"]!.GetValue<string>());
         Assert.Equal(2, row["locations"]!.AsArray().Count);
-        Assert.Contains(
-            row["problems"]!.AsArray(),
-            problem => problem!.GetValue<string>().Contains(primaryUrl)
+        Assert.Contains(row["problems"]!.AsArray(), problem =>
+            problem!.GetValue<string>().Contains(primaryUrl)
         );
 
         var humanStatus = Cli.Run(["source", "status", "--root", fixture.Root], env);
@@ -622,6 +1126,51 @@ public sealed class MirrorTests
         Assert.Contains("* " + mirrorUrl, humanStatus.Stdout);
         Assert.Contains(primaryUrl, humanStatus.Stdout);
         Assert.Contains("unreachable", humanStatus.Stdout);
+    }
+
+    [Fact]
+    public void Cli_RepeatedMirrorsRoundTripAndSourceRemoveDeletesMirrors()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var mirror1 = "https://m1.example.invalid/index.json";
+        var mirror2 = "https://m2.example.invalid/index.json";
+
+        var add = Cli.Run(
+            [
+                "source",
+                "add",
+                "remote",
+                "https://example.invalid/index.json",
+                "--mirror",
+                mirror1,
+                "--mirror",
+                mirror2,
+                "--root",
+                fixture.Root,
+                "--json",
+            ],
+            env
+        );
+        Assert.Equal(0, add.ExitCode);
+        var added = JsonNode.Parse(add.Stdout)!["data"]!
+            .AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "remote")!;
+        Assert.Equal(
+            [mirror1, mirror2],
+            added["mirrors"]!.AsArray().Select(node => node!.GetValue<string>()).ToArray()
+        );
+
+        var remove = Cli.Run(["source", "remove", "remote", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, remove.ExitCode);
+        Assert.DoesNotContain(JsonNode.Parse(remove.Stdout)!["data"]!.AsArray(), item =>
+            item!["id"]!.GetValue<string>() == "remote"
+        );
+        var config = File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf"));
+        Assert.DoesNotContain(mirror1, config);
+        Assert.DoesNotContain(mirror2, config);
+        Assert.Contains("local", config);
     }
 
     [Fact]
@@ -651,18 +1200,24 @@ public sealed class MirrorTests
         );
         Assert.False(add["isError"]!.GetValue<bool>());
         var added = JsonNode
-            .Parse(ToolText(add))!.AsArray()
+            .Parse(ToolText(add))!
+            .AsArray()
             .Single(item => item!["id"]!.GetValue<string>() == "src")!;
         Assert.Equal(mirrorUrl, added["mirrors"]![0]!.GetValue<string>());
 
-        var status = CallTool(
-            mcp,
-            "source_status",
-            new JsonObject { ["root"] = fixture.Root }
-        );
+        var list = CallTool(mcp, "source_list", new JsonObject { ["root"] = fixture.Root });
+        Assert.False(list["isError"]!.GetValue<bool>());
+        var listed = JsonNode
+            .Parse(ToolText(list))!
+            .AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "src")!;
+        Assert.Equal(mirrorUrl, Assert.Single(listed["mirrors"]!.AsArray())!.GetValue<string>());
+
+        var status = CallTool(mcp, "source_status", new JsonObject { ["root"] = fixture.Root });
         Assert.False(status["isError"]!.GetValue<bool>());
         var row = JsonNode
-            .Parse(ToolText(status))!.AsArray()
+            .Parse(ToolText(status))!
+            .AsArray()
             .Single(item => item!["id"]!.GetValue<string>() == "src")!;
         Assert.True(row["reachable"]!.GetValue<bool>());
         Assert.Equal(mirrorUrl, row["selected"]!.GetValue<string>());
@@ -670,6 +1225,33 @@ public sealed class MirrorTests
         Assert.Equal(1, row["seiCount"]!.GetValue<int>());
         Assert.Equal(2, row["locations"]!.AsArray().Count);
         Assert.True(row["locations"]![1]!["selected"]!.GetValue<bool>());
+    }
+
+    [Theory]
+    [InlineData("#prod/index.json")]
+    [InlineData("pkg@v1/index.json")]
+    [InlineData("@team/index.json")]
+    [InlineData("pkg#1/index.json")]
+    [InlineData("dir/pkg#1/index.json")]
+    [InlineData("pkg@v1.2/index.json")]
+    [InlineData("alice@example.org/index.json")]
+    [InlineData("a@localhost/index.json")]
+    public void SourceStatus_PreservesLocalPathAtAndHashCharacters(string configured)
+    {
+        using var fixture = new Fixture();
+        var indexPath = Path.Combine(fixture.Root, configured);
+        Directory.CreateDirectory(Path.GetDirectoryName(indexPath)!);
+        File.WriteAllText(indexPath, "{\"schemaVersion\":2,\"sei\":[\"hello\"]}");
+        WriteSourcesConfig(fixture, [SourceBlock("src", configured)]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(configured, status.Selected);
+        Assert.Equal(configured, Assert.Single(status.Locations).Url);
+        Assert.Equal(1, status.SeiCount);
     }
 
     [Fact]
@@ -706,7 +1288,7 @@ public sealed class MirrorTests
         using var fixture = HelloFixture();
         using var server = new TestHttpServer(fixture.SourceDirectory)
         {
-            TruncateBodyResponses = 1,
+            TruncateBodyResponses = 4,
             TruncateBodyPath = "catalog.json",
         };
         var indexUrl = server.BaseUrl + "index.json";
@@ -719,6 +1301,8 @@ public sealed class MirrorTests
         Assert.Equal(indexUrl, status.Selected);
         Assert.False(status.CatalogPresent);
         Assert.Empty(status.Problems);
+        Assert.Equal(0, server.TruncateBodyResponses);
+        Assert.Equal(4, server.Requests.Count(request => request.Path == "/catalog.json"));
 
         var offline = Assert.Single(
             new SeikoClient().SourceStatus(
@@ -729,6 +1313,99 @@ public sealed class MirrorTests
         );
         Assert.True(offline.Reachable);
         Assert.False(offline.CatalogPresent);
+    }
+
+    [Fact]
+    public void SourceStatus_RetriesTruncatedRootIndexOnSameLocation()
+    {
+        using var fixture = HelloFixture();
+        var primaryRoot = Path.Combine(fixture.Root, "primary");
+        var mirrorRoot = Path.Combine(fixture.Root, "mirror");
+        CopyDirectory(fixture.SourceDirectory, primaryRoot);
+        CopyDirectory(fixture.SourceDirectory, mirrorRoot);
+        using var primary = new TestHttpServer(primaryRoot)
+        {
+            TruncateBodyResponses = 1,
+            TruncateBodyPath = "index.json",
+        };
+        using var mirror = new TestHttpServer(mirrorRoot);
+        var primaryUrl = primary.BaseUrl + "index.json";
+        var mirrorUrl = mirror.BaseUrl + "index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primaryUrl, [mirrorUrl])]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(primaryUrl, status.Selected);
+        Assert.True(status.Locations[0].Selected);
+        Assert.True(status.Locations[1].Reachable);
+        Assert.False(status.Locations[1].Selected);
+        Assert.Equal(2, primary.Requests.Count(request => request.Path == "/index.json"));
+    }
+
+    [Fact]
+    public void SourceStatus_RetriesTruncatedCatalogOnSelectedLocation()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory)
+        {
+            TruncateBodyResponses = 1,
+            TruncateBodyPath = "catalog.json",
+        };
+        var indexUrl = server.BaseUrl + "index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", indexUrl)]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(indexUrl, status.Selected);
+        Assert.True(status.CatalogPresent);
+        Assert.Empty(status.Problems);
+        Assert.Equal(2, server.Requests.Count(request => request.Path == "/catalog.json"));
+        Assert.Equal(0, server.TruncateBodyResponses);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("invalid")]
+    public void Search_StaysOnSelectedLocationWhenCatalogIsMissingOrInvalid(string catalogState)
+    {
+        using var fixture = HelloFixture();
+        var primaryRoot = Path.Combine(fixture.Root, "primary");
+        var mirrorRoot = Path.Combine(fixture.Root, "mirror");
+        CopyDirectory(fixture.SourceDirectory, primaryRoot);
+        CopyDirectory(fixture.SourceDirectory, mirrorRoot);
+        var primaryCatalog = Path.Combine(primaryRoot, "catalog.json");
+        if (catalogState == "missing")
+        {
+            File.Delete(primaryCatalog);
+        }
+        else
+        {
+            File.WriteAllText(primaryCatalog, "{ not json");
+        }
+
+        using var primary = new TestHttpServer(primaryRoot);
+        using var mirror = new TestHttpServer(mirrorRoot);
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primary.BaseUrl + "index.json", [mirror.BaseUrl + "index.json"])]
+        );
+
+        var results = new SeikoClient().Search(
+            fixture.Root,
+            "hello",
+            storeRoot: fixture.StoreDirectory
+        );
+
+        Assert.Equal("hello", Assert.Single(results).Name);
+        Assert.Contains(primary.Requests, request => request.Path == "/catalog.json");
+        Assert.Contains(primary.Requests, request => request.Path == "/sei/hello.json");
+        Assert.Empty(mirror.Requests);
     }
 
     [Fact]
@@ -770,8 +1447,7 @@ public sealed class MirrorTests
         var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
         var cli = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
         Assert.Equal(0, cli.ExitCode);
-        var cliRow = JsonNode
-            .Parse(cli.Stdout)!["data"]!
+        var cliRow = JsonNode.Parse(cli.Stdout)!["data"]!
             .AsArray()
             .Single(item => item!["id"]!.GetValue<string>() == "local")!
             .AsObject();
@@ -782,11 +1458,21 @@ public sealed class MirrorTests
     }
 
     [Fact]
-    public void CrossSourceCheck_OpensOtherSourceMirrorAndFailsExplicitlyWhenNoneWork()
+    public void CrossSourceCheck_UsesOtherSourceMirrorAndDetectsDigestConflict()
     {
         using var fixture = HelloFixture();
         var copy = Path.Combine(fixture.Root, "copy");
         CopyDirectory(fixture.SourceDirectory, copy);
+        var seiPath = Path.Combine(copy, "sei", "hello.json");
+        var index = JsonSerializer.Deserialize(
+            File.ReadAllBytes(seiPath),
+            SeikoJsonContext.Default.SeiIndex
+        )!;
+        index.Versions[0].Artifacts[0].Source.Sha256 = new string('0', 64);
+        File.WriteAllBytes(
+            seiPath,
+            JsonSerializer.SerializeToUtf8Bytes(index, SeikoJsonContext.Default.SeiIndex)
+        );
         using var server = new TestHttpServer(copy);
         var localIndex = Path.Combine(fixture.SourceDirectory, "index.json").Replace('\\', '/');
         WriteSourcesConfig(
@@ -802,45 +1488,5402 @@ public sealed class MirrorTests
             new SpecFixture("hello", "[1.0.0]")
         );
 
-        var synced = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
-        Assert.Equal(1, synced.SeiInstalled);
-
-        // A changed digest on the source reached through its mirror is caught.
-        var seiPath = Path.Combine(copy, "sei", "hello.json");
-        var index = JsonSerializer.Deserialize(
-            File.ReadAllBytes(seiPath),
-            SeikoJsonContext.Default.SeiIndex
-        )!;
-        index.Versions[0].Artifacts[0].Source.Sha256 = new string('0', 64);
-        File.WriteAllBytes(
-            seiPath,
-            JsonSerializer.SerializeToUtf8Bytes(index, SeikoJsonContext.Default.SeiIndex)
-        );
-
         var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory)
         );
-        Assert.Equal("checksum", error.Code);
 
-        // If every location of another source fails, the check fails explicitly.
+        Assert.Equal("checksum", error.Code);
+        Assert.Contains(server.Requests, request => request.Path == "/index.json");
+        Assert.Contains(server.Requests, request => request.Path == "/sei/hello.json");
+    }
+
+    [Fact]
+    public void CrossSourceCheck_FailsExplicitlyWhenOtherSourceHasNoWorkingLocation()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        var localIndex = Path.Combine(fixture.SourceDirectory, "index.json").Replace('\\', '/');
         WriteSourcesConfig(
             fixture,
             [
                 SourceBlock("a", localIndex),
                 SourceBlock(
                     "b",
-                    server.BaseUrl + "missing/index.json",
-                    [server.BaseUrl + "also-missing/index.json"]
+                    server.BaseUrl + "alpha/index.json",
+                    [server.BaseUrl + "bravo/index.json"]
                 ),
             ],
             new SpecFixture("hello", "[1.0.0]")
         );
-        var sourceError = Assert.Throws<SeikoException>(() =>
+
+        var error = Assert.Throws<SeikoException>(() =>
             new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory)
         );
-        Assert.Equal("source", sourceError.Code);
-        Assert.Contains("missing/index.json", sourceError.Message);
-        Assert.Contains("also-missing/index.json", sourceError.Message);
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("alpha/index.json", error.Message);
+        Assert.Contains("bravo/index.json", error.Message);
+        Assert.Contains("404", error.Message);
+    }
+
+    [Fact]
+    public void Config_PreservesLeadingSpaceInLocalIndexPath()
+    {
+        using var fixture = HelloFixture();
+        CopyDirectory(fixture.SourceDirectory, Path.Combine(fixture.Root, " dir"));
+        var plain = Path.Combine(fixture.Root, "dir");
+        Directory.CreateDirectory(plain);
+        File.WriteAllText(Path.Combine(plain, "index.json"), "{\"schemaVersion\":2,\"sei\":[]}");
+        WriteSourcesConfig(fixture, [SourceBlock("src", " dir/index.json")]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(" dir/index.json", status.Selected);
+        Assert.Equal(1, status.SeiCount);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Config_MergesMixedCaseSourceContainersByIndex(bool uppercaseFirst)
+    {
+        using var fixture = new Fixture();
+        const string Upper = """
+            Sources = [
+              { id = "x" }
+            ]
+            """;
+        const string Lower = """
+            sources = [
+              { index = "http://127.0.0.1/a", mirrors = ["http://127.0.0.1/m"] },
+              { id = "y", index = "http://127.0.0.1/y" }
+            ]
+            """;
+        var containers = uppercaseFirst ? Upper + "\n" + Lower : Lower + "\n" + Upper;
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            {{containers}}
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var sources = ConfigLoader.Load(fixture.Root).Sources;
+
+        Assert.Equal(["x", "y"], sources.Select(source => source.Id).ToArray());
+        Assert.Equal(2, sources.Count);
+        var x = Assert.Single(sources, source => source.Id == "x");
+        Assert.Equal("http://127.0.0.1/a", x.Index);
+        Assert.Equal(["http://127.0.0.1/m"], x.Mirrors);
+        var y = Assert.Single(sources, source => source.Id == "y");
+        Assert.Equal("http://127.0.0.1/y", y.Index);
+        Assert.Null(y.Mirrors);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Config_RejectsDuplicateFieldsAcrossMixedCaseSourceContainers(bool uppercaseFirst)
+    {
+        using var fixture = new Fixture();
+        const string Upper = """
+            Sources = [
+              { id = "x", index = "http://127.0.0.1/a", mirrors = ["http://127.0.0.1/m"] }
+            ]
+            """;
+        const string Lower = """
+            sources = [
+              { id = "x", index = "http://127.0.0.1/a" }
+            ]
+            """;
+        var containers = uppercaseFirst ? Upper + "\n" + Lower : Lower + "\n" + Upper;
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            {{containers}}
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("duplicate field", error.Message);
+        Assert.Contains("conflicts", error.Message);
+    }
+
+    [Theory]
+    [InlineData(
+        """
+        mirrors = ["http://127.0.0.1/b"]
+        Mirrors = []
+        """
+    )]
+    [InlineData(
+        """
+        mirrors = "wrong"
+        Mirrors = []
+        """
+    )]
+    [InlineData(
+        """
+        tokenHosts = ["a.b"]
+        TokenHosts = []
+        """
+    )]
+    [InlineData(
+        """
+        id = "x"
+        Id = "x"
+        """
+    )]
+    public void Config_RejectsCaseConflictingSourceFields(string fields)
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [
+              {
+                id = "x"
+                index = "http://127.0.0.1/a"
+                {{fields}}
+              }
+            ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("duplicate field", error.Message);
+    }
+
+    [Fact]
+    public void Config_RejectsNullMirrorEntry()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [ { id = "x", index = "http://127.0.0.1/a", mirrors = [null] } ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("mirror", error.Message);
+    }
+
+    [Fact]
+    public void Config_IgnoresNullTokenHostsEntries()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [ { id = "x", index = "http://127.0.0.1/a", tokenHosts = [null] } ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var source = Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
+
+        Assert.Null(source.TokenHosts);
+    }
+
+    [Fact]
+    public void Config_OrdersSourceObjectKeysLikeConfigurationView()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = {
+              z = { id = "z", index = "http://127.0.0.1/z" }
+              a = { id = "a", index = "http://127.0.0.1/a" }
+            }
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var sources = ConfigLoader.Load(fixture.Root).Sources;
+
+        Assert.Equal(["a", "z"], sources.Select(source => source.Id).ToArray());
+    }
+
+    [Theory]
+    [InlineData("10,2,1a")]
+    [InlineData("2,10,1a")]
+    [InlineData("1a,10,2")]
+    [InlineData("2,1a,10")]
+    [InlineData("1a,2,10")]
+    [InlineData("10,1a,2")]
+    public void Config_OrdersMixedNumericAndTextSourceKeysConsistently(string keyOrder)
+    {
+        using var fixture = new Fixture();
+        var entries = keyOrder
+            .Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(key =>
+                $"  \"{key}\" = {{ id = \"{key}\", index = \"http://127.0.0.1/{key}\" }}"
+            );
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = {
+            {{string.Join("\n", entries)}}
+            }
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var sources = ConfigLoader.Load(fixture.Root).Sources;
+
+        Assert.Equal(["2", "10", "1a"], sources.Select(source => source.Id).ToArray());
+    }
+
+    [Fact]
+    public void Config_OrdersMixedObjectAndArraySourcesLikeConfigurationView()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = {
+              1 = { id = "y", index = "http://127.0.0.1/y" }
+            }
+            Sources = [
+              { id = "x", index = "http://127.0.0.1/x" }
+            ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var sources = ConfigLoader.Load(fixture.Root).Sources;
+
+        Assert.Equal(["x", "y"], sources.Select(source => source.Id).ToArray());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Config_ValidatesLocalMirrorsMergedAcrossCaseContainers(bool uppercaseFirst)
+    {
+        using var fixture = new Fixture();
+        const string Lower = """
+            sources = [
+              { id = "x", index = "local" }
+            ]
+            """;
+        const string Upper = """
+            Sources = [
+              { Mirrors = ["http://127.0.0.1/b"] }
+            ]
+            """;
+        var containers = uppercaseFirst ? Upper + "\n" + Lower : Lower + "\n" + Upper;
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            {{containers}}
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("mirrors", error.Message);
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesLeadingSpaceInLocalIndexPath()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        foreach (var directoryName in new[] { " dir", "dir" })
+        {
+            var directory = Path.Combine(fixture.Root, directoryName);
+            Directory.CreateDirectory(directory);
+            File.Copy(
+                Path.Combine(fixture.SourceDirectory, "index.json"),
+                Path.Combine(directory, "index.json")
+            );
+        }
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "spaced", " dir/index.json");
+
+        var added = Assert.Single(client.ListSources(fixture.Root), source =>
+            source.Id == "spaced"
+        );
+        Assert.Equal(" dir/index.json", added.Index);
+    }
+
+    [Fact]
+    public void Config_TrimsPrimaryAndMirrorHttpAddresses()
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", " http://127.0.0.1/a ", [" https://mirror.example.invalid/b "])]
+        );
+
+        var source = Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
+
+        Assert.Equal("http://127.0.0.1/a", source.Index);
+        Assert.Equal(["https://mirror.example.invalid/b"], source.Mirrors);
+    }
+
+    [Theory]
+    [InlineData("http://@127.0.0.1/a")]
+    [InlineData(" http://u:p@127.0.0.1/a?token=SECRET")]
+    public void Config_RejectsUserInfoIncludingEmptyDelimiterAndLeadingSpace(string index)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index)]);
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("userinfo", error.Message);
+        Assert.DoesNotContain("u:p", error.Message);
+        Assert.DoesNotContain("SECRET", error.Message);
+    }
+
+    [Fact]
+    public void SourceAdd_TrimsPrimaryAndRejectsUserInfoWithoutWriting()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "remote", "  https://example.invalid/index.json  ");
+        var source = Assert.Single(client.ListSources(fixture.Root), item => item.Id == "remote");
+        Assert.Equal("https://example.invalid/index.json", source.Index);
+
+        var before = File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf"));
+        var error = Assert.Throws<SeikoException>(() =>
+            client.SourceAdd(fixture.Root, "bad", " http://u:p@127.0.0.1/a?token=SECRET")
+        );
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("userinfo", error.Message);
+        Assert.DoesNotContain("u:p", error.Message);
+        Assert.DoesNotContain("SECRET", error.Message);
+        Assert.Equal(before, File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf")));
+    }
+
+    [Theory]
+    [InlineData("mirrors = \"https://user:pass@127.0.0.1/b\"")]
+    [InlineData("mirrors = { k = \"http://127.0.0.1/b\" }")]
+    [InlineData("mirrors = [1]")]
+    [InlineData("Mirrors = \"bad\"")]
+    [InlineData("Mirrors = { k = \"http://127.0.0.1/b\" }")]
+    public void Config_RejectsNonStringArrayMirrors(string mirrorsField)
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [
+              { id = "src", index = "http://127.0.0.1/a", {{mirrorsField}} }
+            ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("mirrors", error.Message);
+        Assert.Contains("array of strings", error.Message);
+    }
+
+    [Fact]
+    public void Config_RejectsNonArrayMirrorsInObjectSources()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = {
+              one = {
+                id = "src"
+                index = "http://127.0.0.1/a"
+                mirrors = "bad"
+              }
+            }
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("mirrors", error.Message);
+        Assert.Contains("array of strings", error.Message);
+    }
+
+    [Theory]
+    [InlineData("object")]
+    [InlineData("array")]
+    public void Config_RejectsMirrorsOnLocalSources(string shape)
+    {
+        using var fixture = new Fixture();
+        var sources =
+            shape == "object"
+                ? """
+                    sources = {
+                      one = {
+                        id = "local"
+                        index = "source/index.json"
+                        Mirrors = []
+                      }
+                    }
+                    """
+                : """
+                    sources = [
+                      { id = "local", index = "source/index.json", Mirrors = [] }
+                    ]
+                    """;
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            {{sources}}
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("mirrors", error.Message);
+    }
+
+    [Fact]
+    public void Config_AcceptsTrimmedMirrorsInUppercaseField()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [
+              { id = "src", index = "http://127.0.0.1/a", Mirrors = [ " http://127.0.0.1/b " ] }
+            ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var source = Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
+
+        Assert.Equal(["http://127.0.0.1/b"], source.Mirrors);
+    }
+
+    [Theory]
+    [InlineData("Sources", "array")]
+    [InlineData("Sources", "object")]
+    [InlineData("sOuRcEs", "array")]
+    [InlineData("sOuRcEs", "object")]
+    public void Config_AcceptsMirrorsInMixedCaseSourcesContainers(string container, string shape)
+    {
+        using var fixture = new Fixture();
+        var sources =
+            shape == "array"
+                ? $$"""
+                    {{container}} = [
+                      { id = "src", index = "http://127.0.0.1/a", Mirrors = [ " http://127.0.0.1/b " ] }
+                    ]
+                    """
+                : $$"""
+                    {{container}} = {
+                      one = {
+                        id = "src"
+                        index = "http://127.0.0.1/a"
+                        mirrors = [ "http://127.0.0.1/b" ]
+                      }
+                    }
+                    """;
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            {{sources}}
+            rid = "win-x64"
+            sei = []
+            """
+        );
+
+        var source = Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
+
+        Assert.Equal("src", source.Id);
+        Assert.Equal(["http://127.0.0.1/b"], source.Mirrors);
+    }
+
+    [Fact]
+    public void SourceAddAndRemove_ReloadUppercaseSourcesConfig()
+    {
+        using var fixture = new Fixture();
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            """
+            schemaVersion = 2
+            Sources = [
+              {
+                id = "x"
+                index = "http://127.0.0.1/a"
+                Mirrors = ["http://127.0.0.1/b"]
+              }
+            ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        var initial = Assert.Single(client.ListSources(fixture.Root));
+        Assert.Equal(["http://127.0.0.1/b"], initial.Mirrors);
+
+        var added = Record.Exception(() =>
+            client.SourceAdd(
+                fixture.Root,
+                "y",
+                "http://127.0.0.1/y",
+                mirrors: ["http://127.0.0.1/z"]
+            )
+        );
+        Assert.Null(added);
+        var afterAdd = Record.Exception(() => client.ListSources(fixture.Root));
+        Assert.Null(afterAdd);
+        var sources = client.ListSources(fixture.Root);
+        Assert.Equal(["x", "y"], sources.Select(source => source.Id).ToArray());
+        Assert.Equal(["http://127.0.0.1/b"], sources[0].Mirrors);
+        Assert.Equal(["http://127.0.0.1/z"], sources[1].Mirrors);
+        var text = File.ReadAllText(configPath);
+        Assert.Contains("Sources = [", text);
+        Assert.DoesNotContain("sources =", text);
+
+        var removed = Record.Exception(() => client.SourceRemove(fixture.Root, "x"));
+        Assert.Null(removed);
+        var afterRemove = Record.Exception(() => client.ListSources(fixture.Root));
+        Assert.Null(afterRemove);
+        var remaining = Assert.Single(client.ListSources(fixture.Root));
+        Assert.Equal("y", remaining.Id);
+        Assert.Equal(["http://127.0.0.1/z"], remaining.Mirrors);
+    }
+
+    [Theory]
+    [InlineData("sources")]
+    [InlineData("Sources")]
+    public void SourceAdd_PreservesNestedFieldsNamedSources(string nestedKey)
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            $$"""
+            schemaVersion = 2
+            sources = [
+              { id = "x", index = "http://127.0.0.1/a" }
+            ]
+            meta = {
+              name = "demo"
+              {{nestedKey}} = [a, b]
+              deep = {
+                {{nestedKey}} = "inner"
+                keep = "yes"
+              }
+            }
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        Assert.Null(
+            Record.Exception(() => client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y"))
+        );
+        Assert.Null(Record.Exception(() => client.ListSources(fixture.Root)));
+        var sources = client.ListSources(fixture.Root);
+        Assert.Equal(["x", "y"], sources.Select(source => source.Id).ToArray());
+
+        var parsed = ParseHocon(File.ReadAllText(configPath));
+        Assert.Equal(
+            1,
+            parsed
+                .AsEnumerable()
+                .Count(pair =>
+                    string.Equals(pair.Key, "sources", StringComparison.OrdinalIgnoreCase)
+                )
+        );
+        var meta = TopLevelHocon(parsed, "meta");
+        Assert.NotNull(meta);
+        Assert.True(meta!.TryGetObject(out var metaObject));
+        var name = FieldHocon(metaObject!, "name");
+        Assert.NotNull(name);
+        Assert.True(name!.TryGetString(out var nameText));
+        Assert.Equal("demo", nameText);
+        var nestedList = FieldHocon(metaObject!, nestedKey);
+        Assert.NotNull(nestedList);
+        Assert.True(nestedList!.TryGetArray(out var nestedItems));
+        Assert.Equal(
+            ["a", "b"],
+            nestedItems.Select(item => item.TryGetString(out var text) ? text ?? "" : "").ToArray()
+        );
+        var deep = FieldHocon(metaObject!, "deep");
+        Assert.NotNull(deep);
+        Assert.True(deep!.TryGetObject(out var deepObject));
+        var inner = FieldHocon(deepObject!, nestedKey);
+        Assert.NotNull(inner);
+        Assert.True(inner!.TryGetString(out var innerText));
+        Assert.Equal("inner", innerText);
+        var keep = FieldHocon(deepObject!, "keep");
+        Assert.NotNull(keep);
+        Assert.True(keep!.TryGetString(out var keepText));
+        Assert.Equal("yes", keepText);
+    }
+
+    [Theory]
+    [InlineData(
+        "Sources: [{ id = \"x\", index = \"http://127.0.0.1/a\", Mirrors = [\"http://127.0.0.1/b\"] }]",
+        true
+    )]
+    [InlineData(
+        "\"Sources\" = [{ id = \"x\", index = \"http://127.0.0.1/a\", Mirrors = [\"http://127.0.0.1/b\"] }]",
+        true
+    )]
+    [InlineData("Sources = { one = { id = \"x\", index = \"http://127.0.0.1/a\" } }", false)]
+    [InlineData(
+        "Sources = { one = { id = \"x\", index = \"http://127.0.0.1/a\", mirrors = [\"http://127.0.0.1/b\"] } }",
+        true
+    )]
+    [InlineData(
+        "Sources = {\n  one = {\n    id = \"x\"\n    index = \"http://127.0.0.1/a\"\n    mirrors = [\"http://127.0.0.1/b\"]\n  }\n}",
+        true
+    )]
+    public void SourceAddAndRemove_RoundTripSourceContainerForms(
+        string sourceField,
+        bool hasMirrors
+    )
+    {
+        using var fixture = new Fixture();
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            $$"""
+            schemaVersion = 2
+            {{sourceField}}
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+        var initial = Assert.Single(client.ListSources(fixture.Root));
+        Assert.Equal("x", initial.Id);
+        Assert.Equal("http://127.0.0.1/a", initial.Index);
+        Assert.Equal(hasMirrors ? ["http://127.0.0.1/b"] : null, initial.Mirrors);
+
+        Assert.Null(
+            Record.Exception(() =>
+                client.SourceAdd(
+                    fixture.Root,
+                    "y",
+                    "http://127.0.0.1/y",
+                    mirrors: ["http://127.0.0.1/z"]
+                )
+            )
+        );
+        Assert.Null(Record.Exception(() => client.ListSources(fixture.Root)));
+        var added = client.ListSources(fixture.Root);
+        Assert.Equal(["x", "y"], added.Select(source => source.Id).ToArray());
+        Assert.Equal(hasMirrors ? ["http://127.0.0.1/b"] : null, added[0].Mirrors);
+        Assert.Equal(["http://127.0.0.1/z"], added[1].Mirrors);
+        var addedText = File.ReadAllText(configPath);
+        Assert.Equal(1, CountTopLevelFields(addedText, "sources"));
+
+        Assert.Null(Record.Exception(() => client.SourceRemove(fixture.Root, "x")));
+        Assert.Null(Record.Exception(() => client.ListSources(fixture.Root)));
+        var remaining = Assert.Single(client.ListSources(fixture.Root));
+        Assert.Equal("y", remaining.Id);
+        Assert.Equal(["http://127.0.0.1/z"], remaining.Mirrors);
+        Assert.Equal(1, CountTopLevelFields(File.ReadAllText(configPath), "sources"));
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesUnknownSourceFields()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            """
+            schemaVersion = 2
+            sources = [
+              {
+                id = "x"
+                index = "http://127.0.0.1/a"
+                custom = "KEEP"
+                extra = { note = "deep", tags = ["a", "b"] }
+              }
+            ]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        Assert.Null(
+            Record.Exception(() => client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y"))
+        );
+
+        var parsed = ParseHocon(File.ReadAllText(configPath));
+        var sourcesValue = TopLevelHocon(parsed, "sources");
+        Assert.NotNull(sourcesValue);
+        Assert.True(sourcesValue!.TryGetArray(out var sourceItems));
+        Assert.Equal(2, sourceItems.Count);
+        Assert.True(sourceItems[0].TryGetObject(out var firstSource));
+        var custom = FieldHocon(firstSource!, "custom");
+        Assert.NotNull(custom);
+        Assert.True(custom!.TryGetString(out var customText));
+        Assert.Equal("KEEP", customText);
+        var extra = FieldHocon(firstSource!, "extra");
+        Assert.NotNull(extra);
+        Assert.True(extra!.TryGetObject(out var extraObject));
+        var note = FieldHocon(extraObject!, "note");
+        Assert.NotNull(note);
+        Assert.True(note!.TryGetString(out var noteText));
+        Assert.Equal("deep", noteText);
+        var tags = FieldHocon(extraObject!, "tags");
+        Assert.NotNull(tags);
+        Assert.True(tags!.TryGetArray(out var tagItems));
+        Assert.Equal(
+            ["a", "b"],
+            tagItems.Select(item => item.TryGetString(out var text) ? text ?? "" : "").ToArray()
+        );
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesExistingSourceEntryExpressions()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_SOURCE_PROBE_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "DUMMY-ONLY");
+        try
+        {
+            var configPath = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                configPath,
+                $$"""
+                schemaVersion = 2
+                sourceBase = "http://127.0.0.1/a"
+                sources = [{
+                  id = "x"
+                  index = ${sourceBase}
+                  custom = ${?{{variable}}}
+                }]
+                rid = "win-x64"
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            Assert.Null(
+                Record.Exception(() => client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y"))
+            );
+
+            var text = File.ReadAllText(configPath);
+            Assert.Contains("index = ${sourceBase}", text);
+            Assert.Contains("custom = ${?" + variable + "}", text);
+            Assert.DoesNotContain("DUMMY-ONLY", text);
+            var sources = client.ListSources(fixture.Root);
+            Assert.Equal(["x", "y"], sources.Select(source => source.Id).ToArray());
+            Assert.Equal("http://127.0.0.1/a", sources[0].Index);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceAdd_DropsRetiredPriorityField()
+    {
+        using var fixture = new Fixture();
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            """
+            schemaVersion = 2
+            sources = [{
+              id = "x"
+              index = "http://127.0.0.1/a"
+              priority = 42
+            }]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        Assert.Null(
+            Record.Exception(() => client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y"))
+        );
+
+        var text = File.ReadAllText(configPath);
+        Assert.DoesNotContain("priority", text);
+        Assert.Equal(["x", "y"], client.ListSources(fixture.Root).Select(s => s.Id).ToArray());
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesUneditedDeclarationsAndSubstitutionsVerbatim()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_TEST_PROBE_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "DUMMY-ONLY");
+        try
+        {
+            var configPath = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                configPath,
+                $$"""
+                # top comment
+                schemaVersion = 2
+                base = hello
+                meta = {
+                  # nested comment
+                  url = ${base}
+                  test = ${?{{variable}}}
+                  optional = ${?SK_MISSING}
+                }
+                sources = [{ id = "x", index = "http://127.0.0.1/a" }]
+                rid = "win-x64" # trailing comment
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            Assert.Null(
+                Record.Exception(() => client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y"))
+            );
+
+            var text = File.ReadAllText(configPath);
+            Assert.Contains("# top comment", text);
+            Assert.Contains("# nested comment", text);
+            Assert.Contains("base = hello", text);
+            Assert.Contains("url = ${base}", text);
+            Assert.Contains($"test = ${{?{variable}}}", text);
+            Assert.Contains("optional = ${?SK_MISSING}", text);
+            Assert.Contains("rid = \"win-x64\" # trailing comment", text);
+            Assert.DoesNotContain("DUMMY-ONLY", text);
+            Assert.Contains("sources = [", text);
+            Assert.Equal(["x", "y"], client.ListSources(fixture.Root).Select(s => s.Id).ToArray());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesFieldsMergedAcrossCaseAliasedSourceContainers()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_MERGED_PROBE_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "DUMMY-ONLY");
+        try
+        {
+            var configPath = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                configPath,
+                $$"""
+                schemaVersion = 2
+
+                sources = [{
+                  id = x
+                  index = "http://127.0.0.1/a"
+                }]
+
+                Sources = [{
+                  mirrors = ["http://127.0.0.1/m"]
+                  tokenHosts = ["cdn.local"]
+                  tag = abc
+                  note = ${?{{variable}}}
+                }]
+
+                rid = "win-x64"
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            var returned = client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/new");
+            var reloaded = client.ListSources(fixture.Root);
+
+            AssertSameSources(returned, reloaded);
+            var x = Assert.Single(reloaded, source => source.Id == "x");
+            Assert.Equal(["http://127.0.0.1/m"], x.Mirrors);
+            Assert.Equal(["cdn.local"], x.TokenHosts);
+            var text = File.ReadAllText(configPath);
+            Assert.Contains("tag = abc", text);
+            Assert.Contains($"note = ${{?{variable}}}", text);
+            Assert.DoesNotContain("DUMMY-ONLY", text);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceAdd_ReloadsSourceSplitAcrossCaseAliasedContainers()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            """
+            schemaVersion = 2
+            sources = [{ id = x }]
+            Sources = [{ index = x }]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        var returned = client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/new");
+        var reloaded = client.ListSources(fixture.Root);
+
+        AssertSameSources(returned, reloaded);
+        Assert.Equal(["x", "y"], reloaded.Select(source => source.Id).ToArray());
+    }
+
+    [Fact]
+    public void SourceAdd_DoesNotRestoreOverriddenArrayDeclarations()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            """
+            schemaVersion = 2
+            sources = [{ id = y, index = "http://127.0.0.1/old" }]
+            sources = [{ id = x, index = x }]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        var returned = client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/new");
+        var reloaded = client.ListSources(fixture.Root);
+
+        AssertSameSources(returned, reloaded);
+        Assert.Equal(
+            "http://127.0.0.1/new",
+            Assert.Single(reloaded, source => source.Id == "y").Index
+        );
+    }
+
+    [Fact]
+    public void SourceAdd_DoesNotRestoreArrayDeclarationOverriddenByObject()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            """
+            schemaVersion = 2
+            sources = [{ id = x, index = "http://127.0.0.1/old" }]
+            sources = { one = { id = x, index = "http://127.0.0.1/new" } }
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        var returned = client.SourceAdd(fixture.Root, "z", "http://127.0.0.1/z");
+        var reloaded = client.ListSources(fixture.Root);
+
+        AssertSameSources(returned, reloaded);
+        Assert.Equal(
+            "http://127.0.0.1/new",
+            Assert.Single(reloaded, source => source.Id == "x").Index
+        );
+    }
+
+    [Theory]
+    [InlineData("Sources.one.id = x\nSources.one.index = x", "Sources.one")]
+    [InlineData("Sources.0.id = x\nSources.0.index = x", "Sources.0")]
+    [InlineData("sources.one.id = x\nsources.one.index = x", "sources.one")]
+    public void SourceAddAndRemove_ReplaceDottedSourceDeclarations(
+        string declarations,
+        string dottedName
+    )
+    {
+        using var fixture = new Fixture();
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            $$"""
+            schemaVersion = 2
+            {{declarations}}
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        var returned = client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y");
+        var reloaded = client.ListSources(fixture.Root);
+
+        AssertSameSources(returned, reloaded);
+        Assert.Equal(["x", "y"], reloaded.Select(source => source.Id).ToArray());
+        Assert.DoesNotContain(dottedName, File.ReadAllText(configPath));
+
+        var removed = client.SourceRemove(fixture.Root, "x");
+        var final = client.ListSources(fixture.Root);
+
+        Assert.Equal(["y"], removed.Select(source => source.Id).ToArray());
+        AssertSameSources(removed, final);
+        Assert.DoesNotContain(dottedName, File.ReadAllText(configPath));
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesObjectSourceExpressions()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_OBJECT_PROBE_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "DUMMY-ONLY");
+        try
+        {
+            var configPath = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                configPath,
+                $$"""
+                schemaVersion = 2
+                base = "http://127.0.0.1/a"
+                sources = {
+                  one = {
+                    id = x
+                    index = ${base}
+                    meta = ${?{{variable}}}
+                  }
+                }
+                rid = "win-x64"
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            var returned = client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y");
+            var reloaded = client.ListSources(fixture.Root);
+
+            AssertSameSources(returned, reloaded);
+            Assert.Equal(
+                "http://127.0.0.1/a",
+                Assert.Single(reloaded, source => source.Id == "x").Index
+            );
+            var text = File.ReadAllText(configPath);
+            Assert.Equal("http://127.0.0.1/a", AssertEffectiveSourceField(text, "x", "index"));
+            Assert.Equal("DUMMY-ONLY", AssertEffectiveSourceField(text, "x", "meta"));
+            Assert.Contains("index = ${base}", text);
+            Assert.Contains($"meta = ${{?{variable}}}", text);
+            Assert.DoesNotContain("DUMMY-ONLY", text);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesDynamicIdSourceExpressions()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_DYNAMIC_PROBE_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "DUMMY-ONLY");
+        try
+        {
+            var configPath = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                configPath,
+                $$"""
+                schemaVersion = 2
+                base = x
+                sources = [{
+                  id = ${base}
+                  index = x
+                  extra = ${?{{variable}}}
+                }]
+                rid = "win-x64"
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            var returned = client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y");
+            var reloaded = client.ListSources(fixture.Root);
+
+            AssertSameSources(returned, reloaded);
+            var text = File.ReadAllText(configPath);
+            Assert.Equal("DUMMY-ONLY", AssertEffectiveSourceField(text, "x", "extra"));
+            Assert.Contains("id = ${base}", text);
+            Assert.Contains($"extra = ${{?{variable}}}", text);
+            Assert.DoesNotContain("DUMMY-ONLY", text);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesPrioritySourceExtrasWithoutPriority()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_PRIORITY_PROBE_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "DUMMY-ONLY");
+        try
+        {
+            var configPath = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                configPath,
+                $$"""
+                schemaVersion = 2
+                sources = [{
+                  id = x
+                  index = "http://127.0.0.1/a"
+                  priority = 1
+                  extra = ${?{{variable}}}
+                }]
+                rid = "win-x64"
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            var returned = client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y");
+            var reloaded = client.ListSources(fixture.Root);
+
+            AssertSameSources(returned, reloaded);
+            var text = File.ReadAllText(configPath);
+            Assert.Equal("DUMMY-ONLY", AssertEffectiveSourceField(text, "x", "extra"));
+            Assert.DoesNotContain("priority", text);
+            Assert.Contains($"extra = ${{?{variable}}}", text);
+            Assert.DoesNotContain("DUMMY-ONLY", text);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesObjectSourceReferencesAndPhysicalFormat()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        const string content =
+            "schemaVersion = 2\r\n"
+            + "sources = {\r\n"
+            + "  one = {\r\n"
+            + "    id = x\r\n"
+            + "    index = x\r\n"
+            + "    version = \"1.2\"\r\n"
+            + "    rid = \"win-x64\"\r\n"
+            + "  }\r\n"
+            + "}\r\n"
+            + "sei = [\r\n"
+            + "  { name = foo, version = ${?sources.one.version} }\r\n"
+            + "]\r\n"
+            + "rid = ${?sources.one.rid}";
+        File.WriteAllBytes(
+            path,
+            [0xEF, 0xBB, 0xBF, .. System.Text.Encoding.UTF8.GetBytes(content)]
+        );
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y");
+
+        var bytes = File.ReadAllBytes(path);
+        Assert.Equal(0xEF, bytes[0]);
+        Assert.Equal(0xBB, bytes[1]);
+        Assert.Equal(0xBF, bytes[2]);
+        var text = File.ReadAllText(path);
+        Assert.DoesNotContain("\n", text.Replace("\r\n", "", StringComparison.Ordinal));
+        Assert.False(text.EndsWith('\n'));
+        var config = ConfigLoader.Load(fixture.Root);
+        Assert.Equal(["x", "y"], config.Sources.Select(source => source.Id).ToArray());
+        Assert.Equal("1.2", Assert.Single(config.Sei).Version);
+        Assert.Equal("win-x64", config.Rid);
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesSourceItemSubstitutionAndDynamicExtras()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_WHOLE_ITEM_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/x?key=FAKE");
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                src = {
+                  id = x
+                  index = ${?{{variable}}}
+                  extra = keep
+                }
+                sources = [${src}]
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y");
+
+            var text = File.ReadAllText(path);
+            Assert.Equal("keep", AssertEffectiveSourceField(text, "x", "extra"));
+            Assert.Contains("${src}", text);
+            Assert.Contains("extra = keep", text);
+            Assert.Contains($"${{?{variable}}}", text);
+            Assert.DoesNotContain("FAKE", text);
+            Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/new");
+            var reloaded = client.ListSources(fixture.Root);
+            Assert.Equal(["x", "y"], reloaded.Select(source => source.Id).ToArray());
+            Assert.Equal("http://127.0.0.1/new", reloaded[0].Index);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesWholeSourceArraySubstitution()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_WHOLE_ARRAY_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/x?key=FAKE");
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                src = [{
+                  id = x
+                  index = ${?{{variable}}}
+                  extra = keep
+                }]
+                sources = ${src}
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y");
+
+            var text = File.ReadAllText(path);
+            Assert.Equal("keep", AssertEffectiveSourceField(text, "x", "extra"));
+            Assert.Contains("sources = ${src} [", text);
+            Assert.Contains("extra = keep", text);
+            Assert.DoesNotContain("FAKE", text);
+            Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/new");
+            var reloaded = client.ListSources(fixture.Root);
+            Assert.Equal(["x", "y"], reloaded.Select(source => source.Id).ToArray());
+            Assert.Equal("http://127.0.0.1/new", reloaded[0].Index);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesWholeSourceObjectSubstitution()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_WHOLE_OBJECT_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/x?key=FAKE");
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                src = {
+                  one = {
+                    id = x
+                    index = ${?{{variable}}}
+                    extra = keep
+                  }
+                }
+                sources = ${src}
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y");
+
+            var text = File.ReadAllText(path);
+            Assert.Equal("keep", AssertEffectiveSourceField(text, "x", "extra"));
+            Assert.Contains("sources = ${src} {", text);
+            Assert.Contains("extra = keep", text);
+            Assert.DoesNotContain("FAKE", text);
+            Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/new");
+            var reloaded = client.ListSources(fixture.Root);
+            Assert.Equal(["x", "y"], reloaded.Select(source => source.Id).ToArray());
+            Assert.Equal("http://127.0.0.1/new", reloaded[0].Index);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceRemove_PreservesWholeSourceSubstitutionExpressions()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_REMOVE_WHOLE_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/x?key=FAKE");
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                src = {
+                  one = {
+                    id = x
+                    index = ${?{{variable}}}
+                    extra = keep
+                  }
+                  two = {
+                    id = y
+                    index = "http://127.0.0.1/y"
+                  }
+                }
+                sources = ${src}
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            client.SourceRemove(fixture.Root, "y");
+
+            var text = File.ReadAllText(path);
+            Assert.Equal("keep", AssertEffectiveSourceField(text, "x", "extra"));
+            Assert.Contains($"index = ${{?{variable}}}", text);
+            Assert.Contains("extra = keep", text);
+            Assert.DoesNotContain("FAKE", text);
+            Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/new");
+            var remaining = Assert.Single(client.ListSources(fixture.Root));
+            Assert.Equal("x", remaining.Id);
+            Assert.Equal("http://127.0.0.1/new", remaining.Index);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceRemove_PreservesUppercaseSourceContainerReferences()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            Sources = {
+              one = { id = x, index = x, version = "1.2" }
+              two = { id = y, index = y }
+            }
+            sei = [{ name = foo, version = ${?Sources.one.version} }]
+            """
+        );
+
+        new SeikoClient().SourceRemove(fixture.Root, "y");
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("Sources = {", text);
+        Assert.Equal("1.2", Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version);
+        Assert.Contains("${?Sources.one.version}", text);
+    }
+
+    [Theory]
+    [InlineData("nested")]
+    [InlineData("quoted")]
+    [InlineData("dotted")]
+    public void SourceRemove_RejectsResolvedExpressionArrayRemovalAtomically(string layout)
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_NESTED_SOURCE_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/x?key=FAKE");
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            var definition = layout switch
+            {
+                "nested" => $$"""
+                    defs = {
+                      a = [
+                        { id = x, index = ${?{{variable}}}, extra = keep }
+                        { id = y, index = y }
+                      ]
+                    }
+                    sources = ${defs.a}
+                    """,
+                "quoted" => $$"""
+                    "base.sources" = [
+                      { id = x, index = ${?{{variable}}}, extra = keep }
+                      { id = y, index = y }
+                    ]
+                    sources = ${"base.sources"}
+                    """,
+                _ => $$"""
+                    defs.a = [
+                      { id = x, index = ${?{{variable}}}, extra = keep }
+                      { id = y, index = y }
+                    ]
+                    sources = ${defs.a}
+                    """,
+            };
+            var original = $$"""
+                schemaVersion = 2
+                {{definition}}
+                sei = []
+                """;
+            File.WriteAllText(path, original, new UTF8Encoding(true));
+            var before = File.ReadAllBytes(path);
+
+            var error = Assert.Throws<SeikoException>(() =>
+                new SeikoClient().SourceRemove(fixture.Root, "y")
+            );
+
+            Assert.Equal("config", error.Code);
+            Assert.Contains("defined by a referenced expression", error.Message);
+            Assert.Equal(before, File.ReadAllBytes(path));
+            Assert.Equal("keep", AssertEffectiveSourceField(original, "x", "extra"));
+            Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/new");
+            var remaining = new SeikoClient().ListSources(fixture.Root);
+            Assert.Equal(["x", "y"], remaining.Select(source => source.Id).ToArray());
+            Assert.Equal("http://127.0.0.1/new", remaining[0].Index);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Theory]
+    [InlineData("array")]
+    [InlineData("object")]
+    [InlineData("nested")]
+    [InlineData("quoted")]
+    [InlineData("dotted")]
+    public void SourceAdd_PreservesMixedExpressionAndCaseContainerDeclarations(string shape)
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_MIXED_SOURCE_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/x?key=FAKE");
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            var definition = shape switch
+            {
+                "array" => $$"""
+                    src = [{ id = x, index = ${?{{variable}}}, extra = keep }]
+                    sources = ${src}
+                    Sources = { 1 = { id = y, index = y } }
+                    """,
+                "object" => $$"""
+                    src = { one = { id = x, index = ${?{{variable}}}, extra = keep } }
+                    sources = ${src}
+                    Sources = { two = { id = y, index = y } }
+                    """,
+                "nested" => $$"""
+                    defs = {
+                      a = [{ id = x, index = ${?{{variable}}}, extra = keep }]
+                    }
+                    sources = ${defs.a}
+                    Sources = { 1 = { id = y, index = y } }
+                    """,
+                "dotted" => $$"""
+                    defs.a = [{ id = x, index = ${?{{variable}}}, extra = keep }]
+                    sources = ${defs.a}
+                    Sources = { 1 = { id = y, index = y } }
+                    """,
+                _ => $$"""
+                    "base.sources" = { one = { id = x, index = ${?{{variable}}}, extra = keep } }
+                    sources = ${"base.sources"}
+                    Sources = { two = { id = y, index = y } }
+                    """,
+            };
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                {{definition}}
+                sei = []
+                """
+            );
+
+            new SeikoClient().SourceAdd(fixture.Root, "zed", "http://127.0.0.1/zed");
+
+            var text = File.ReadAllText(path);
+            Assert.DoesNotContain("FAKE", text);
+            Assert.Equal("keep", AssertEffectiveSourceField(text, "x", "extra"));
+            Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/new");
+            var reloaded = new SeikoClient().ListSources(fixture.Root);
+            Assert.Equal(["x", "y", "zed"], reloaded.Select(source => source.Id).ToArray());
+            Assert.Equal("http://127.0.0.1/new", reloaded[0].Index);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Theory]
+    [InlineData("one", "added", new[] { "x", "added" })]
+    [InlineData("aaa,zzz", "middle", new[] { "x", "z", "middle" })]
+    [InlineData("added", "added", new[] { "x", "added" })]
+    public void SourceAdd_OrdersNewObjectSourceAfterExistingSources(
+        string existingKeys,
+        string newId,
+        string[] expectedOrder
+    )
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var keys = existingKeys.Split(',');
+        var declarations = string.Join(
+            "\n",
+            keys.Select(
+                (key, index) => $"  {key} = {{ id = {(index == 0 ? "x" : "z")}, index = {index} }}"
+            )
+        );
+        File.WriteAllText(
+            path,
+            $$"""
+            schemaVersion = 2
+            sources = {
+            {{declarations}}
+            }
+            sei = []
+            """
+        );
+
+        new SeikoClient().SourceAdd(fixture.Root, newId, "http://127.0.0.1/new");
+
+        var reloaded = new SeikoClient().ListSources(fixture.Root);
+        Assert.Equal(expectedOrder, reloaded.Select(source => source.Id).ToArray());
+    }
+
+    [Theory]
+    [InlineData(",")]
+    [InlineData(", ")]
+    [InlineData(",\r\n")]
+    public void SourceOperations_HandleConsecutiveInlineDottedDeclarations(string separator)
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var content =
+            $"schemaVersion=2{separator}sources=[{{id=x,index=x}}]"
+            + $"{separator}Sources.1.id=y{separator}Sources.1.index=y{separator}rid=\"win-x64\"";
+        File.WriteAllText(path, content);
+
+        var client = new SeikoClient();
+        client.SourceAdd(fixture.Root, "zed", "http://127.0.0.1/zed");
+        Assert.Equal(
+            ["x", "y", "zed"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+        client.SourceRemove(fixture.Root, "y");
+        Assert.Equal(
+            ["x", "zed"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+        Assert.Equal("win-x64", ConfigLoader.Load(fixture.Root).Rid);
+    }
+
+    [Theory]
+    [InlineData(",")]
+    [InlineData(", ")]
+    [InlineData(",\r\n")]
+    public void SourceOperations_HandleConsecutiveInlineDottedDeclarationsAtEnd(string separator)
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var content =
+            $"schemaVersion=2{separator}sources=[{{id=x,index=x}}]"
+            + $"{separator}Sources.1.id=y{separator}Sources.1.index=y";
+        File.WriteAllText(path, content);
+
+        var client = new SeikoClient();
+        client.SourceAdd(fixture.Root, "zed", "http://127.0.0.1/zed");
+        Assert.Equal(
+            ["x", "y", "zed"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+        client.SourceRemove(fixture.Root, "y");
+        Assert.Equal(
+            ["x", "zed"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesTightAppendKeyNameSemantics()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = [{
+              id = x
+              index = x
+              tags = [a]
+              tags+=b
+            }]
+            sei = []
+            """
+        );
+
+        new SeikoClient().SourceAdd(fixture.Root, "y", "http://127.0.0.1/y");
+
+        var text = File.ReadAllText(path);
+        var source = AssertEffectiveSourceObject(text, "x");
+        var tags = FieldHocon(source, "tags");
+        Assert.NotNull(tags);
+        Assert.True(tags!.TryGetArray(out var tagItems));
+        Assert.Equal(
+            ["a"],
+            tagItems.Select(item => item.TryGetString(out var v) ? v ?? "" : "").ToArray()
+        );
+        var plus = FieldHocon(source, "tags+");
+        Assert.NotNull(plus);
+        Assert.True(plus!.TryGetString(out var plusText));
+        Assert.Equal("b", plusText);
+    }
+
+    [Fact]
+    public void SourceRemove_KeepsObjectContainerTrailingComment()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = {
+              one = { id = x, index = x },
+              two = { id = y, index = y }
+              # tail
+            }
+            sei = []
+            """
+        );
+
+        new SeikoClient().SourceRemove(fixture.Root, "y");
+
+        var text = File.ReadAllText(path);
+        var sourcePosition = text.IndexOf("id = x", StringComparison.Ordinal);
+        var commentPosition = text.IndexOf("# tail", StringComparison.Ordinal);
+        Assert.True(sourcePosition >= 0);
+        Assert.True(commentPosition > sourcePosition);
+        Assert.Equal("x", Assert.Single(new SeikoClient().ListSources(fixture.Root)).Id);
+    }
+
+    [Fact]
+    public void SourceAddTwiceThenRemove_PreservesWholeSourceSubstitutionExpressions()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_REMOVE_WHOLE_ADDED_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/x?key=FAKE");
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                src = [{
+                  id = x
+                  index = ${?{{variable}}}
+                  extra = keep
+                }]
+                sources = ${src}
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y");
+            client.SourceAdd(fixture.Root, "z", "http://127.0.0.1/z");
+            client.SourceRemove(fixture.Root, "z");
+            client.SourceRemove(fixture.Root, "y");
+
+            var text = File.ReadAllText(path);
+            Assert.Equal("keep", AssertEffectiveSourceField(text, "x", "extra"));
+            Assert.Contains($"index = ${{?{variable}}}", text);
+            Assert.Contains("extra = keep", text);
+            Assert.DoesNotContain("FAKE", text);
+            Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/new");
+            var remaining = Assert.Single(client.ListSources(fixture.Root));
+            Assert.Equal("x", remaining.Id);
+            Assert.Equal("http://127.0.0.1/new", remaining.Index);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceRemove_PreservesSourceItemSubstitutionExpressions()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_REMOVE_ITEM_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/x?key=FAKE");
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                src = {
+                  id = x
+                  index = ${?{{variable}}}
+                  extra = keep
+                }
+                sources = [${src}, { id = y, index = "http://127.0.0.1/y" }]
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            client.SourceRemove(fixture.Root, "y");
+
+            var text = File.ReadAllText(path);
+            Assert.Equal("keep", AssertEffectiveSourceField(text, "x", "extra"));
+            Assert.Contains("${src}", text);
+            Assert.Contains("extra = keep", text);
+            Assert.DoesNotContain("FAKE", text);
+            Environment.SetEnvironmentVariable(variable, "http://127.0.0.1/new");
+            var remaining = Assert.Single(client.ListSources(fixture.Root));
+            Assert.Equal("x", remaining.Id);
+            Assert.Equal("http://127.0.0.1/new", remaining.Index);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesOptionalEmptyListExpressions()
+    {
+        using var fixture = new Fixture();
+        var mirrorVariable = "SK_EMPTY_MIRROR_" + Guid.NewGuid().ToString("N");
+        var hostVariable = "SK_EMPTY_HOST_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(mirrorVariable, null);
+        Environment.SetEnvironmentVariable(hostVariable, null);
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                sources = [{
+                  id = x
+                  index = "http://127.0.0.1/a"
+                  mirrors = [${?{{mirrorVariable}}}]
+                  tokenHosts = [${?{{hostVariable}}}]
+                }]
+                sei = []
+                """
+            );
+            var client = new SeikoClient();
+
+            client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y");
+
+            var text = File.ReadAllText(path);
+            Assert.Contains($"mirrors = [${{?{mirrorVariable}}}]", text);
+            Assert.Contains($"tokenHosts = [${{?{hostVariable}}}]", text);
+            Environment.SetEnvironmentVariable(mirrorVariable, "http://127.0.0.1/m");
+            Environment.SetEnvironmentVariable(hostVariable, "cdn.local");
+            var reloaded = client.ListSources(fixture.Root);
+            var x = Assert.Single(reloaded, source => source.Id == "x");
+            Assert.Equal(["http://127.0.0.1/m"], x.Mirrors);
+            Assert.Equal(["cdn.local"], x.TokenHosts);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(mirrorVariable, null);
+            Environment.SetEnvironmentVariable(hostVariable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesAppendOperatorsInSourceFieldsAndSection()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = [{
+              id = x
+              index = "http://127.0.0.1/a"
+              tags = [a]
+              tags += b
+              mirrors = ["http://127.0.0.1/b"]
+              mirrors += "http://127.0.0.1/c"
+            }]
+            sources += {
+              id = y
+              index = y
+              extra = second
+            }
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "z", "http://127.0.0.1/z");
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("tags = [a]", text);
+        Assert.Contains("tags += b", text);
+        Assert.Contains("mirrors = [\"http://127.0.0.1/b\"]", text);
+        Assert.Contains("mirrors += \"http://127.0.0.1/c\"", text);
+        Assert.Contains("extra = second", text);
+        var reloaded = client.ListSources(fixture.Root);
+        Assert.Equal(["x", "y", "z"], reloaded.Select(source => source.Id).ToArray());
+        Assert.Equal(["http://127.0.0.1/b", "http://127.0.0.1/c"], reloaded[0].Mirrors);
+        var sourcesValue = TopLevelHocon(ParseHocon(text), "sources");
+        Assert.NotNull(sourcesValue);
+        Assert.True(sourcesValue!.TryGetArray(out var items));
+        Assert.True(items[0].TryGetObject(out var first));
+        var tags = FieldHocon(first!, "tags");
+        Assert.NotNull(tags);
+        Assert.True(tags!.TryGetArray(out var tagItems));
+        Assert.Equal(
+            ["a", "b"],
+            tagItems.Select(item => item.TryGetString(out var value) ? value ?? "" : "").ToArray()
+        );
+        Assert.True(items[1].TryGetObject(out var second));
+        var extra = FieldHocon(second!, "extra");
+        Assert.NotNull(extra);
+        Assert.True(extra!.TryGetString(out var extraText));
+        Assert.Equal("second", extraText);
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesFieldAppendOperators()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = [{
+              id = x
+              index = "http://127.0.0.1/a"
+              tags = [a]
+              tags += b
+              mirrors = ["http://127.0.0.1/b"]
+              mirrors += "http://127.0.0.1/c"
+            }]
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "z", "http://127.0.0.1/z");
+
+        var text = File.ReadAllText(path);
+        var source = AssertEffectiveSourceObject(text, "x");
+        var tags = FieldHocon(source, "tags");
+        Assert.NotNull(tags);
+        Assert.True(tags!.TryGetArray(out var tagItems));
+        Assert.Equal(
+            ["a", "b"],
+            tagItems.Select(item => item.TryGetString(out var value) ? value ?? "" : "").ToArray()
+        );
+        var reloaded = client.ListSources(fixture.Root);
+        Assert.Equal(["x", "z"], reloaded.Select(item => item.Id).ToArray());
+        Assert.Equal(["http://127.0.0.1/b", "http://127.0.0.1/c"], reloaded[0].Mirrors);
+        Assert.Contains("tags += b", text);
+        Assert.Contains("mirrors += \"http://127.0.0.1/c\"", text);
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesSectionAppendOperatorAndExtras()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = [{
+              id = x
+              index = "http://127.0.0.1/a"
+            }]
+            sources += {
+              id = y
+              index = y
+              extra = second
+            }
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "z", "http://127.0.0.1/z");
+
+        var text = File.ReadAllText(path);
+        Assert.Equal("second", AssertEffectiveSourceField(text, "y", "extra"));
+        var reloaded = client.ListSources(fixture.Root);
+        Assert.Equal(["x", "y", "z"], reloaded.Select(item => item.Id).ToArray());
+        Assert.Contains("extra = second", text);
+    }
+
+    [Fact]
+    public void SourceRemove_KeepsArrayTrailingCommentAfterRemainingSource()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = [
+              { id = x, index = x },
+              { id = y, index = y }
+              # tail
+            ]
+            sei = []
+            """
+        );
+
+        new SeikoClient().SourceRemove(fixture.Root, "y");
+
+        var text = File.ReadAllText(path);
+        var sourcePosition = text.IndexOf("id = x", StringComparison.Ordinal);
+        var commentPosition = text.IndexOf("# tail", StringComparison.Ordinal);
+        Assert.True(sourcePosition >= 0);
+        Assert.True(commentPosition > sourcePosition);
+        Assert.Equal("x", Assert.Single(new SeikoClient().ListSources(fixture.Root)).Id);
+    }
+
+    [Fact]
+    public void ConfigSetRid_AppendsInsideRootBracedObject()
+    {
+        using var fixture = new Fixture();
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            """
+            {
+              schemaVersion = 2
+              sources = [{ id = x, index = x }]
+            }
+            """
+        );
+        var client = new SeikoClient();
+
+        client.ConfigSet(fixture.Root, "rid", "linux-x64");
+
+        Assert.Equal("linux-x64", client.ConfigGet(fixture.Root, "rid"));
+        Assert.Contains("rid = \"linux-x64\"", File.ReadAllText(configPath));
+        Assert.Equal("x", Assert.Single(client.ListSources(fixture.Root)).Id);
+    }
+
+    [Fact]
+    public void SourceAdd_AppendsInsideRootBracedObject()
+    {
+        using var fixture = new Fixture();
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            """
+            {schemaVersion=2,sei=[]}
+            """
+        );
+        var client = new SeikoClient();
+
+        var returned = client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y");
+        var reloaded = client.ListSources(fixture.Root);
+
+        AssertSameSources(returned, reloaded);
+        Assert.Contains("sources = [", File.ReadAllText(configPath));
+    }
+
+    [Theory]
+    [InlineData("meta = [a] [b]")]
+    [InlineData("meta = {a=1} {b=2}")]
+    [InlineData("meta += z")]
+    public void SourceAdd_AcceptsCollectionConcatenationAndAppendSyntax(string metaLine)
+    {
+        using var fixture = new Fixture();
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            $$"""
+            schemaVersion = 2
+            sources = [{ id = "x", index = "http://127.0.0.1/a" }]
+            {{metaLine}}
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        var returned = client.SourceAdd(fixture.Root, "y", "http://127.0.0.1/y");
+        var reloaded = client.ListSources(fixture.Root);
+
+        AssertSameSources(returned, reloaded);
+        Assert.Contains(metaLine, File.ReadAllText(configPath));
+    }
+
+    [Fact]
+    public void ConfigSetRid_AllowsSubstitutedMetaReferencingRid()
+    {
+        using var fixture = new Fixture();
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            """
+            schemaVersion=2
+            sources=[{id=x,index=x}]
+            rid=win
+            meta=${rid}
+            sei=[]
+            """
+        );
+        var client = new SeikoClient();
+
+        client.ConfigSet(fixture.Root, "rid", "linux-x64");
+
+        Assert.Equal("linux-x64", client.ConfigGet(fixture.Root, "rid"));
+        Assert.Contains("meta=${rid}", File.ReadAllText(configPath));
+    }
+
+    [Theory]
+    [InlineData("https://127.0.0.1/a?q=FIRST SECRETTAIL", "https://127.0.0.1/a")]
+    [InlineData("https://127.0.0.1/a?q=FIRST|SECRETTAIL", "https://127.0.0.1/a")]
+    [InlineData("https://127.0.0.1/a?x=PREFIX{SECRETTAIL}", "https://127.0.0.1/a")]
+    [InlineData(
+        "https://127.0.0.1/a?next=https://127.0.0.1/b&user=user:PASS@host",
+        "https://127.0.0.1/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/a?sig=FIRST SECRETTAIL https://127.0.0.1/b",
+        "https://127.0.0.1/a"
+    )]
+    [InlineData("https://127.0.0.1/a?x=A SECRETTAIL foo:bar@baz", "https://127.0.0.1/a")]
+    [InlineData("https://127.0.0.1/a?sig=FIRST'SECRET", "https://127.0.0.1/a")]
+    [InlineData(
+        "https://user:PASS@127.0.0.1/a /user:SECRET@127.0.0.1/b?key=TOKEN",
+        "https://127.0.0.1/a /127.0.0.1/b"
+    )]
+    [InlineData("https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/q:a@v/r")]
+    public void Mcp_AuditRedactsStructuredQueryTailsAndMixedAddresses(string index, string expected)
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            auditLog: audit
+        );
+
+        CallTool(
+            server,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "query",
+                ["index"] = index,
+            }
+        );
+        var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(expected, entry["arguments"]!["index"]!.GetValue<string>());
+        var auditText = File.ReadAllText(audit);
+        Assert.DoesNotContain("PASS", auditText);
+        Assert.DoesNotContain("SECRETTAIL", auditText);
+        Assert.DoesNotContain("SECRET", auditText);
+        Assert.DoesNotContain("TOKEN", auditText);
+    }
+
+    [Fact]
+    public void Mcp_AuditRedactsEmbeddedAddressCredentialsInStructuredArguments()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            auditLog: audit
+        );
+        const string input = "https://127.0.0.1/a https://ACCESSKEY@localhost/a";
+        const string expected = "https://127.0.0.1/a%20https://localhost/a";
+
+        CallTool(
+            server,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "embedded",
+                ["index"] = input,
+                ["mirrors"] = new JsonArray(input),
+                ["tokenHosts"] = new JsonArray(input),
+            }
+        );
+
+        var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(expected, entry["arguments"]!["index"]!.GetValue<string>());
+        Assert.Equal(expected, entry["arguments"]!["mirrors"]![0]!.GetValue<string>());
+        Assert.Equal(expected, entry["arguments"]!["tokenHosts"]![0]!.GetValue<string>());
+        Assert.DoesNotContain("ACCESSKEY", File.ReadAllText(audit));
+    }
+
+    [Theory]
+    [InlineData("index")]
+    [InlineData("mirrors")]
+    [InlineData("tokenHosts")]
+    public void Mcp_AuditRedactsEmbeddedCredentialsInAllStructuredAddressFields(string field)
+    {
+        string[] inputs =
+        [
+            "https://127.0.0.1/a failed user:PASS@127.0.0.1",
+            "https://127.0.0.1/a //ACCESSKEY@localhost/a",
+            "https://127.0.0.1/a failed u:Pass@localhost/a",
+        ];
+        string[] expected =
+        [
+            "https://127.0.0.1/a%20failed%20127.0.0.1",
+            "https://127.0.0.1/a%20//localhost/a",
+            "https://127.0.0.1/a%20failed%20localhost/a",
+        ];
+        for (var index = 0; index < inputs.Length; index++)
+        {
+            using var fixture = new Fixture();
+            fixture.WriteConfig("win-x64");
+            var audit = Path.Combine(fixture.Root, "audit.jsonl");
+            var server = new Seiko.McpServer.SeikoMcpServer(
+                fixture.Root,
+                allowMutations: true,
+                auditLog: audit
+            );
+            var arguments = new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "embedded",
+                ["index"] = field == "index" ? inputs[index] : "https://127.0.0.1/base/index.json",
+            };
+            if (field != "index")
+            {
+                arguments[field] = new JsonArray(inputs[index]);
+            }
+
+            CallTool(server, "source_add", arguments);
+
+            var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+            var audited =
+                field == "index"
+                    ? entry["arguments"]!["index"]!.GetValue<string>()
+                    : entry["arguments"]![field]![0]!.GetValue<string>();
+            Assert.Equal(expected[index], audited);
+            var auditText = File.ReadAllText(audit);
+            Assert.DoesNotContain("PASS", auditText);
+            Assert.DoesNotContain("ACCESSKEY", auditText);
+        }
+    }
+
+    [Fact]
+    public void Mcp_AuditRedactsMirrorQueryTail()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            auditLog: audit
+        );
+
+        CallTool(
+            server,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "badmirror",
+                ["index"] = "https://127.0.0.1/a",
+                ["mirrors"] = new JsonArray("https://127.0.0.1/b?q=FIRST|SECRETTAIL"),
+            }
+        );
+        var mirrorEntry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(
+            "https://127.0.0.1/b",
+            mirrorEntry["arguments"]!["mirrors"]![0]!.GetValue<string>()
+        );
+        Assert.DoesNotContain("SECRETTAIL", File.ReadAllText(audit));
+    }
+
+    [Fact]
+    public void SourceStatus_KeepsSpacePathAtAndRedactsQueries()
+    {
+        using var fixture = new Fixture();
+        const string index = "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL";
+        const string mirror = "https://127.0.0.1/my folder/mirror@v1/index.json?key=SECRET";
+        const string expectedIndex = "https://127.0.0.1/my%20folder/pkg@v1/index.json";
+        const string expectedMirror = "https://127.0.0.1/my%20folder/mirror@v1/index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", index, [mirror])]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+
+        Assert.Equal(
+            [expectedIndex, expectedMirror],
+            status.Locations.Select(location => location.Url).ToArray()
+        );
+        var problems = string.Join(
+            "\n",
+            status.Problems.Concat(status.Locations.SelectMany(location => location.Problems))
+        );
+        Assert.DoesNotContain("SECRETTAIL", problems);
+        Assert.DoesNotContain("key=SECRET", problems);
+    }
+
+    [Fact]
+    public void SourceListCli_KeepsSpacePathAtAndRedactsQueries()
+    {
+        using var fixture = new Fixture();
+        const string index = "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL";
+        const string mirror = "https://127.0.0.1/my folder/mirror@v1/index.json?key=SECRET";
+        const string expectedIndex = "https://127.0.0.1/my%20folder/pkg@v1/index.json";
+        const string expectedMirror = "https://127.0.0.1/my%20folder/mirror@v1/index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", index, [mirror])]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var cli = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+
+        Assert.Equal(0, cli.ExitCode);
+        var cliItem = JsonNode.Parse(cli.Stdout)!["data"]![0]!;
+        Assert.Equal(expectedIndex, cliItem["index"]!.GetValue<string>());
+        Assert.Equal(expectedMirror, cliItem["mirrors"]![0]!.GetValue<string>());
+        Assert.DoesNotContain("SECRETTAIL", cli.Stdout);
+        Assert.DoesNotContain("key=SECRET", cli.Stdout);
+    }
+
+    [Fact]
+    public void SourceListMcp_KeepsSpacePathAtAndRedactsQueries()
+    {
+        using var fixture = new Fixture();
+        const string index = "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL";
+        const string mirror = "https://127.0.0.1/my folder/mirror@v1/index.json?key=SECRET";
+        const string expectedIndex = "https://127.0.0.1/my%20folder/pkg@v1/index.json";
+        const string expectedMirror = "https://127.0.0.1/my%20folder/mirror@v1/index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", index, [mirror])]);
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: false,
+            auditLog: audit
+        );
+
+        var result = CallTool(server, "source_list", new JsonObject { ["root"] = fixture.Root });
+
+        Assert.False(result["isError"]!.GetValue<bool>());
+        var mcpItem = JsonNode.Parse(ToolText(result))!.AsArray().Single()!;
+        Assert.Equal(expectedIndex, mcpItem["index"]!.GetValue<string>());
+        Assert.Equal(expectedMirror, mcpItem["mirrors"]![0]!.GetValue<string>());
+        Assert.DoesNotContain("SECRETTAIL", File.ReadAllText(audit));
+        Assert.DoesNotContain("key=SECRET", File.ReadAllText(audit));
+    }
+
+    [Fact]
+    public void Mcp_AuditRedactsSpacePathIndexArgument()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            auditLog: audit
+        );
+
+        CallTool(
+            server,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "spaceindex",
+                ["index"] = "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
+            }
+        );
+
+        var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(
+            "https://127.0.0.1/my%20folder/pkg@v1/index.json",
+            entry["arguments"]!["index"]!.GetValue<string>()
+        );
+        Assert.DoesNotContain("SECRETTAIL", File.ReadAllText(audit));
+    }
+
+    [Fact]
+    public void Mcp_AuditRedactsSpacePathMirrorArgument()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            auditLog: audit
+        );
+
+        CallTool(
+            server,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "spacemirror",
+                ["index"] = "https://127.0.0.1/base/index.json",
+                ["mirrors"] = new JsonArray(
+                    "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL"
+                ),
+            }
+        );
+
+        var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(
+            "https://127.0.0.1/my%20folder/pkg@v1/index.json",
+            entry["arguments"]!["mirrors"]![0]!.GetValue<string>()
+        );
+        Assert.DoesNotContain("SECRETTAIL", File.ReadAllText(audit));
+    }
+
+    public static TheoryData<string, string> MalformedCredentialIndexCases =>
+        new()
+        {
+            { "http://user:PASS WORD@127.0.0.1/a?sig=SEC", "http://127.0.0.1/a" },
+            { "https:/user:PASS WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
+            { "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
+            { "https:/user:PASS/@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
+            { "user:PASS WORD@127.0.0.1/a?sig=SEC", "127.0.0.1/a" },
+            { "//user:PASS WORD@127.0.0.1/a?sig=SEC", "//127.0.0.1/a" },
+            { "https:/user:PASS/a:b/c@127.0.0.1/q?sig=SEC", "https:/127.0.0.1/q" },
+            { "https:/user:PASS/a:b/@127.0.0.1/q?sig=SEC", "https:/127.0.0.1/q" },
+            { "https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a" },
+            { "user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a" },
+            { "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC", "/prefix/127.0.0.1/path" },
+            { "/user:PASS/WORD@127.0.0.1/a", "/127.0.0.1/a" },
+            { "C:/user:PASS/a/b@127.0.0.1/path?sig=SEC", "C:/127.0.0.1/path" },
+            { "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
+            { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
+            { "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
+            { "U:PASS@127.0.0.1/path", "127.0.0.1/path" },
+            { "u:PASS@intranet/a", "intranet/a" },
+            { "u:PASS@localhost//a", "localhost//a" },
+            { "c:pkg@v1/index.json", "v1/index.json" },
+            { "C:pkg@v1.2/index.json", "v1.2/index.json" },
+            { "c:pkg@foo.bar/path", "foo.bar/path" },
+            { "c:pkg@localhost/path", "localhost/path" },
+            { "c:pass@intranet/a", "intranet/a" },
+            {
+                "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
+                "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
+            },
+            { "u:pass@intranet/a", "intranet/a" },
+            { "u:PaSs@localhost//a", "localhost//a" },
+            { "u:abc123@localhost/a", "localhost/a" },
+            { "file:///user:PASS@localhost/a?sig=SECRET", "file:///localhost/a" },
+            { "c:PKG@foo.bar/index.json", "foo.bar/index.json" },
+            { "c:pkg@123/path", "123/path" },
+            {
+                "https://127.0.0.1/a failed //user:PASS@127.0.0.1",
+                "https://127.0.0.1/a%20failed%20//127.0.0.1"
+            },
+            {
+                "https://127.0.0.1/a failed user:PASS@127.0.0.1",
+                "https://127.0.0.1/a%20failed%20127.0.0.1"
+            },
+            {
+                "https://127.0.0.1/a //ACCESSKEY@localhost/a",
+                "https://127.0.0.1/a%20//localhost/a"
+            },
+            {
+                "https://127.0.0.1/a failed u:Pass@localhost/a",
+                "https://127.0.0.1/a%20failed%20localhost/a"
+            },
+            { "https://user:123 word@127.0.0.1/a", "https://127.0.0.1/a" },
+            { "https://user:123 abc@localhost/a", "https://localhost/a" },
+            { "https:/user:123 abc@localhost/a", "https:/localhost/a" },
+        };
+
+    [Theory]
+    [MemberData(nameof(MalformedCredentialIndexCases))]
+    public void Mcp_AuditRedactsMalformedCredentialIndexArguments(string index, string expected)
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            auditLog: audit
+        );
+
+        CallTool(
+            server,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "malformed",
+                ["index"] = index,
+            }
+        );
+
+        var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(expected, entry["arguments"]!["index"]!.GetValue<string>());
+        var auditText = File.ReadAllText(audit);
+        AssertNoSubstringUnless(
+            auditText,
+            expected,
+            "PASS",
+            "pass",
+            "PaSs",
+            "abc123",
+            "WORD",
+            "ACCESSKEY",
+            "sig=SEC"
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(MalformedCredentialIndexCases))]
+    public void Mcp_RedactsMalformedCredentialIndexToolText(string index, string expected)
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var server = new Seiko.McpServer.SeikoMcpServer(fixture.Root, allowMutations: true);
+
+        var result = CallTool(
+            server,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "malformed",
+                ["index"] = index,
+            }
+        );
+
+        AssertNoSubstringUnless(
+            ToolText(result),
+            expected,
+            "PASS",
+            "pass",
+            "PaSs",
+            "abc123",
+            "sig=SECRET"
+        );
+    }
+
+    public static TheoryData<string, string> SourceRemoveIdFreeTextCases =>
+        new()
+        {
+            { "error https://127.0.0.1/a?sig=FIRST; SECRETTAIL", "error https://127.0.0.1/a;" },
+            { "error https://127.0.0.1/a?sig=FIRST, SECRETTAIL", "error https://127.0.0.1/a," },
+            { "error 'https://127.0.0.1/a?sig=FIRST' SECRETTAIL'", "error 'https://127.0.0.1/a'" },
+            { "error https://127.0.0.1/a?x=FIRST^SECRETTAIL", "error https://127.0.0.1/a" },
+            { "failed user:PASS WORD THREE@127.0.0.1/a?sig=SEC", "failed 127.0.0.1/a" },
+            { "failed //user:PASS WORD THREE@127.0.0.1/a?sig=SEC", "failed //127.0.0.1/a" },
+            { "Note: @alice", "Note: @alice" },
+            { "error: pkg@v1.2", "error: pkg@v1.2" },
+            { "failed: @team/pkg", "failed: @team/pkg" },
+            { "error user:PASS @127.0.0.1/a", "error 127.0.0.1/a" },
+            { "error https:/user:PASS WORD THREE@127.0.0.1/q", "error https:/127.0.0.1/q" },
+            { "error https://127.0.0.1/a?sig=FIRST; secret123", "error https://127.0.0.1/a;" },
+            { "error https://127.0.0.1/a?token=xx lowercase123", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?token=xx lowercase", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?token=abc 123456", "error https://127.0.0.1/a" },
+            {
+                "error https://127.0.0.1/a?x=abc request timed out",
+                "error https://127.0.0.1/a request timed out"
+            },
+            {
+                "error https://127.0.0.1/a?sig=abc connection lost",
+                "error https://127.0.0.1/a connection lost"
+            },
+            { "error https://127.0.0.1/a missing file", "error https://127.0.0.1/a missing file" },
+            {
+                "error https://127.0.0.1/a failed https://user:PASS@127.0.0.1/b?sig=SECRET",
+                "error https://127.0.0.1/a failed https://127.0.0.1/b"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc retry https://user:PASS@127.0.0.1/b?sig=SECRET",
+                "error https://127.0.0.1/a retry https://127.0.0.1/b"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc error user:PASS@127.0.0.1",
+                "error https://127.0.0.1/a error 127.0.0.1"
+            },
+            {
+                "error https://127.0.0.1/a failed b/c?sig=SECRET",
+                "error https://127.0.0.1/a failed b/c"
+            },
+            { "error https:/user:PASS failed WORD@127.0.0.1/x", "error https:/127.0.0.1/x" },
+            { "error https://127.0.0.1/p 123 a?sig=SECRET", "error https://127.0.0.1/p 123 a" },
+            { "error u:PASS@intranet/a", "error intranet/a" },
+            { "error u:PASS@localhost//a", "error localhost//a" },
+            { "error c:pass@intranet/a", "error intranet/a" },
+            { "error d:pkg@foo.bar/path", "error foo.bar/path" },
+            { "error https://user:123 word@127.0.0.1/a", "error https://127.0.0.1/a" },
+            { "error https://user:123/ word@127.0.0.1/a", "error https://127.0.0.1/a" },
+            { "error https://user:123 abc@localhost/a", "error https://localhost/a" },
+            { "error https:/user:123 abc@localhost/a", "error https:/localhost/a" },
+            {
+                "error https://127.0.0.1/a?sig=first https://localhost/SECRET",
+                "error https://127.0.0.1/a https://localhost/SECRET"
+            },
+            {
+                "error https://127.0.0.1/a?token=xx Failed to open",
+                "error https://127.0.0.1/a Failed to open"
+            },
+            { "error https://127.0.0.1/a b c/d?sig=SECRET", "error https://127.0.0.1/a b c/d" },
+            {
+                "error 'https://127.0.0.1/a?sig=FIRST' WORD SECRETTAIL'",
+                "error 'https://127.0.0.1/a'"
+            },
+            {
+                "error https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
+                "error https://127.0.0.1/a https://127.0.0.1/b"
+            },
+            {
+                "error https://127.0.0.1/a?key=1 Failed to open",
+                "error https://127.0.0.1/a Failed to open"
+            },
+            {
+                "see https://127.0.0.1/a failed: timeout",
+                "see https://127.0.0.1/a failed: timeout"
+            },
+            { "error https://127.0.0.1/a?token=123 SECRET", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?sig=first moreSecret", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?token=xx secret tail", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?token=xx secret done", "error https://127.0.0.1/a done" },
+            {
+                "error https://127.0.0.1/a beta.v1 c/d?sig=SECRET",
+                "error https://127.0.0.1/a beta.v1 c/d"
+            },
+            { "error https:/user:PASS a.b word@127.0.0.1/x", "error https:/127.0.0.1/x" },
+            { "error https://user:PASS a.b word@127.0.0.1/x", "error https://127.0.0.1/x" },
+            { "error https://127.0.0.1/a?key=abc done", "error https://127.0.0.1/a done" },
+            { "error https://127.0.0.1/a?x=abc HTTP 503", "error https://127.0.0.1/a HTTP 503" },
+            {
+                "error https://127.0.0.1/a?x=abc status: timeout",
+                "error https://127.0.0.1/a status: timeout"
+            },
+            { "error https://127.0.0.1/a?x=abc DONE", "error https://127.0.0.1/a DONE" },
+            { "error https://127.0.0.1/a?key=secret tail", "error https://127.0.0.1/a" },
+            { "error https://127.0.0.1/a?x=abc Secrettail", "error https://127.0.0.1/a" },
+            {
+                "error https://127.0.0.1/a?x=abc ECONNRESET",
+                "error https://127.0.0.1/a ECONNRESET"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc status=404",
+                "error https://127.0.0.1/a status=404"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc RetryLater",
+                "error https://127.0.0.1/a RetryLater"
+            },
+            {
+                "error https://127.0.0.1/a failed //user:PASS@127.0.0.1",
+                "error https://127.0.0.1/a failed //127.0.0.1"
+            },
+            {
+                "error https://127.0.0.1/a failed user:PASS@127.0.0.1",
+                "error https://127.0.0.1/a failed 127.0.0.1"
+            },
+            {
+                "error https://127.0.0.1/a failed /user:PASS/WORD@127.0.0.1",
+                "error https://127.0.0.1/a failed /127.0.0.1"
+            },
+            {
+                "error https://127.0.0.1/a failed u:Pass@localhost/a",
+                "error https://127.0.0.1/a failed localhost/a"
+            },
+            {
+                "error https://127.0.0.1/a?token=abc https://127.0.0.1/b",
+                "error https://127.0.0.1/a https://127.0.0.1/b"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc https://127.0.0.1/b https://localhost/SECRET",
+                "error https://127.0.0.1/a https://127.0.0.1/b https://localhost/SECRET"
+            },
+            {
+                "error https://127.0.0.1/a?x=abc other https://localhost/SECRET",
+                "error https://127.0.0.1/a https://localhost/SECRET"
+            },
+            {
+                "error https://127.0.0.1:8080 failed @alice",
+                "error https://127.0.0.1:8080/ failed @alice"
+            },
+            {
+                "error https://127.0.0.1:8080/ Failed to open pkg@v1.2",
+                "error https://127.0.0.1:8080/ Failed to open pkg@v1.2"
+            },
+            {
+                "error https://127.0.0.1:8080 failed https://user:PASS@localhost/b",
+                "error https://127.0.0.1:8080/ failed https://localhost/b"
+            },
+            {
+                "error https://127.0.0.1:8080 HTTP 503 retry https://127.0.0.1/a@v1",
+                "error https://127.0.0.1:8080/ HTTP 503 retry https://127.0.0.1/a@v1"
+            },
+            { "error https://user:PASS/WORD abc@127.0.0.1/a", "error https://127.0.0.1/a" },
+        };
+
+    [Theory]
+    [MemberData(nameof(SourceRemoveIdFreeTextCases))]
+    public void Mcp_AuditRedactsSourceRemoveIdFreeTextArgument(string id, string expected)
+    {
+        var (entry, _) = RunSourceRemoveAudit(id);
+
+        Assert.Equal(expected, entry["arguments"]!["id"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [MemberData(nameof(SourceRemoveIdFreeTextCases))]
+    public void Mcp_AuditRedactsSourceRemoveIdFreeTextAuditLog(string id, string expected)
+    {
+        var (_, auditText) = RunSourceRemoveAudit(id);
+
+        Assert.Contains("not found", auditText);
+        AssertNoSubstringUnless(
+            auditText,
+            expected,
+            "PASS",
+            "WORD",
+            "FIRST",
+            "SECRETTAIL",
+            "sig=SEC",
+            "SECRET",
+            "moreSecret"
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(SourceRemoveIdFreeTextCases))]
+    public void Mcp_AuditRedactsSourceRemoveIdFreeTextResult(string id, string expected)
+    {
+        var (entry, _) = RunSourceRemoveAudit(id);
+
+        var resultText = entry["result"]!.GetValue<string>();
+        Assert.Contains("not found", resultText);
+        AssertNoSubstringUnless(
+            resultText,
+            expected,
+            "PASS",
+            "WORD",
+            "FIRST",
+            "SECRETTAIL",
+            "sig=SEC",
+            "SECRET",
+            "moreSecret"
+        );
+    }
+
+    private static (JsonNode Entry, string AuditText) RunSourceRemoveAudit(string id)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a")]);
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            defaultStore: fixture.StoreDirectory,
+            auditLog: audit
+        );
+
+        CallTool(server, "source_remove", new JsonObject { ["root"] = fixture.Root, ["id"] = id });
+
+        return (JsonNode.Parse(File.ReadAllLines(audit)[^1])!, File.ReadAllText(audit));
+    }
+
+    [Theory]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
+    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
+    [InlineData("\\\\user:PASS@127.0.0.1\\a?sig=SEC", "\\\\127.0.0.1\\a")]
+    [InlineData("u:PASS@127.0.0.1/a", "127.0.0.1/a")]
+    [InlineData("https:/ACCESSKEY@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a")]
+    [InlineData("//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a")]
+    [InlineData("https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a")]
+    [InlineData("U:PASS@127.0.0.1/path", "127.0.0.1/path")]
+    [InlineData("u:PASS@intranet/a", "intranet/a")]
+    [InlineData("u:PASS@localhost//a", "localhost//a")]
+    [InlineData("c:pkg@v1/index.json", "v1/index.json")]
+    [InlineData("C:pkg@v1.2/index.json", "v1.2/index.json")]
+    [InlineData("c:pkg@foo.bar/path", "foo.bar/path")]
+    [InlineData("c:pkg@localhost/path", "localhost/path")]
+    [InlineData("u:pass@intranet/a", "intranet/a")]
+    [InlineData("u:abc123@localhost/a", "localhost/a")]
+    [InlineData("file:///user:PASS@localhost/a?sig=SECRET", "file:///localhost/a")]
+    [InlineData("c:PKG@foo.bar/index.json", "foo.bar/index.json")]
+    [InlineData("c:pkg@123/path", "123/path")]
+    public void Config_RedactsDriveLikeMirrorErrors(string mirror, string expected)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a", [mirror])]);
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("invalid mirror", error.Message);
+        Assert.Contains(expected, error.Message);
+        Assert.DoesNotContain("PASS", error.Message);
+        Assert.DoesNotContain("sig=SEC", error.Message);
+        Assert.DoesNotContain("key=SEC", error.Message);
+    }
+
+    [Theory]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
+    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
+    [InlineData("\\\\user:PASS@127.0.0.1\\a?sig=SEC", "\\\\127.0.0.1\\a")]
+    [InlineData("u:PASS@127.0.0.1/a", "127.0.0.1/a")]
+    [InlineData("https:/ACCESSKEY@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a")]
+    [InlineData("//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a")]
+    [InlineData("https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a")]
+    [InlineData("U:PASS@127.0.0.1/path", "127.0.0.1/path")]
+    [InlineData("u:PASS@intranet/a", "intranet/a")]
+    [InlineData("u:PASS@localhost//a", "localhost//a")]
+    [InlineData("c:pkg@v1/index.json", "v1/index.json")]
+    [InlineData("C:pkg@v1.2/index.json", "v1.2/index.json")]
+    [InlineData("c:pkg@foo.bar/path", "foo.bar/path")]
+    [InlineData("c:pkg@localhost/path", "localhost/path")]
+    [InlineData("u:pass@intranet/a", "intranet/a")]
+    [InlineData("u:abc123@localhost/a", "localhost/a")]
+    [InlineData("file:///user:PASS@localhost/a?sig=SECRET", "file:///localhost/a")]
+    [InlineData("c:PKG@foo.bar/index.json", "foo.bar/index.json")]
+    [InlineData("c:pkg@123/path", "123/path")]
+    public void Mcp_AuditRedactsDriveLikeMirrorArguments(string mirror, string expected)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a", [mirror])]);
+        fixture.WriteConfig("win-x64");
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            auditLog: audit
+        );
+
+        CallTool(
+            server,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "bad",
+                ["index"] = "https://127.0.0.1/a",
+                ["mirrors"] = new JsonArray(mirror),
+            }
+        );
+
+        var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(expected, entry["arguments"]!["mirrors"]![0]!.GetValue<string>());
+        var auditText = File.ReadAllText(audit);
+        Assert.DoesNotContain("PASS", auditText);
+        Assert.DoesNotContain("ACCESSKEY", auditText);
+        Assert.DoesNotContain("sig=SEC", auditText);
+        Assert.DoesNotContain("key=SEC", auditText);
+    }
+
+    [Theory]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
+    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
+    public void SourceStatus_PreservesDriveRelativePrimaryAddress(string index, string expected)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index)]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+
+        var location = Assert.Single(status.Locations);
+        Assert.Equal(expected, location.Url);
+        var problems = string.Join("\n", status.Problems.Concat(location.Problems));
+        AssertNoSubstringUnless(problems, expected, "PASS", "sig=SEC", "key=SEC");
+    }
+
+    [Theory]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
+    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
+    public void ListSources_AddressPreservesDriveRelativePrimaryAddress(
+        string index,
+        string expected
+    )
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index)]);
+
+        var listed = Assert.Single(new SeikoClient().ListSources(fixture.Root));
+
+        Assert.Equal(expected, Urls.RedactAddress(listed.Index));
+    }
+
+    [Theory]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
+    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
+    public void SourceListCli_PreservesDriveRelativePrimaryAddress(string index, string expected)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index)]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var cli = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+
+        Assert.Equal(0, cli.ExitCode);
+        Assert.Equal(
+            expected,
+            JsonNode.Parse(cli.Stdout)!["data"]![0]!["index"]!.GetValue<string>()
+        );
+        AssertNoSubstringUnless(cli.Stdout, expected, "PASS", "sig=SEC", "key=SEC");
+    }
+
+    [Theory]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
+    [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
+    public void SourceListMcp_PreservesDriveRelativePrimaryAddress(string index, string expected)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index)]);
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: false,
+            auditLog: audit
+        );
+
+        var result = CallTool(server, "source_list", new JsonObject { ["root"] = fixture.Root });
+
+        Assert.False(result["isError"]!.GetValue<bool>());
+        var listedByMcp = JsonNode.Parse(ToolText(result))!.AsArray().Single()!;
+        Assert.Equal(expected, listedByMcp["index"]!.GetValue<string>());
+        var auditText = File.ReadAllText(audit);
+        AssertNoSubstringUnless(auditText, expected, "PASS", "sig=SEC", "key=SEC");
+    }
+
+    [Fact]
+    public void SourceStatusAndList_PreserveHttpPathContainingLibVersion()
+    {
+        using var fixture = new Fixture();
+        const string index = "http://127.0.0.1/pkg/http://lib@v1/index.json";
+        const string mirror = "http://127.0.0.1/pkg/http://v1/index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", index, [mirror])]);
+
+        Assert.Equal(index, Urls.RedactAddress(index));
+        Assert.Equal(mirror, Urls.RedactUrlAddress(mirror));
+        var listed = Assert.Single(new SeikoClient().ListSources(fixture.Root));
+        Assert.Equal(index, Urls.RedactAddress(listed.Index));
+        Assert.Equal(mirror, Urls.RedactUrlAddress(Assert.Single(listed.Mirrors!)));
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+        var urls = status.Locations.Select(location => location.Url).ToArray();
+        Assert.Contains(index, urls);
+        Assert.Contains(mirror, urls);
+        Assert.Equal(urls.Length, urls.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
+    public void SourceStatusAndList_PreserveDistinctLegalHttpPaths()
+    {
+        using var fixture = new Fixture();
+        const string index = "http://127.0.0.1/pkg/http://lib:1@v1/index.json";
+        string[] mirrors =
+        [
+            "http://127.0.0.1/pkg/http://v1/index.json",
+            "http://127.0.0.1/pkg/http://lib@v1/index.json",
+            "http://127.0.0.1/a%20p:q@v1/index.json",
+            "http://127.0.0.1/a%20v1/index.json",
+        ];
+        WriteSourcesConfig(fixture, [SourceBlock("src", index, mirrors)]);
+
+        var listed = Assert.Single(new SeikoClient().ListSources(fixture.Root));
+        Assert.Equal(index, Urls.RedactAddress(listed.Index));
+        Assert.Equal(mirrors, listed.Mirrors!.Select(Urls.RedactUrlAddress).ToArray());
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+        var urls = status.Locations.Select(location => location.Url).ToArray();
+        Assert.Equal([index, .. mirrors], urls);
+        Assert.Equal(urls.Length, urls.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Theory]
+    [InlineData(
+        "http://127.0.0.1/pkg:channel/v@preview/index.json",
+        "http://127.0.0.1/preview/index.json"
+    )]
+    [InlineData(
+        "http://127.0.0.1/pkg:channel/v@preview.org/index.json",
+        "http://127.0.0.1/preview.org/index.json"
+    )]
+    [InlineData("http://127.0.0.1/a%20http://lib:1@v1/path", "http://127.0.0.1/a%20http://v1/path")]
+    [InlineData(
+        "http://127.0.0.1/a%20http://lib:1@v1.net/path",
+        "http://127.0.0.1/a%20http://v1.net/path"
+    )]
+    public void SourceStatusAndList_PreserveDistinctCrossSegmentAndEncodedSpacePaths(
+        string index,
+        string mirror
+    )
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index, [mirror])]);
+
+        var listed = Assert.Single(new SeikoClient().ListSources(fixture.Root));
+        Assert.Equal(index, Urls.RedactAddress(listed.Index));
+        Assert.Equal(mirror, Urls.RedactUrlAddress(Assert.Single(listed.Mirrors!)));
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+        var urls = status.Locations.Select(location => location.Url).ToArray();
+        Assert.Equal([index, mirror], urls);
+        Assert.NotEqual(urls[0], urls[1]);
+
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var cliList = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, cliList.ExitCode);
+        var cliItem = JsonNode.Parse(cliList.Stdout)!["data"]![0]!;
+        Assert.Equal(index, cliItem["index"]!.GetValue<string>());
+        Assert.Equal(mirror, cliItem["mirrors"]![0]!.GetValue<string>());
+
+        var cliStatus = Cli.Run(
+            ["source", "status", "--root", fixture.Root, "--offline", "--json"],
+            env
+        );
+        var cliUrls = JsonNode.Parse(cliStatus.Stdout)!["data"]![0]!["locations"]!
+            .AsArray()
+            .Select(location => location!["url"]!.GetValue<string>())
+            .ToArray();
+        Assert.Equal([index, mirror], cliUrls);
+    }
+
+    [Theory]
+    [InlineData("pkg//foo@bar/index.json")]
+    [InlineData("pkg//foo#bar/index.json")]
+    public void SourceStatus_PreservesLocalPathWithRepeatedSeparators(string configured)
+    {
+        using var fixture = new Fixture();
+        var indexPath = Path.Combine(
+            fixture.Root,
+            configured.Replace(
+                "//",
+                Path.DirectorySeparatorChar.ToString(),
+                StringComparison.Ordinal
+            )
+        );
+        Directory.CreateDirectory(Path.GetDirectoryName(indexPath)!);
+        File.WriteAllText(indexPath, "{\"schemaVersion\":2,\"sei\":[]}");
+        WriteSourcesConfig(fixture, [SourceBlock("src", configured)]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(configured, status.Selected);
+        Assert.Equal(configured, Assert.Single(status.Locations).Url);
+    }
+
+    [Theory]
+    [InlineData("pkg//foo@bar/index.json")]
+    [InlineData("pkg//foo#bar/index.json")]
+    public void SourceListCli_PreservesLocalPathWithRepeatedSeparators(string configured)
+    {
+        using var fixture = new Fixture();
+        var indexPath = Path.Combine(
+            fixture.Root,
+            configured.Replace(
+                "//",
+                Path.DirectorySeparatorChar.ToString(),
+                StringComparison.Ordinal
+            )
+        );
+        Directory.CreateDirectory(Path.GetDirectoryName(indexPath)!);
+        File.WriteAllText(indexPath, "{\"schemaVersion\":2,\"sei\":[]}");
+        WriteSourcesConfig(fixture, [SourceBlock("src", configured)]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var cli = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+
+        Assert.Equal(0, cli.ExitCode);
+        Assert.Equal(
+            configured,
+            JsonNode.Parse(cli.Stdout)!["data"]![0]!["index"]!.GetValue<string>()
+        );
+    }
+
+    public static TheoryData<string, string, string> StructuredAddressCases =>
+        new()
+        {
+            { "user:PASS WORD@127.0.0.1/a?sig=SEC", "127.0.0.1/a", "127.0.0.1/a" },
+            { "//user:PASS WORD@127.0.0.1/a?sig=SEC", "//127.0.0.1/a", "//127.0.0.1/a" },
+            {
+                "https:/user:PASS/a:b/c@127.0.0.1/q?key=SEC",
+                "https:/127.0.0.1/q",
+                "https:/127.0.0.1/q"
+            },
+            {
+                "https:/user:PASS/a:b/@127.0.0.1/q?key=SEC",
+                "https:/127.0.0.1/q",
+                "https:/127.0.0.1/q"
+            },
+            {
+                "https://127.0.0.1/p q:a@v/r?key=SECRET",
+                "https://127.0.0.1/p%20q:a@v/r",
+                "https://127.0.0.1/p%20q:a@v/r"
+            },
+            {
+                "https://127.0.0.1/p@a /q:a@v/r?key=SECRET",
+                "https://127.0.0.1/p@a%20/q:a@v/r",
+                "https://127.0.0.1/p@a%20/q:a@v/r"
+            },
+            { "https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a", "https:/127.0.0.1/a" },
+            { "user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a", "127.0.0.1/a" },
+            {
+                "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC",
+                "/prefix/127.0.0.1/path",
+                "/prefix/127.0.0.1/path"
+            },
+            { "/user:PASS/WORD@127.0.0.1/a", "/127.0.0.1/a", "/127.0.0.1/a" },
+            { "C:/user:PASS/a/b@127.0.0.1/path?sig=SEC", "C:/127.0.0.1/path", "C:/127.0.0.1/path" },
+            {
+                "https://127.0.0.1/a https://127.0.0.1/b",
+                "https://127.0.0.1/a%20https://127.0.0.1/b",
+                "https://127.0.0.1/a%20https://127.0.0.1/b"
+            },
+            { "\\\\user:PASS@127.0.0.1\\a?sig=SECRET", "\\\\127.0.0.1\\a", "\\\\127.0.0.1\\a" },
+            { "u:PASS@127.0.0.1/a", "127.0.0.1/a", "127.0.0.1/a" },
+            {
+                "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
+                "https://127.0.0.1/a%20https://127.0.0.1/b",
+                "https://127.0.0.1/a%20https://127.0.0.1/b"
+            },
+            {
+                "https://127.0.0.1/a https://ACCESSKEY@localhost/a",
+                "https://127.0.0.1/a%20https://localhost/a",
+                "https://127.0.0.1/a%20https://localhost/a"
+            },
+            {
+                "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET",
+                "https:/127.0.0.1/a",
+                "https:/127.0.0.1/a"
+            },
+            { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a", "//127.0.0.1/a" },
+            {
+                "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET",
+                "https:/127.0.0.1/a",
+                "https:/127.0.0.1/a"
+            },
+            { "U:PASS@127.0.0.1/path", "127.0.0.1/path", "127.0.0.1/path" },
+            {
+                "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
+                "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a",
+                "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
+            },
+            {
+                "https://127.0.0.1/pkg:channel@preview/index.json",
+                "https://127.0.0.1/pkg:channel@preview/index.json",
+                "https://127.0.0.1/pkg:channel@preview/index.json"
+            },
+            {
+                "https://127.0.0.1/a:b@c/d",
+                "https://127.0.0.1/a:b@c/d",
+                "https://127.0.0.1/a:b@c/d"
+            },
+            {
+                "https://127.0.0.1/a%20b:c@d/q",
+                "https://127.0.0.1/a%20b:c@d/q",
+                "https://127.0.0.1/a%20b:c@d/q"
+            },
+            {
+                "http://127.0.0.1/pkg/http://lib:1@v1/index.json",
+                "http://127.0.0.1/pkg/http://lib:1@v1/index.json",
+                "http://127.0.0.1/pkg/http://lib:1@v1/index.json"
+            },
+            {
+                "https://127.0.0.1/redirect/http://localhost:80",
+                "https://127.0.0.1/redirect/http://localhost:80",
+                "https://127.0.0.1/redirect/http://localhost:80"
+            },
+            {
+                "https://127.0.0.1/redirect/http://localhost/",
+                "https://127.0.0.1/redirect/http://localhost/",
+                "https://127.0.0.1/redirect/http://localhost/"
+            },
+            {
+                "https://127.0.0.1/pkg http://AbCd:80/a",
+                "https://127.0.0.1/pkg%20http://AbCd:80/a",
+                "https://127.0.0.1/pkg%20http://AbCd:80/a"
+            },
+            {
+                "https://127.0.0.1/p  https://EXAMPLE.invalid:443/path",
+                "https://127.0.0.1/p%20%20https://EXAMPLE.invalid:443/path",
+                "https://127.0.0.1/p%20%20https://EXAMPLE.invalid:443/path"
+            },
+            {
+                "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
+                "https://127.0.0.1/p%20https://127.0.0.1/b",
+                "https://127.0.0.1/p%20https://127.0.0.1/b"
+            },
+            {
+                "https://127.0.0.1/a failed b/c?sig=SECRET",
+                "https://127.0.0.1/a%20failed%20b/c",
+                "https://127.0.0.1/a%20failed%20b/c"
+            },
+            {
+                "https:/user:PASS failed WORD@127.0.0.1/x",
+                "https:/127.0.0.1/x",
+                "https:/127.0.0.1/x"
+            },
+            {
+                "https://127.0.0.1/p 123 a?sig=SECRET",
+                "https://127.0.0.1/p%20123%20a",
+                "https://127.0.0.1/p%20123%20a"
+            },
+            { "u:pass@intranet/a", "intranet/a", "intranet/a" },
+            { "u:PaSs@localhost//a", "localhost//a", "localhost//a" },
+            { "u:abc123@localhost/a", "localhost/a", "localhost/a" },
+            {
+                "file:///user:PASS@localhost/a?sig=SECRET",
+                "file:///localhost/a",
+                "file:///localhost/a"
+            },
+            {
+                "https://127.0.0.1/a failed //user:PASS@127.0.0.1",
+                "https://127.0.0.1/a%20failed%20//127.0.0.1",
+                "https://127.0.0.1/a%20failed%20//127.0.0.1"
+            },
+            {
+                "https://127.0.0.1/a failed user:PASS@127.0.0.1",
+                "https://127.0.0.1/a%20failed%20127.0.0.1",
+                "https://127.0.0.1/a%20failed%20127.0.0.1"
+            },
+            {
+                "https://127.0.0.1/a //ACCESSKEY@localhost/a",
+                "https://127.0.0.1/a%20//localhost/a",
+                "https://127.0.0.1/a%20//localhost/a"
+            },
+            {
+                "https://127.0.0.1/a failed u:Pass@localhost/a",
+                "https://127.0.0.1/a%20failed%20localhost/a",
+                "https://127.0.0.1/a%20failed%20localhost/a"
+            },
+        };
+
+    public static TheoryData<string, string, string> StructuredLocalPathCases =>
+        new()
+        {
+            { "c:pkg@v1/index.json", "v1/index.json", "v1/index.json" },
+            { "C:pkg@v1/index.json", "v1/index.json", "v1/index.json" },
+            { "C:pkg@v1.2/index.json", "v1.2/index.json", "v1.2/index.json" },
+            { "C:dir@localhost//a b", "localhost//a b", "localhost//a b" },
+            { "C:Dir@localhost/path", "localhost/path", "localhost/path" },
+            { "c:pkg@foo.bar/path", "foo.bar/path", "foo.bar/path" },
+            { "c:pkg@localhost/path", "localhost/path", "localhost/path" },
+            { "c:PKG@foo.bar/index.json", "foo.bar/index.json", "foo.bar/index.json" },
+            { "c:pkg@123/path", "123/path", "123/path" },
+            { "c:PKG@localhost/path", "localhost/path", "localhost/path" },
+            { "d:pkg@foo.bar/path", "foo.bar/path", "foo.bar/path" },
+            { "D:PKG@123/path", "123/path", "123/path" },
+            { "foo//a@v1.2/#pkg", "foo//a@v1.2/#pkg", "foo//a@v1.2/" },
+        };
+
+    public static IEnumerable<object[]> StructuredLocalPathAddressCases =>
+        StructuredLocalPathCases.Select(row => new object[] { row[0], row[1] });
+
+    [Theory]
+    [MemberData(nameof(StructuredLocalPathCases))]
+    public void StructuredAddressLocalPaths_Helpers(
+        string input,
+        string addressExpected,
+        string urlExpected
+    )
+    {
+        Assert.Equal(addressExpected, Urls.RedactAddress(input));
+        Assert.Equal(urlExpected, Urls.RedactUrlAddress(input));
+    }
+
+    [Theory]
+    [MemberData(nameof(StructuredLocalPathAddressCases))]
+    public void StructuredAddressLocalPaths_ListSources(string input, string addressExpected)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", input)]);
+
+        Assert.Equal(
+            addressExpected,
+            Urls.RedactAddress(Assert.Single(new SeikoClient().ListSources(fixture.Root)).Index)
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(StructuredLocalPathAddressCases))]
+    public void StructuredAddressLocalPaths_CliList(string input, string addressExpected)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", input)]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var cliList = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, cliList.ExitCode);
+        Assert.Equal(
+            addressExpected,
+            JsonNode.Parse(cliList.Stdout)!["data"]![0]!["index"]!.GetValue<string>()
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(StructuredLocalPathAddressCases))]
+    public void StructuredAddressLocalPaths_CliStatus(string input, string addressExpected)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", input)]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var cliStatus = Cli.Run(
+            ["source", "status", "--root", fixture.Root, "--offline", "--json"],
+            env
+        );
+        Assert.Equal(
+            addressExpected,
+            JsonNode.Parse(cliStatus.Stdout)!["data"]![0]!["locations"]![0]![
+                "url"
+            ]!.GetValue<string>()
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(StructuredAddressCases))]
+    public void StructuredAddressHelpers_RedactIndexAddress(
+        string index,
+        string addressExpected,
+        string _
+    )
+    {
+        Assert.Equal(addressExpected, Urls.RedactAddress(index));
+    }
+
+    [Theory]
+    [MemberData(nameof(StructuredAddressCases))]
+    public void StructuredAddressHelpers_RedactUrlAddress(
+        string index,
+        string _,
+        string urlExpected
+    )
+    {
+        Assert.Equal(urlExpected, Urls.RedactUrlAddress(index));
+    }
+
+    [Theory]
+    [MemberData(nameof(StructuredAddressCases))]
+    public void StructuredAddressList_RedactsAddress(string index, string expected, string _)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index)]);
+
+        var listed = Assert.Single(new SeikoClient().ListSources(fixture.Root));
+        Assert.Equal(expected, Urls.RedactAddress(listed.Index));
+    }
+
+    [Theory]
+    [MemberData(nameof(StructuredAddressCases))]
+    public void StructuredAddressStatus_RedactsLocationsAndProblems(
+        string index,
+        string expected,
+        string _
+    )
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index)]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+        var location = Assert.Single(status.Locations);
+        Assert.Equal(expected, location.Url);
+        var problems = string.Join("\n", status.Problems.Concat(location.Problems));
+        AssertNoRedactedSecrets(problems, expected);
+    }
+
+    [Theory]
+    [MemberData(nameof(StructuredAddressCases))]
+    public void StructuredAddressCli_RedactsList(string index, string expected, string _)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index)]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var cliList = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, cliList.ExitCode);
+        Assert.Equal(
+            expected,
+            JsonNode.Parse(cliList.Stdout)!["data"]![0]!["index"]!.GetValue<string>()
+        );
+        var outputs = string.Join("\n", [cliList.Stdout, cliList.Stderr]);
+        AssertNoRedactedSecrets(outputs, expected);
+    }
+
+    [Theory]
+    [MemberData(nameof(StructuredAddressCases))]
+    public void StructuredAddressCli_RedactsStatus(string index, string expected, string _)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index)]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var cliStatus = Cli.Run(
+            ["source", "status", "--root", fixture.Root, "--offline", "--json"],
+            env
+        );
+        Assert.Equal(
+            expected,
+            JsonNode.Parse(cliStatus.Stdout)!["data"]![0]!["locations"]![0]![
+                "url"
+            ]!.GetValue<string>()
+        );
+        var outputs = string.Join("\n", [cliStatus.Stdout, cliStatus.Stderr]);
+        AssertNoRedactedSecrets(outputs, expected);
+    }
+
+    [Theory]
+    [MemberData(nameof(StructuredAddressCases))]
+    public void StructuredAddressMcp_RedactsList(string index, string expected, string _)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index)]);
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: false,
+            defaultStore: fixture.StoreDirectory
+        );
+
+        var mcpList = CallTool(server, "source_list", new JsonObject { ["root"] = fixture.Root });
+        Assert.False(mcpList["isError"]!.GetValue<bool>());
+        var mcpListed = JsonNode.Parse(ToolText(mcpList))!.AsArray().Single()!;
+        Assert.Equal(expected, mcpListed["index"]!.GetValue<string>());
+        AssertNoRedactedSecrets(ToolText(mcpList), expected);
+    }
+
+    [Theory]
+    [MemberData(nameof(StructuredAddressCases))]
+    public void StructuredAddressMcp_RedactsStatus(string index, string expected, string _)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index)]);
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: false,
+            defaultStore: fixture.StoreDirectory
+        );
+
+        var mcpStatus = CallTool(
+            server,
+            "source_status",
+            new JsonObject { ["root"] = fixture.Root, ["offline"] = true }
+        );
+        Assert.False(mcpStatus["isError"]!.GetValue<bool>());
+        var mcpStatusRow = JsonNode.Parse(ToolText(mcpStatus))!.AsArray().Single()!;
+        Assert.Equal(expected, mcpStatusRow["locations"]![0]!["url"]!.GetValue<string>());
+        AssertNoRedactedSecrets(ToolText(mcpStatus), expected);
+    }
+
+    [Theory]
+    [MemberData(nameof(StructuredAddressCases))]
+    public void StructuredAddressMcp_RedactsAudit(string index, string expected, string _)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", index)]);
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: false,
+            defaultStore: fixture.StoreDirectory,
+            auditLog: audit
+        );
+
+        CallTool(server, "source_list", new JsonObject { ["root"] = fixture.Root });
+        var auditText = File.ReadAllText(audit);
+        AssertNoRedactedSecrets(auditText, expected);
+        var audited = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(expected, audited["result"]![0]!["index"]!.GetValue<string>());
+    }
+
+    private static void AssertNoRedactedSecrets(string output, string expected)
+    {
+        foreach (var secret in new[] { "PASS", "WORD", "ACCESSKEY" })
+        {
+            if (!expected.Contains(secret, StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain(secret, output);
+            }
+        }
+
+        Assert.DoesNotContain("SECRET", output);
+        Assert.DoesNotContain("sig=SEC", output);
+        Assert.DoesNotContain("key=SEC", output);
+    }
+
+    private static void AssertNoSubstringUnless(
+        string output,
+        string expected,
+        params string[] values
+    )
+    {
+        var residual = output.Replace(expected, string.Empty, StringComparison.Ordinal);
+        foreach (var value in values)
+        {
+            Assert.DoesNotContain(value, residual);
+        }
+    }
+
+    public static TheoryData<string, string> TokenHostCases =>
+        new()
+        {
+            { "https://user:PASS@127.0.0.1/a?sig=SECRET", "https://127.0.0.1/a" },
+            { "user:PASS WORD@127.0.0.1/a?sig=SECRET", "127.0.0.1/a" },
+            { "//user:PASS WORD@127.0.0.1/a?sig=SECRET", "//127.0.0.1/a" },
+            { "https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a" },
+            { "user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a" },
+            { "\\\\user:PASS@127.0.0.1\\a?sig=SECRET", "\\\\127.0.0.1\\a" },
+            { "u:PASS@127.0.0.1/a", "127.0.0.1/a" },
+            { "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
+            { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
+            { "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
+            { "U:PASS@127.0.0.1/path", "127.0.0.1/path" },
+            { "u:PASS@intranet/a", "intranet/a" },
+            { "u:PASS@localhost//a", "localhost//a" },
+            { "c:pkg@v1/index.json", "v1/index.json" },
+            { "u:pass@intranet/a", "intranet/a" },
+            { "u:abc123@localhost/a", "localhost/a" },
+            { "file:///user:PASS@localhost/a?sig=SECRET", "file:///localhost/a" },
+            { "c:PKG@foo.bar/index.json", "foo.bar/index.json" },
+            { "c:pkg@123/path", "123/path" },
+        };
+
+    [Theory]
+    [MemberData(nameof(TokenHostCases))]
+    public void TokenHosts_RejectCredentialBearingValuesInConfigLoad(string host, string expected)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a", tokenHosts: [host])]);
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+        Assert.Equal("config", error.Code);
+        Assert.Contains("invalid token host", error.Message);
+        Assert.Contains(expected, error.Message);
+        Assert.DoesNotContain("PASS", error.Message);
+        Assert.DoesNotContain("WORD", error.Message);
+        Assert.DoesNotContain("ACCESSKEY", error.Message);
+        Assert.DoesNotContain("SECRET", error.Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(TokenHostCases))]
+    public void TokenHosts_RejectCredentialBearingValuesInCli(string host, string expected)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a")]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var cli = Cli.Run(
+            [
+                "source",
+                "add",
+                "t",
+                "http://127.0.0.1/z",
+                "--root",
+                fixture.Root,
+                "--token-host",
+                host,
+            ],
+            env
+        );
+        Assert.NotEqual(0, cli.ExitCode);
+        Assert.Contains(expected, cli.Stderr);
+        Assert.DoesNotContain("PASS", cli.Stderr);
+        Assert.DoesNotContain("WORD", cli.Stderr);
+        Assert.DoesNotContain("ACCESSKEY", cli.Stderr);
+        Assert.DoesNotContain("SECRET", cli.Stderr);
+    }
+
+    [Theory]
+    [MemberData(nameof(TokenHostCases))]
+    public void TokenHosts_RejectCredentialBearingValuesInMcp(string host, string expected)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a")]);
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            defaultStore: fixture.StoreDirectory
+        );
+
+        var result = CallTool(
+            server,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "t2",
+                ["index"] = "http://127.0.0.1/z",
+                ["tokenHosts"] = new JsonArray(host),
+            }
+        );
+        Assert.True(result["isError"]!.GetValue<bool>());
+        var text = ToolText(result);
+        Assert.Contains(expected, text);
+        Assert.DoesNotContain("PASS", text);
+        Assert.DoesNotContain("WORD", text);
+        Assert.DoesNotContain("ACCESSKEY", text);
+        Assert.DoesNotContain("SECRET", text);
+    }
+
+    [Theory]
+    [MemberData(nameof(TokenHostCases))]
+    public void TokenHosts_RejectCredentialBearingValuesInMcpAudit(string host, string expected)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a")]);
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            defaultStore: fixture.StoreDirectory,
+            auditLog: audit
+        );
+
+        CallTool(
+            server,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "t2",
+                ["index"] = "http://127.0.0.1/z",
+                ["tokenHosts"] = new JsonArray(host),
+            }
+        );
+        var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(expected, entry["arguments"]!["tokenHosts"]![0]!.GetValue<string>());
+        var auditText = File.ReadAllText(audit);
+        Assert.DoesNotContain("PASS", auditText);
+        Assert.DoesNotContain("WORD", auditText);
+        Assert.DoesNotContain("ACCESSKEY", auditText);
+        Assert.DoesNotContain("SECRET", auditText);
+    }
+
+    [Fact]
+    public void TokenHosts_ValidHostVisibleAcrossCliAndMcpSources()
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", "http://127.0.0.1/a", tokenHosts: ["cdn.example.invalid"])]
+        );
+
+        var listed = Assert.Single(new SeikoClient().ListSources(fixture.Root));
+        Assert.Equal(["cdn.example.invalid"], listed.TokenHosts);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var cli = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, cli.ExitCode);
+        Assert.Equal(
+            "cdn.example.invalid",
+            JsonNode.Parse(cli.Stdout)!["data"]![0]!["tokenHosts"]![0]!.GetValue<string>()
+        );
+        var human = Cli.Run(["source", "list", "--root", fixture.Root], env);
+        Assert.Equal(0, human.ExitCode);
+        Assert.Contains("cdn.example.invalid", human.Stdout);
+
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: false,
+            defaultStore: fixture.StoreDirectory,
+            auditLog: audit
+        );
+        var result = CallTool(server, "source_list", new JsonObject { ["root"] = fixture.Root });
+        Assert.False(result["isError"]!.GetValue<bool>());
+        var row = JsonNode.Parse(ToolText(result))!.AsArray().Single()!;
+        Assert.Equal("cdn.example.invalid", row["tokenHosts"]![0]!.GetValue<string>());
+        Assert.DoesNotContain("PASS", File.ReadAllText(audit));
+    }
+
+    [Theory]
+    [InlineData("array-tail-add", new[] { "x", "f", "added" })]
+    [InlineData("array-front-add", new[] { "f", "x", "added" })]
+    [InlineData("array-middle-add", new[] { "x", "f", "y", "added" })]
+    [InlineData("object-add", new[] { "x", "f", "added" })]
+    [InlineData("array-tail-remove", new[] { "x", "f" })]
+    [InlineData("object-remove", new[] { "x", "f" })]
+    public void SourceOperations_PreserveUnmaterializedOptionalEntries(
+        string scenario,
+        string[] expectedOrder
+    )
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var config = scenario switch
+        {
+            "array-tail-add" => """
+                schemaVersion = 2
+                sources = [
+                  { id = x, index = x },
+                  ${?future}
+                ]
+                sei = []
+                """,
+            "array-front-add" => """
+                schemaVersion = 2
+                sources = [
+                  ${?future},
+                  { id = x, index = x }
+                ]
+                sei = []
+                """,
+            "array-middle-add" => """
+                schemaVersion = 2
+                sources = [
+                  { id = x, index = x },
+                  ${?future},
+                  { id = y, index = y }
+                ]
+                sei = []
+                """,
+            "object-add" => """
+                schemaVersion = 2
+                sources = {
+                  one = { id = x, index = x }
+                  two = ${?future}
+                }
+                sei = []
+                """,
+            "array-tail-remove" => """
+                schemaVersion = 2
+                sources = [
+                  { id = x, index = x },
+                  { id = y, index = y },
+                  ${?future}
+                ]
+                sei = []
+                """,
+            _ => """
+                schemaVersion = 2
+                sources = {
+                  one = { id = x, index = x }
+                  two = { id = y, index = y }
+                  three = ${?future}
+                }
+                sei = []
+                """,
+        };
+        File.WriteAllText(path, config);
+        var client = new SeikoClient();
+
+        if (scenario.EndsWith("-add", StringComparison.Ordinal))
+        {
+            client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+        }
+        else
+        {
+            client.SourceRemove(fixture.Root, "y");
+        }
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("${?future}", text);
+        File.AppendAllText(path, "\nfuture = { id = f, index = f }\n");
+
+        var reloaded = client.ListSources(fixture.Root);
+        Assert.Equal(expectedOrder, reloaded.Select(source => source.Id).ToArray());
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesMixedCaseContainerFutureReferences()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_FUTURE_REF_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, null);
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                sources = {
+                  one = { id = x, index = x }
+                }
+                Sources = {
+                  two = {
+                    id = y
+                    index = y
+                    version = ${?{{variable}}}
+                  }
+                }
+                sei = [
+                  { name = p, version = ${?Sources.two.version} }
+                ]
+                """
+            );
+
+            new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+            Environment.SetEnvironmentVariable(variable, "1.2");
+            var config = ConfigLoader.Load(fixture.Root);
+
+            Assert.Equal(["x", "y", "added"], config.Sources.Select(source => source.Id).ToArray());
+            Assert.Equal("1.2", Assert.Single(config.Sei).Version);
+            Assert.Contains("Sources = {", File.ReadAllText(path));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesMixedShapeContainerFutureReferences()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_MIXED_SHAPE_REF_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, null);
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                sources = [
+                  { id = x, index = x }
+                ]
+                Sources = {
+                  two = {
+                    id = y
+                    index = y
+                    version = ${?{{variable}}}
+                  }
+                }
+                sei = [{ name = p, version = ${?Sources.two.version} }]
+                """
+            );
+
+            Environment.SetEnvironmentVariable(variable, "1.2");
+            Assert.Equal("1.2", Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version);
+            Environment.SetEnvironmentVariable(variable, null);
+
+            new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+            Environment.SetEnvironmentVariable(variable, "1.2");
+            var config = ConfigLoader.Load(fixture.Root);
+
+            Assert.Equal(["x", "y", "added"], config.Sources.Select(source => source.Id).ToArray());
+            Assert.Equal("1.2", Assert.Single(config.Sei).Version);
+            Assert.Contains("Sources = {", File.ReadAllText(path));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceAdd_ReportsReasonWhenTopLevelFieldChanges()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = [{ id = x, index = x }]
+            meta = ${sources}
+            sei = []
+            """
+        );
+        var before = File.ReadAllBytes(path);
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y")
+        );
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("cannot safely edit sources", error.Message);
+        Assert.Contains("top-level field 'meta'", error.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void SourceAdd_ReportsReasonForMultipleReferencedSourceContainers()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = { one = { id = x, index = x } }
+            Sources = { two = { id = y, index = y } }
+            a = ${?sources.one.id}
+            b = ${?Sources.two.id}
+            sei = []
+            """
+        );
+        var before = File.ReadAllBytes(path);
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y")
+        );
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("cannot safely edit sources", error.Message);
+        Assert.Contains("multiple source containers", error.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void SourceRemove_KeepsTrailingCommentOnConcatenatedObjectExpression()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            base = {
+              one = { id = x, index = x }
+            }
+            sources = ${base} {
+              two = { id = y, index = y }
+              # tail
+            }
+            sei = []
+            """
+        );
+
+        new SeikoClient().SourceRemove(fixture.Root, "y");
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("# tail", text);
+        Assert.Contains("${base}", text);
+        File.WriteAllText(
+            path,
+            ReplaceFirst(text, "one = { id = x, index = x }", "one = { id = x, index = changed }")
+        );
+        var remaining = Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
+        Assert.Equal("x", remaining.Id);
+        Assert.Equal("changed", remaining.Index);
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesFutureReferenceAfterCommentAndUnrelatedStrings()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_COMMENT_REF_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, null);
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                sources = {
+                  one = { id = x, index = x }
+                }
+                Sources = {
+                  two = {
+                    id = y
+                    index = y
+                    version = ${?{{variable}}}
+                  }
+                }
+                # ${unclosed
+                note = "${sources.one} ${Sources.two}"
+                sei = [{ name = p, version = ${?Sources.two.version} }]
+                """
+            );
+
+            new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+            Environment.SetEnvironmentVariable(variable, "1.2");
+            var config = ConfigLoader.Load(fixture.Root);
+
+            Assert.Equal(["x", "y", "added"], config.Sources.Select(source => source.Id).ToArray());
+            Assert.Equal("1.2", Assert.Single(config.Sei).Version);
+            Assert.Contains("\"${sources.one} ${Sources.two}\"", File.ReadAllText(path));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void SourceAdd_DoesNotMakePreviouslyUnreachableReferenceReachable()
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_UNREACHABLE_REF_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, null);
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            File.WriteAllText(
+                path,
+                $$"""
+                schemaVersion = 2
+                sources = {
+                  one = {
+                    id = x
+                    index = x
+                    version = ${?{{variable}}}
+                  }
+                }
+                Sources = {
+                  two = { id = y, index = y }
+                }
+                sei = [{ name = p, version = ${?Sources.one.version} }]
+                """
+            );
+
+            Assert.Null(Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version);
+            new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+            Environment.SetEnvironmentVariable(variable, "1.2");
+            var config = ConfigLoader.Load(fixture.Root);
+
+            Assert.Equal(["x", "y", "added"], config.Sources.Select(source => source.Id).ToArray());
+            Assert.Null(Assert.Single(config.Sei).Version);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, new[] { "f", "x", "y" })]
+    [InlineData(false, new[] { "x", "f", "y" })]
+    public void SourceAdd_RejectsMixedOptionalCollectionAtomically(
+        bool optionalFirst,
+        string[] futureOrder
+    )
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var original = optionalFirst
+            ? """
+                schemaVersion = 2
+                sources = ${?future} [{ id = x, index = x }]
+                Sources = { two = { id = y, index = y } }
+                sei = []
+                """
+            : """
+                schemaVersion = 2
+                sources = [{ id = x, index = x }] ${?future}
+                Sources = { two = { id = y, index = y } }
+                sei = []
+                """;
+        File.WriteAllText(path, original, new UTF8Encoding(true));
+        var before = File.ReadAllBytes(path);
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y")
+        );
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("cannot safely edit sources", error.Message);
+        Assert.DoesNotContain("Index must be within", error.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+        File.WriteAllText(
+            path,
+            ReplaceFirst(original, "sources = ", "future = [{ id = f, index = f }]\nsources = ")
+        );
+        Assert.Equal(
+            futureOrder,
+            new SeikoClient().ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    private static string ReplaceFirst(string text, string oldValue, string newValue)
+    {
+        var index = text.IndexOf(oldValue, StringComparison.Ordinal);
+        Assert.True(index >= 0, $"'{oldValue}' was not found");
+        return text[..index] + newValue + text[(index + oldValue.Length)..];
+    }
+
+    private static string MixedWholeObjectConfig(string layout, string baseIndex) =>
+        $$"""
+        schemaVersion = 2
+        base = {
+          one = { id = x, index = {{baseIndex}} }
+        }
+        sources = ${base}
+        {{(layout == "dotted"
+            ? "Sources.two.id = y\nSources.two.index = y"
+            : "Sources = { two = { id = y, index = y } }")}}
+        sei = []
+        """;
+
+    [Theory]
+    [InlineData("literal")]
+    [InlineData("dotted")]
+    public void SourceAdd_PreservesMixedWholeObjectExpression(string layout)
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(path, MixedWholeObjectConfig(layout, "x"));
+
+        new SeikoClient().SourceAdd(fixture.Root, "zed", "http://127.0.0.1/zed");
+
+        var addedText = File.ReadAllText(path);
+        Assert.Contains("${base}", addedText);
+        Assert.Equal(
+            ["x", "y", "zed"],
+            new SeikoClient().ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        File.WriteAllText(
+            path,
+            ReplaceFirst(
+                addedText,
+                "one = { id = x, index = x }",
+                "one = { id = x, index = changed }"
+            )
+        );
+        Assert.Equal(
+            "changed",
+            new SeikoClient().ListSources(fixture.Root).Single(source => source.Id == "x").Index
+        );
+    }
+
+    [Theory]
+    [InlineData("literal")]
+    [InlineData("dotted")]
+    public void SourceRemove_PreservesMixedWholeObjectExpression(string layout)
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(path, MixedWholeObjectConfig(layout, "x"));
+
+        new SeikoClient().SourceRemove(fixture.Root, "y");
+
+        var removedText = File.ReadAllText(path);
+        Assert.Contains("${base}", removedText);
+        Assert.Equal(
+            ["x"],
+            new SeikoClient().ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        File.WriteAllText(
+            path,
+            ReplaceFirst(
+                removedText,
+                "one = { id = x, index = x }",
+                "one = { id = x, index = changed }"
+            )
+        );
+        Assert.Equal(
+            "changed",
+            new SeikoClient().ListSources(fixture.Root).Single(source => source.Id == "x").Index
+        );
+    }
+
+    [Theory]
+    [InlineData("add")]
+    [InlineData("remove")]
+    public void SourceOperations_PreserveMixedWholeArrayExpression(string operation)
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var original = """
+            schemaVersion = 2
+            base = [
+              { id = x, index = x }
+            ]
+            sources = ${base}
+            Sources = { two = { id = y, index = y } }
+            sei = []
+            """;
+        File.WriteAllText(path, original);
+
+        if (operation == "add")
+        {
+            new SeikoClient().SourceAdd(fixture.Root, "zed", "http://127.0.0.1/zed");
+        }
+        else
+        {
+            new SeikoClient().SourceRemove(fixture.Root, "y");
+        }
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("${base}", text);
+        var ids = new SeikoClient().ListSources(fixture.Root).Select(source => source.Id);
+        Assert.Equal(operation == "add" ? ["x", "y", "zed"] : ["x"], ids.ToArray());
+
+        File.WriteAllText(
+            path,
+            ReplaceFirst(text, "{ id = x, index = x }", "{ id = x, index = changed }")
+        );
+        Assert.Equal(
+            "changed",
+            new SeikoClient().ListSources(fixture.Root).Single(source => source.Id == "x").Index
+        );
+    }
+
+    [Fact]
+    public void SourceRemove_PreservesHiddenOptionalMemberOfWholeObjectExpression()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            base = {
+              one = { id = x, index = x }
+              two = { id = y, index = y }
+              future = ${?futureSource}
+            }
+            sources = ${base}
+            sei = []
+            """
+        );
+
+        new SeikoClient().SourceRemove(fixture.Root, "x");
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("${base}", text);
+        Assert.Equal(
+            ["y"],
+            new SeikoClient().ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+        File.AppendAllText(path, "\nfutureSource = { id = z, index = z }\n");
+        var reloaded = new SeikoClient().ListSources(fixture.Root);
+        Assert.Equal(["z", "y"], reloaded.Select(source => source.Id).ToArray());
+    }
+
+    [Fact]
+    public void SourceRemove_RejectsWholeArraySubstitutionAtomically()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var original = """
+            schemaVersion = 2
+            base = [
+              { id = x, index = x }
+              { id = y, index = y }
+            ]
+            sources = ${base}
+            sei = []
+            """;
+        File.WriteAllText(path, original, new UTF8Encoding(true));
+        var before = File.ReadAllBytes(path);
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().SourceRemove(fixture.Root, "y")
+        );
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("defined by a referenced expression", error.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+        File.WriteAllText(
+            path,
+            ReplaceFirst(original, "{ id = x, index = x }", "{ id = x, index = changed }")
+        );
+        Assert.Equal(
+            "changed",
+            new SeikoClient().ListSources(fixture.Root).Single(source => source.Id == "x").Index
+        );
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SourceAdd_ReportsClearReasonForEvaluatedTrailingCollectionExpressions(bool optional)
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var original = optional
+            ? """
+                schemaVersion = 2
+                future = [{ id = f, index = f }]
+                sources = [
+                  { id = x, index = x }
+                ] ${?future}
+                sei = []
+                """
+            : """
+                schemaVersion = 2
+                base = [{ id = x, index = x }]
+                sources = [{ id = y, index = y }] ${base}
+                sei = []
+                """;
+        File.WriteAllText(path, original, new UTF8Encoding(true));
+        var before = File.ReadAllBytes(path);
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y")
+        );
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("cannot safely edit sources", error.Message);
+        Assert.Contains(
+            optional ? "trailing optional" : "trailing collection expression",
+            error.Message
+        );
+        Assert.DoesNotContain("Index must be within", error.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void SourceAdd_PreservesEvaluatedOptionalCollectionAtFront()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            future = [{ id = f, index = f }]
+            sources = ${?future} [{ id = x, index = x }]
+            sei = []
+            """
+        );
+
+        new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+
+        Assert.Equal(
+            ["f", "x", "added"],
+            new SeikoClient().ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SourceAdd_HandlesDeepOptionalReferenceReachability(bool reachableBefore)
+    {
+        using var fixture = new Fixture();
+        var variable = "SK_DEEP_REF_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, null);
+        try
+        {
+            var path = Path.Combine(fixture.Root, "seiko.conf");
+            var pathSegments = string.Join(".", Enumerable.Repeat("v", 18));
+            var node = $"version = ${{?{variable}}}";
+            for (var i = 0; i < 18; i++)
+            {
+                node = $"v = {{ {node} }}";
+            }
+
+            var reference = reachableBefore ? "sources" : "Sources";
+            var config = reachableBefore
+                ? $$"""
+                    schemaVersion = 2
+                    sources = {
+                      one = {
+                        id = x
+                        index = x
+                        {{node}}
+                      }
+                    }
+                    sei = [{ name = p, version = ${?sources.one.{{pathSegments}}.version} }]
+                    """
+                : $$"""
+                    schemaVersion = 2
+                    sources = {
+                      one = {
+                        id = x
+                        index = x
+                        {{node}}
+                      }
+                    }
+                    Sources = {
+                      two = { id = y, index = y }
+                    }
+                    sei = [{ name = p, version = ${?Sources.one.{{pathSegments}}.version} }]
+                    """;
+            File.WriteAllText(path, config);
+            Assert.Null(Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version);
+
+            new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+            Environment.SetEnvironmentVariable(variable, "1.2");
+            var loaded = ConfigLoader.Load(fixture.Root);
+
+            Assert.Equal(reachableBefore ? "1.2" : null, Assert.Single(loaded.Sei).Version);
+            Assert.Equal(
+                reachableBefore ? ["x", "added"] : ["x", "y", "added"],
+                loaded.Sources.Select(source => source.Id).ToArray()
+            );
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SourceAdd_PreservesOptionalCollectionExpressions(bool optionalFirst)
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var sources = optionalFirst
+            ? "sources = ${?future} [{ id = x, index = x }]"
+            : "sources = [{ id = x, index = x }] ${?future}";
+        File.WriteAllText(
+            path,
+            $$"""
+            schemaVersion = 2
+            {{sources}}
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        client.SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+        Assert.Contains("${?future}", File.ReadAllText(path));
+        Assert.Equal(
+            ["x", "added"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+
+        File.AppendAllText(path, "\nfuture = [{ id = f, index = f }]\n");
+        var reloaded = client.ListSources(fixture.Root);
+        Assert.Equal(
+            optionalFirst ? ["f", "x", "added"] : ["x", "added", "f"],
+            reloaded.Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SourceRemove_PreservesOptionalCollectionExpressions(bool optionalFirst)
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var sources = optionalFirst
+            ? "sources = ${?future} [{ id = x, index = x }, { id = y, index = y }]"
+            : "sources = [{ id = x, index = x }, { id = y, index = y }] ${?future}";
+        File.WriteAllText(
+            path,
+            $$"""
+            schemaVersion = 2
+            {{sources}}
+            sei = []
+            """
+        );
+        var client = new SeikoClient();
+
+        client.SourceRemove(fixture.Root, "x");
+        Assert.Contains("${?future}", File.ReadAllText(path));
+        Assert.Equal(["y"], client.ListSources(fixture.Root).Select(source => source.Id).ToArray());
+
+        File.AppendAllText(path, "\nfuture = [{ id = f, index = f }]\n");
+        Assert.Equal(
+            optionalFirst ? ["f", "y"] : ["y", "f"],
+            client.ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    [Fact]
+    public void SourceAdd_IgnoresSourceReferencesInCommentsAndPlainStrings()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = { one = { id = x, index = x } }
+            Sources = { two = { id = y, index = y } }
+            # ${Sources.two} ${sources.one}
+            note = "${sources.one} ${Sources.two}"
+            sei = []
+            """
+        );
+
+        new SeikoClient().SourceAdd(fixture.Root, "added", "http://127.0.0.1/y");
+
+        Assert.Equal(
+            ["x", "y", "added"],
+            new SeikoClient().ListSources(fixture.Root).Select(source => source.Id).ToArray()
+        );
+    }
+
+    private static void AssertSameSources(
+        IReadOnlyList<SourceConfig> expected,
+        IReadOnlyList<SourceConfig> actual
+    )
+    {
+        Assert.Equal(
+            expected.Select(source => source.Id).ToArray(),
+            actual.Select(source => source.Id).ToArray()
+        );
+        for (var i = 0; i < expected.Count; i++)
+        {
+            Assert.Equal(expected[i].Index, actual[i].Index);
+            Assert.Equal(expected[i].Mirrors, actual[i].Mirrors);
+            Assert.Equal(expected[i].TokenHosts, actual[i].TokenHosts);
+        }
+    }
+
+    private static int CountTopLevelFields(string text, string name) =>
+        ParseHocon(text)
+            .AsEnumerable()
+            .Count(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase));
+
+    private static HoconRoot ParseHocon(string text) => HoconParser.Parse(text, null);
+
+    private static HoconValue? TopLevelHocon(HoconRoot root, string name)
+    {
+        HoconValue? found = null;
+        foreach (var pair in root.AsEnumerable())
+        {
+            if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
+            {
+                found = pair.Value.Value;
+            }
+        }
+
+        return found;
+    }
+
+    private static HoconValue? FieldHocon(HoconObject source, string name)
+    {
+        HoconValue? found = null;
+        foreach (var pair in source)
+        {
+            if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
+            {
+                found = pair.Value.Value;
+            }
+        }
+
+        return found;
+    }
+
+    private static HoconObject AssertEffectiveSourceObject(string text, string sourceId)
+    {
+        var sources = TopLevelHocon(ParseHocon(text), "sources");
+        Assert.NotNull(sources);
+        HoconObject? found = null;
+        if (sources!.TryGetArray(out var items))
+        {
+            foreach (var item in items)
+            {
+                if (
+                    item.TryGetObject(out var candidate)
+                    && FieldHocon(candidate, "id") is { } idValue
+                    && idValue.TryGetString(out var id)
+                    && string.Equals(id, sourceId, StringComparison.Ordinal)
+                )
+                {
+                    found = candidate;
+                }
+            }
+        }
+        else if (sources.TryGetObject(out var entries))
+        {
+            foreach (var pair in entries)
+            {
+                if (
+                    pair.Value.Value.TryGetObject(out var candidate)
+                    && FieldHocon(candidate, "id") is { } idValue
+                    && idValue.TryGetString(out var id)
+                    && string.Equals(id, sourceId, StringComparison.Ordinal)
+                )
+                {
+                    found = candidate;
+                }
+            }
+        }
+
+        Assert.NotNull(found);
+        return found!;
+    }
+
+    private static string AssertEffectiveSourceField(string text, string sourceId, string field)
+    {
+        var value = FieldHocon(AssertEffectiveSourceObject(text, sourceId), field);
+        Assert.NotNull(value);
+        Assert.True(value!.TryGetString(out var result));
+        return result ?? "";
+    }
+
+    [Fact]
+    public void SourceAdd_RejectsReservedOriginIdWithoutWriting()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var before = File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf"));
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().SourceAdd(
+                fixture.Root,
+                "origin",
+                "http://127.0.0.1/b",
+                mirrors: ["http://127.0.0.1/c", "http://127.0.0.1/d"]
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.NotNull(error.Hint);
+        Assert.Contains("rename", error.Hint, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("hint.origin-reserved", error.HintKey);
+        Assert.Contains("origin", error.Message);
+        Assert.Contains("reserved", error.Message);
+        Assert.Equal(before, File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf")));
+        Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
+    }
+
+    [Fact]
+    public void Cli_ReportsSourceErrorAndRenameHintForReservedOriginSourceId()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            """
+            schemaVersion = 2
+            sources = [ { id = "origin", index = "https://example.invalid/index.json" } ]
+            sei = []
+            """
+        );
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var json = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.NotEqual(0, json.ExitCode);
+        var error = JsonNode.Parse(json.Stdout)!.AsObject()["error"]!.AsObject();
+        Assert.Equal("source", error["code"]!.GetValue<string>());
+        Assert.Contains(
+            "rename",
+            error["hint"]!.GetValue<string>(),
+            StringComparison.OrdinalIgnoreCase
+        );
+
+        var human = Cli.Run(["source", "list", "--root", fixture.Root], env);
+        Assert.NotEqual(0, human.ExitCode);
+        Assert.Contains("rename the source", human.Stderr);
+    }
+
+    [Fact]
+    public void SourceAdd_RedactsProtocolRelativeMirrorInValidationError()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().SourceAdd(
+                fixture.Root,
+                "remote",
+                "http://127.0.0.1/b",
+                mirrors: ["//user:pass@127.0.0.1/m?key=SECRET"]
+            )
+        );
+
+        Assert.Equal("config", error.Code);
+        Assert.DoesNotContain("user:pass", error.Message);
+        Assert.DoesNotContain("key=SECRET", error.Message);
+        Assert.Contains("//127.0.0.1/m", error.Message);
+    }
+
+    [Theory]
+    [InlineData("mirror/index.json", "mirror/index.json")]
+    [InlineData("http:///index.json", "http:///index.json")]
+    [InlineData("https://mirror.example/index.json#frag", "https://mirror.example/index.json")]
+    [InlineData(
+        "https://mirror.example/index.json?q=SECRET#frag",
+        "https://mirror.example/index.json"
+    )]
+    public void Config_RejectsEachInvalidMirrorBoundaryWithRedactedAddress(
+        string mirror,
+        string redacted
+    )
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a", [mirror])]);
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("invalid mirror", error.Message);
+        Assert.Contains(redacted, error.Message);
+        Assert.DoesNotContain("user:pass", error.Message);
+        Assert.DoesNotContain("SECRET", error.Message);
+        Assert.DoesNotContain("#frag", error.Message);
+    }
+
+    [Fact]
+    public void Config_AcceptsMirrorAtAndQueryCharactersOutsideUserinfo()
+    {
+        using var fixture = new Fixture();
+        const string Mirror = "https://mirror.example/archive/@tag/index.json?owner=me@example.com";
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a", [Mirror])]);
+
+        var source = Assert.Single(ConfigLoader.Load(fixture.Root).Sources);
+
+        Assert.Equal([Mirror], source.Mirrors);
+    }
+
+    [Theory]
+    [InlineData("https:/user:PASS@127.0.0.1/b?key=SEC", "https:/127.0.0.1/b")]
+    [InlineData("///user:PASS@127.0.0.1/b?key=SEC", "///127.0.0.1/b")]
+    [InlineData("https:///user:PASS@127.0.0.1/b?key=SEC", "https:///127.0.0.1/b")]
+    [InlineData("https:/user:PASS@127.0.0.1/b", "https:/127.0.0.1/b")]
+    [InlineData("/user:PASS@127.0.0.1/b?key=SEC", "/127.0.0.1/b")]
+    [InlineData("https//user:PASS@127.0.0.1/b?key=SEC", "https//127.0.0.1/b")]
+    [InlineData("https:/\\/user:PASS@127.0.0.1/b?key=SEC", "https:/\\/127.0.0.1/b")]
+    [InlineData("http:/ /user:PASS@127.0.0.1/a?sig=SEC", "http:/ /127.0.0.1/a")]
+    [InlineData("https:/user:PASS/WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a")]
+    [InlineData("/prefix/user:PASS@127.0.0.1/b?key=SEC", "/prefix/127.0.0.1/b")]
+    [InlineData("https:/user:PASS WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a")]
+    [InlineData("user:PASS WORD@127.0.0.1/a?sig=SEC", "127.0.0.1/a")]
+    [InlineData("//user:PASS WORD@127.0.0.1/a?sig=SEC", "//127.0.0.1/a")]
+    [InlineData("https:/user:PASS/a:b/c@127.0.0.1/q?key=SEC", "https:/127.0.0.1/q")]
+    [InlineData("https:/user:PASS/a:b/@127.0.0.1/q?key=SEC", "https:/127.0.0.1/q")]
+    [InlineData("https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a")]
+    [InlineData("user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a")]
+    [InlineData("/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC", "/prefix/127.0.0.1/path")]
+    public void Config_RedactsMalformedSchemeMirrorAddresses(string mirror, string redacted)
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a", [mirror])]);
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains(redacted, error.Message);
+        Assert.DoesNotContain("PASS", error.Message);
+        Assert.DoesNotContain("key=SEC", error.Message);
+        Assert.DoesNotContain("sig=SEC", error.Message);
+    }
+
+    [Theory]
+    [InlineData("u:pass@127.0.0.1/a?key=SECRET", "127.0.0.1/a")]
+    [InlineData("127.0.0.1/a?sig=ABC", "127.0.0.1/a")]
+    [InlineData("//u:pass@127.0.0.1/path://test?q=SECRET", "//127.0.0.1/path://test")]
+    public void Config_RedactsSchemelessAndProtocolRelativeMirrorAddresses(
+        string mirror,
+        string redacted
+    )
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a", [mirror])]);
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains(redacted, error.Message);
+        Assert.DoesNotContain("pass", error.Message);
+        Assert.DoesNotContain("SECRET", error.Message);
+        Assert.DoesNotContain("ABC", error.Message);
+    }
+
+    [Theory]
+    [InlineData("/user:PASS@127.0.0.1/b?key=SEC", "/user:PASS@127.0.0.1/b")]
+    [InlineData("https//user:PASS@127.0.0.1/b?key=SEC", "https//127.0.0.1/b")]
+    [InlineData("https:/\\/user:PASS@127.0.0.1/b?key=SEC", "https:/\\/127.0.0.1/b")]
+    [InlineData("https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a")]
+    [InlineData("user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a")]
+    public void SourceStatus_RedactsCredentialsInMalformedPrimaryAddress(
+        string configured,
+        string redacted
+    )
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", configured)]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+
+        var location = Assert.Single(status.Locations);
+        Assert.Equal(redacted, location.Url);
+        Assert.True(status.Selected is null || status.Selected == redacted);
+        var problems = string.Join("\n", status.Problems.Concat(location.Problems));
+        AssertNoSubstringUnless(problems, redacted, "PASS");
+        Assert.DoesNotContain("key=SEC", problems);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var json = Cli.Run(
+            ["source", "status", "--root", fixture.Root, "--offline", "--json"],
+            env
+        );
+        AssertNoSubstringUnless(json.Stdout, redacted, "PASS");
+        Assert.DoesNotContain("key=SEC", json.Stdout);
+        Assert.Equal(
+            redacted,
+            JsonNode.Parse(json.Stdout)!["data"]![0]!["locations"]![0]!["url"]!.GetValue<string>()
+        );
+    }
+
+    [Fact]
+    public void Config_RedactsWhitespaceInsideMalformedCredential()
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(
+            fixture,
+            [
+                SourceBlock(
+                    "src",
+                    "http://127.0.0.1/a",
+                    ["https:/user:PASS WORD@127.0.0.1/a?sig=SEC"]
+                ),
+            ]
+        );
+
+        var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
+
+        Assert.Equal("config", error.Code);
+        Assert.Contains("https:/127.0.0.1/a", error.Message);
+        Assert.DoesNotContain("PASS", error.Message);
+        Assert.DoesNotContain("WORD", error.Message);
+        Assert.DoesNotContain("sig=SEC", error.Message);
+    }
+
+    [Fact]
+    public void Mcp_RedactsMalformedAddressArgumentsAndSourceListResults()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var mcp = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            auditLog: audit
+        );
+
+        var add = CallTool(
+            mcp,
+            "source_add",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["id"] = "bad",
+                ["index"] = "https://example.invalid/index.json",
+                ["mirrors"] = new JsonArray("/user:PASS@127.0.0.1/b?key=SEC"),
+            }
+        );
+        Assert.True(add["isError"]!.GetValue<bool>());
+
+        File.WriteAllText(
+            Path.Combine(fixture.Root, "seiko.conf"),
+            """
+            schemaVersion = 2
+            sources = [{
+              id = "local"
+              index = "/user:PASS@127.0.0.1/b?key=SEC"
+            }]
+            rid = "win-x64"
+            sei = []
+            """
+        );
+        var list = CallTool(mcp, "source_list", new JsonObject { ["root"] = fixture.Root });
+        Assert.False(list["isError"]!.GetValue<bool>());
+        var listed = JsonNode.Parse(ToolText(list))!.AsArray().Single()!;
+        Assert.Equal("/user:PASS@127.0.0.1/b", listed["index"]!.GetValue<string>());
+
+        var auditText = File.ReadAllText(audit);
+        Assert.DoesNotContain("key=SEC", auditText);
+        Assert.Contains("/127.0.0.1/b", auditText);
+        Assert.Contains("/user:PASS@127.0.0.1/b", auditText);
+        var audited = JsonNode.Parse(File.ReadAllLines(audit)[0])!;
+        Assert.Equal("/127.0.0.1/b", audited["arguments"]!["mirrors"]![0]!.GetValue<string>());
+    }
+
+    [WindowsFact]
+    public void SourceStatus_RedactsWindowsDriveRelativePathConsistently()
+    {
+        using var fixture = new Fixture();
+        var unique = "seiko-drive-relative-" + Guid.NewGuid().ToString("N");
+        var relative = $"C:pkg@v1/{unique}/index.json";
+        var expected = $"v1/{unique}/index.json";
+        var resolved = Path.GetFullPath(relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(resolved)!);
+        try
+        {
+            File.WriteAllText(resolved, "{\"schemaVersion\":2,\"sei\":[]}");
+            WriteSourcesConfig(fixture, [SourceBlock("src", relative)]);
+
+            var status = Assert.Single(
+                new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+            );
+
+            Assert.True(status.Reachable);
+            Assert.Equal(expected, status.Selected);
+            Assert.Equal(expected, Assert.Single(status.Locations).Url);
+            Assert.Equal(expected, Urls.RedactAddress(relative));
+        }
+        finally
+        {
+            var directory = Path.GetDirectoryName(resolved)!;
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("ftp://u:pass@127.0.0.1/a?key=SECRET", "ftp://127.0.0.1/a")]
+    [InlineData("//u:pass@127.0.0.1/a?key=SECRET", "//127.0.0.1/a")]
+    [InlineData("u:pass@127.0.0.1/a?key=SECRET", "127.0.0.1/a")]
+    [InlineData("127.0.0.1/a?sig=SECRET", "127.0.0.1/a")]
+    public void SourceStatus_RedactsCredentialsInLocalAndInvalidAddressErrors(
+        string indexPath,
+        string expectedAddress
+    )
+    {
+        using var fixture = new Fixture();
+        WriteSourcesConfig(fixture, [SourceBlock("src", indexPath)]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(
+                fixture.Root,
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+
+        Assert.False(status.Reachable);
+        Assert.Null(status.Selected);
+        var problems = string.Join(
+            "\n",
+            status.Problems.Concat(status.Locations.SelectMany(location => location.Problems))
+        );
+        Assert.Contains("index not found", problems);
+        Assert.Contains(expectedAddress, problems);
+        AssertNoSubstringUnless(problems, expectedAddress, "u:pass");
+        Assert.DoesNotContain("key=SECRET", problems);
+        Assert.DoesNotContain("sig=SECRET", problems);
+    }
+
+    [Fact]
+    public void Sync_FallsBackToMirrorForCorruptCompressedRoot()
+    {
+        using var fixture = HelloFixture();
+        using var primary = new TestHttpServer(fixture.SourceDirectory)
+        {
+            CorruptGzipPath = "index.json",
+        };
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primary.BaseUrl + "index.json", [mirror.BaseUrl + "index.json"])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(1, result.SeiInstalled);
+        Assert.Equal("hello", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+        Assert.Contains(primary.Requests, request => request.Path == "/index.json");
+        Assert.Contains(mirror.Requests, request => request.Path == "/index.json");
+    }
+
+    [Fact]
+    public void SourceStatus_ReportsCorruptCompressedRootAndSelectsMirror()
+    {
+        using var fixture = HelloFixture();
+        using var primary = new TestHttpServer(fixture.SourceDirectory)
+        {
+            CorruptGzipPath = "index.json",
+        };
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        var primaryUrl = primary.BaseUrl + "index.json";
+        var mirrorUrl = mirror.BaseUrl + "index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primaryUrl, [mirrorUrl])]);
+
+        var status = Assert.Single(
+            new SeikoClient().SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.True(status.Reachable);
+        Assert.Equal(mirrorUrl, status.Selected);
+        Assert.Equal(2, status.Locations.Count);
+        Assert.False(status.Locations[0].Reachable);
+        Assert.NotEmpty(status.Locations[0].Problems);
+        Assert.True(status.Locations[1].Reachable);
+        Assert.True(status.Locations[1].Selected);
+        Assert.Contains(status.Problems, problem => problem.Contains(primaryUrl));
+    }
+
+    [Fact]
+    public void HttpSource_AllCorruptCompressedLocationsFailWithAggregatedError()
+    {
+        using var fixture = HelloFixture();
+        File.WriteAllText(Path.Combine(fixture.SourceDirectory, "bad-a.json"), "{}");
+        File.WriteAllText(Path.Combine(fixture.SourceDirectory, "bad-b.json"), "{}");
+        using var server = new TestHttpServer(fixture.SourceDirectory) { CorruptGzipPath = "bad-" };
+        var primaryUrl = server.BaseUrl + "bad-a.json";
+        var mirrorUrl = server.BaseUrl + "bad-b.json";
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primaryUrl, [mirrorUrl])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory)
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains(primaryUrl, error.Message);
+        Assert.Contains(mirrorUrl, error.Message);
+        Assert.Contains("unable to open index at any location", error.Message);
+    }
+
+    [Fact]
+    public void OfflineSearch_FailsWhenNoLocationHasValidCachedRoot()
+    {
+        using var fixture = HelloFixture();
+        var primary = new Uri("https://primary.example/index.json");
+        var mirror = new Uri("https://mirror.example/index.json");
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primary.AbsoluteUri, [mirror.AbsoluteUri])]
+        );
+        var primaryPath = MetadataCache.PathFor(fixture.StoreDirectory, primary.AbsoluteUri);
+        Directory.CreateDirectory(Path.GetDirectoryName(primaryPath)!);
+        File.WriteAllText(primaryPath, "{}");
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Search(
+                fixture.Root,
+                "hello",
+                offline: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("index metadata of source 'src'", error.Message);
+    }
+
+    [Fact]
+    public async Task Sync_CancellationStopsLocationSelectionBeforeTryingMirror()
+    {
+        using var fixture = HelloFixture();
+        File.WriteAllText(
+            Path.Combine(fixture.SourceDirectory, "slow.json"),
+            "{\"schemaVersion\":2,\"sei\":[]}"
+        );
+        using var primary = new TestHttpServer(fixture.SourceDirectory)
+        {
+            StallBodyPath = "slow.json",
+            StallDelay = TimeSpan.FromSeconds(2),
+        };
+        using var mirror = new TestHttpServer(fixture.SourceDirectory);
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primary.BaseUrl + "slow.json", [mirror.BaseUrl + "index.json"])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+        using var cancellation = new CancellationTokenSource();
+
+        var sync = Task.Run(() =>
+            new SeikoClient().Sync(
+                fixture.Root,
+                fixture.StoreDirectory,
+                cancellationToken: cancellation.Token
+            )
+        );
+        await WaitForRequestAsync(primary, "/slow.json");
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sync);
+        Assert.DoesNotContain(mirror.Requests, request => request.Path == "/index.json");
+    }
+
+    [Fact]
+    public async Task HttpSource_CancellationStopsCatalogFetch()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory)
+        {
+            StallBodyPath = "catalog.json",
+            StallDelay = TimeSpan.FromSeconds(2),
+        };
+        using var cancellation = new CancellationTokenSource();
+        using var session = new DownloadSession(1, cancellation.Token);
+        using var source = new HttpSource(
+            new SourceConfig { Id = "src", Index = server.BaseUrl + "index.json" },
+            proxy: null,
+            session,
+            metadataRoot: null,
+            offline: false
+        );
+
+        var catalog = Task.Run(() => source.Catalog);
+        await WaitForRequestAsync(server, "/catalog.json");
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => catalog);
+    }
+
+    [Fact]
+    public async Task HttpSource_CatalogWaitsForHttpSlotBeforeFetching()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        using var cancellation = new CancellationTokenSource();
+        using var session = new DownloadSession(1, cancellation.Token);
+        using var source = new HttpSource(
+            new SourceConfig { Id = "src", Index = server.BaseUrl + "index.json" },
+            proxy: null,
+            session,
+            metadataRoot: null,
+            offline: false
+        );
+
+        Assert.True(session.HttpSlots.Wait(TimeSpan.Zero));
+        try
+        {
+            cancellation.CancelAfter(200);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                Task.Run(() => source.Catalog)
+            );
+        }
+        finally
+        {
+            session.HttpSlots.Release();
+        }
+
+        Assert.DoesNotContain(server.Requests, request => request.Path == "/catalog.json");
+    }
+
+    [Fact]
+    public void SourceAdd_CleansUpTempConfigWhenTempWriteFails()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var before = File.ReadAllBytes(configPath);
+        ConfigWriter.BeforeConfigTempWriteForTests.Value = () =>
+            throw new IOException("injected temp write failure");
+        try
+        {
+            var error = Record.Exception(() =>
+                new SeikoClient().SourceAdd(
+                    fixture.Root,
+                    "remote",
+                    "https://example.invalid/index.json"
+                )
+            );
+
+            Assert.IsType<IOException>(error);
+        }
+        finally
+        {
+            ConfigWriter.BeforeConfigTempWriteForTests.Value = null;
+        }
+
+        Assert.Equal(before, File.ReadAllBytes(configPath));
+        Assert.Empty(Directory.GetFiles(fixture.Root, "seiko.conf.tmp-*"));
+    }
+
+    [Fact]
+    public void SourceAdd_CleansUpTempConfigWhenReplaceThrows()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var before = File.ReadAllBytes(configPath);
+        var tempCreated = false;
+        ConfigWriter.BeforeConfigReplaceForTests.Value = () =>
+        {
+            tempCreated = Directory.GetFiles(fixture.Root, "seiko.conf.tmp-*").Length == 1;
+            throw new IOException("injected replace failure");
+        };
+        try
+        {
+            var error = Record.Exception(() =>
+                new SeikoClient().SourceAdd(
+                    fixture.Root,
+                    "remote",
+                    "https://example.invalid/index.json"
+                )
+            );
+
+            Assert.IsType<IOException>(error);
+            Assert.True(tempCreated, "temp config was not created before replace");
+        }
+        finally
+        {
+            ConfigWriter.BeforeConfigReplaceForTests.Value = null;
+        }
+
+        Assert.Equal(before, File.ReadAllBytes(configPath));
+        Assert.Empty(Directory.GetFiles(fixture.Root, "seiko.conf.tmp-*"));
+    }
+
+    [WindowsFact]
+    public void SourceAdd_CleansUpTempConfigWhenReplaceFails()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var before = File.ReadAllText(configPath);
+        using (new FileStream(configPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            var error = Record.Exception(() =>
+                new SeikoClient().SourceAdd(
+                    fixture.Root,
+                    "remote",
+                    "https://example.invalid/index.json",
+                    mirrors: ["https://mirror.example.invalid/index.json?key=SECRET"]
+                )
+            );
+            Assert.True(error is IOException or UnauthorizedAccessException);
+        }
+
+        Assert.Equal(before, File.ReadAllText(configPath));
+        Assert.Empty(Directory.GetFiles(fixture.Root, "seiko.conf.tmp-*"));
+    }
+
+    [Fact]
+    public void Lock_RecordsSourceIdWithoutLocation()
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        var primaryUrl = server.BaseUrl + "missing/index.json";
+        var mirrorUrl = server.BaseUrl + "index.json";
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primaryUrl, [mirrorUrl])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(1, result.SeiInstalled);
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockText = File.ReadAllText(lockPath);
+        var lockFile = LockFile.Read(lockPath)!;
+        Assert.Equal(["src"], lockFile.Sources);
+        Assert.Equal("src", Assert.Single(lockFile.Sei).Source);
+        Assert.DoesNotContain(primaryUrl, lockText);
+        Assert.DoesNotContain(mirrorUrl, lockText);
+    }
+
+    [Fact]
+    public void FrozenAndLockedReplaySelectMirrorWithoutRewritingLock()
+    {
+        using var fixture = HelloFixture();
+        var mirrorRoot = Path.Combine(fixture.Root, "mirror-copy");
+        CopyDirectory(fixture.SourceDirectory, mirrorRoot);
+        using var primary = new TestHttpServer(fixture.SourceDirectory);
+        using var mirror = new TestHttpServer(mirrorRoot);
+        var primaryUrl = primary.BaseUrl + "index.json";
+        var mirrorUrl = mirror.BaseUrl + "index.json";
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primaryUrl, [mirrorUrl])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        var first = client.Sync(fixture.Root, fixture.StoreDirectory);
+        Assert.Equal(1, first.SeiInstalled);
+        Assert.Empty(mirror.Requests);
+
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockBytes = File.ReadAllBytes(lockPath);
+        var oldTime = DateTime.UtcNow.AddMinutes(-5);
+        File.SetLastWriteTimeUtc(lockPath, oldTime);
+        File.Delete(Path.Combine(fixture.SourceDirectory, "index.json"));
+
+        foreach (var mode in new[] { SyncMode.Frozen, SyncMode.Locked })
+        {
+            var store = Path.Combine(
+                fixture.Root,
+                mode == SyncMode.Frozen ? "store-frozen" : "store-locked"
+            );
+            var mirrorRequests = mirror.Requests.Count;
+            var replay = client.Sync(fixture.Root, store, mode: mode);
+
+            Assert.Equal(1, replay.SeiInstalled);
+            Assert.True(mirror.Requests.Count > mirrorRequests);
+            Assert.Contains(mirror.Requests.Skip(mirrorRequests), request =>
+                request.Path.StartsWith("/artifacts/", StringComparison.Ordinal)
+            );
+            Assert.Equal("hello", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+            Assert.Equal(lockBytes, File.ReadAllBytes(lockPath));
+            Assert.True(
+                (File.GetLastWriteTimeUtc(lockPath) - oldTime).Duration() < TimeSpan.FromSeconds(1)
+            );
+        }
+    }
+
+    [Fact]
+    public void FrozenAndLockedReplayRejectArtifactDigestMismatchFromMirror()
+    {
+        using var fixture = HelloFixture();
+        var mirrorRoot = Path.Combine(fixture.Root, "mirror-copy");
+        CopyDirectory(fixture.SourceDirectory, mirrorRoot);
+        using var primary = new TestHttpServer(fixture.SourceDirectory);
+        using var mirror = new TestHttpServer(mirrorRoot);
+        var primaryUrl = primary.BaseUrl + "index.json";
+        var mirrorUrl = mirror.BaseUrl + "index.json";
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primaryUrl, [mirrorUrl])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        var artifact = Assert.Single(Directory.GetFiles(Path.Combine(mirrorRoot, "artifacts")));
+        var bytes = File.ReadAllBytes(artifact);
+        bytes[0] ^= 0xFF;
+        File.WriteAllBytes(artifact, bytes);
+        File.Delete(Path.Combine(fixture.SourceDirectory, "index.json"));
+
+        foreach (var mode in new[] { SyncMode.Frozen, SyncMode.Locked })
+        {
+            var store = Path.Combine(
+                fixture.Root,
+                mode == SyncMode.Frozen ? "store-frozen" : "store-locked"
+            );
+            var error = Assert.Throws<SeikoException>(() =>
+                client.Sync(fixture.Root, store, mode: mode)
+            );
+            Assert.Equal("checksum", error.Code);
+        }
+    }
+
+    [Fact]
+    public void Sync_DoesNotComparePrimaryAndMirrorContents()
+    {
+        using var fixture = HelloFixture();
+        var mirrorRoot = Path.Combine(fixture.Root, "mirror-copy");
+        CopyDirectory(fixture.SourceDirectory, mirrorRoot);
+        File.WriteAllBytes(
+            Path.Combine(mirrorRoot, "index.json"),
+            JsonSerializer.SerializeToUtf8Bytes(
+                new IndexRoot { Sei = [] },
+                SeikoJsonContext.Default.IndexRoot
+            )
+        );
+        using var primary = new TestHttpServer(fixture.SourceDirectory);
+        using var mirror = new TestHttpServer(mirrorRoot);
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("src", primary.BaseUrl + "index.json", [mirror.BaseUrl + "index.json"])],
+            new SpecFixture("hello", "[1.0.0]")
+        );
+
+        var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(1, result.SeiInstalled);
+        Assert.Equal("hello", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+        Assert.Empty(mirror.Requests);
     }
 
     private sealed class RoutingHandler : HttpMessageHandler
@@ -860,5 +6903,4 @@ public sealed class MirrorTests
             return Task.FromResult(_respond(request.RequestUri!));
         }
     }
-
 }

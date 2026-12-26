@@ -312,7 +312,7 @@ public sealed class SeikoMcpServer
 
         if (parsed is null)
         {
-            Audit(outcome, tool, arguments, null, Truncate(Urls.RedactText(text)));
+            Audit(outcome, tool, arguments, null, Truncate(Urls.RedactValue(text)));
             return;
         }
 
@@ -440,16 +440,32 @@ public sealed class SeikoMcpServer
         return full;
     }
 
+    private enum RedactionMode
+    {
+        Value,
+        Address,
+        Url,
+    }
+
     // Arguments can carry URLs (proxy, source index) with userinfo or signed
-    // query strings; redact them before they reach a persisted log.
-    private static JsonNode RedactUrls(JsonNode? node)
+    // query strings; redact them before they reach a persisted log. Structured
+    // address fields use the same address path as their normal outputs.
+    private static JsonNode RedactUrls(JsonNode? node, RedactionMode mode = RedactionMode.Value)
     {
         switch (node)
         {
             case JsonObject obj:
                 foreach (var pair in obj.ToList())
                 {
-                    var redacted = RedactUrls(pair.Value);
+                    // `mirrors` only ever accepts URLs; a drive-letter spelling
+                    // must not be mistaken for a local path in the audit log.
+                    var childMode = pair.Key.ToLowerInvariant() switch
+                    {
+                        "index" => RedactionMode.Address,
+                        "mirrors" or "tokenhosts" => RedactionMode.Url,
+                        _ => mode,
+                    };
+                    var redacted = RedactUrls(pair.Value, childMode);
                     if (!ReferenceEquals(redacted, pair.Value))
                     {
                         // Re-assigning a node that still belongs to this
@@ -462,7 +478,7 @@ public sealed class SeikoMcpServer
             case JsonArray array:
                 for (var i = 0; i < array.Count; i++)
                 {
-                    var redacted = RedactUrls(array[i]);
+                    var redacted = RedactUrls(array[i], mode);
                     if (!ReferenceEquals(redacted, array[i]))
                     {
                         array[i] = redacted;
@@ -471,11 +487,16 @@ public sealed class SeikoMcpServer
 
                 return array;
             case JsonValue value when value.TryGetValue<string>(out var text):
-                // A structured argument that is exactly a URL is redacted as a
-                // whole URI, so characters the text scanner must treat as
-                // separators cannot cut it short.
+                // A structured argument that is exactly an address is redacted
+                // through the same address path as validation and status, so
+                // malformed scheme-less and slash-mangled URLs are covered.
                 return JsonValue.Create(
-                    Urls.TryGetHttp(text, out var uri) ? Urls.Redact(uri!) : Urls.RedactText(text)
+                    mode switch
+                    {
+                        RedactionMode.Address => Urls.RedactAddress(text),
+                        RedactionMode.Url => Urls.RedactUrlAddress(text),
+                        _ => Urls.RedactValue(text),
+                    }
                 )!;
             default:
                 return node ?? JsonValue.Create((string?)null)!;
@@ -719,7 +740,7 @@ public sealed class SeikoMcpServer
             mirrors = [];
             foreach (var mirror in source.Mirrors)
             {
-                mirrors.Add((JsonNode)mirror);
+                mirrors.Add((JsonNode)Urls.RedactUrlAddress(mirror));
             }
         }
 
@@ -729,14 +750,14 @@ public sealed class SeikoMcpServer
             hosts = [];
             foreach (var host in source.TokenHosts)
             {
-                hosts.Add((JsonNode)host);
+                hosts.Add((JsonNode)Urls.RedactUrlAddress(host));
             }
         }
 
         return new JsonObject
         {
             ["id"] = source.Id,
-            ["index"] = source.Index,
+            ["index"] = Urls.RedactAddress(source.Index),
             ["mirrors"] = mirrors,
             ["tokenHosts"] = hosts,
         };

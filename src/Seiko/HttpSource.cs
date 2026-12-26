@@ -10,7 +10,17 @@ public sealed class HttpSource : ISeiSource, IDisposable
     private const int MaxSegments = 4;
     private const long MaxMetadataBytes = 32L << 20;
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(15);
-    private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromSeconds(30);
+    private static TimeSpan IdleTimeout => IdleTimeoutOverride ?? DefaultIdleTimeout;
+
+    // Readable by tests; production keeps the default. Ambient per execution
+    // context so parallel tests cannot change each other's timeout.
+    private static readonly AsyncLocal<TimeSpan?> s_idleTimeoutOverrideValue = new();
+    internal static TimeSpan? IdleTimeoutOverride
+    {
+        get => s_idleTimeoutOverrideValue.Value;
+        set => s_idleTimeoutOverrideValue.Value = value;
+    }
 
     private readonly HttpClient _client = null!;
     private readonly Uri _baseUri = null!;
@@ -185,7 +195,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
         await _session.HttpSlots.WaitAsync(_session.CancellationToken).ConfigureAwait(false);
         try
         {
-            using var response = await SendWithRetryAsync(
+            var (status, bytes) = await SendReadBodyWithRetryAsync(
                     () => NewRequest(HttpMethod.Get, uri),
                     "source",
                     $"GET {SafeUri(uri)}",
@@ -193,7 +203,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 )
                 .ConfigureAwait(false);
 
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            if (status == HttpStatusCode.NotFound)
             {
                 _cache[name] = null;
                 if (cachePath is not null)
@@ -211,16 +221,14 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 return null;
             }
 
-            if (!response.IsSuccessStatusCode)
+            if ((int)status is < 200 or > 299)
             {
                 throw new SeikoException(
-                    $"source '{Id}': HTTP {(int)response.StatusCode} for {SafeUri(uri)}",
+                    $"source '{Id}': HTTP {(int)status} for {SafeUri(uri)}",
                     "source"
                 );
             }
 
-            var bytes = await ReadAllBytesAsync(response, _session.CancellationToken)
-                .ConfigureAwait(false);
             SeiIndex? sei;
             try
             {
@@ -453,112 +461,151 @@ public sealed class HttpSource : ISeiSource, IDisposable
         var expectedLength = end >= 0 ? end - start + 1 : -1;
         var maxBytes = expectedLength >= 0 ? expectedLength : ArchiveLimits.MaxTotalBytes;
 
-        for (var attempt = 1; ; attempt++)
+        var have = File.Exists(segmentPath) ? new FileInfo(segmentPath).Length : 0;
+        if (expectedLength >= 0 && have == expectedLength)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var have = File.Exists(segmentPath) ? new FileInfo(segmentPath).Length : 0;
-            if (end < 0 && have > 0)
-            {
-                // Without a known total length we cannot issue a Range request,
-                // so a retry must restart the segment rather than append a full
-                // body to an existing prefix.
-                File.Delete(segmentPath);
-                onRead(-have);
-                have = 0;
-            }
+            return;
+        }
 
-            if (expectedLength >= 0 && have == expectedLength)
-            {
-                return;
-            }
+        if (have > maxBytes)
+        {
+            File.Delete(segmentPath);
+            have = 0;
+        }
 
-            if (have > maxBytes)
-            {
-                File.Delete(segmentPath);
-                have = 0;
-            }
-
+        // A segment download has one retry budget shared by the request, the
+        // response status and the body/length check. Mixing 503 responses and
+        // short bodies therefore still makes at most MaxAttempts requests.
+        var currentHave = 0L;
+        var currentUsesRange = false;
+        try
+        {
+            await session.HttpSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await session.HttpSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
-                try
-                {
-                    var usesRange = end >= 0 && (state.SegmentCount > 1 || have > 0);
-                    using var response = await SendWithRetryAsync(
-                            () => CreateRangeRequest(uri, state, start, end, have, usesRange),
-                            "download",
-                            $"GET {SafeUri(new Uri(uri))} [{index}]",
-                            cancellationToken
-                        )
-                        .ConfigureAwait(false);
-
-                    if (
-                        response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable
-                        && expectedLength >= 0
-                        && have == expectedLength
-                    )
-                    {
-                        return;
-                    }
-
-                    if (usesRange && response.StatusCode != HttpStatusCode.PartialContent)
-                    {
-                        if (
-                            state.SegmentCount == 1
-                            && have > 0
-                            && response.StatusCode == HttpStatusCode.OK
-                        )
+                var (response, _) = await SendWithRetryCoreAsync(
+                        () =>
                         {
-                            File.Delete(segmentPath);
-                        }
+                            cancellationToken.ThrowIfCancellationRequested();
+                            currentHave = File.Exists(segmentPath)
+                                ? new FileInfo(segmentPath).Length
+                                : 0;
+                            if (end < 0 && currentHave > 0)
+                            {
+                                // Without a known total length we cannot issue
+                                // a Range request, so a retry must restart the
+                                // segment rather than append a full body to an
+                                // existing prefix.
+                                File.Delete(segmentPath);
+                                onRead(-currentHave);
+                                currentHave = 0;
+                            }
 
-                        throw new SeikoException(
-                            $"server did not honor Range for {SafeUri(new Uri(uri))} (HTTP {(int)response.StatusCode})",
-                            "download"
-                        );
-                    }
+                            if (currentHave > maxBytes)
+                            {
+                                File.Delete(segmentPath);
+                                currentHave = 0;
+                            }
 
-                    await AppendBodyAsync(
-                            response,
-                            segmentPath,
-                            have,
-                            maxBytes,
-                            onRead,
-                            cancellationToken
-                        )
-                        .ConfigureAwait(false);
-                }
-                finally
-                {
-                    session.HttpSlots.Release();
-                }
+                            currentUsesRange =
+                                end >= 0 && (state.SegmentCount > 1 || currentHave > 0);
+                            return CreateRangeRequest(
+                                uri,
+                                state,
+                                start,
+                                end,
+                                currentHave,
+                                currentUsesRange
+                            );
+                        },
+                        "download",
+                        $"GET {SafeUri(new Uri(uri))} [{index}]",
+                        async (response, token) =>
+                        {
+                            if (
+                                response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable
+                                && expectedLength >= 0
+                                && currentHave == expectedLength
+                            )
+                            {
+                                return Array.Empty<byte>();
+                            }
 
-                if (expectedLength >= 0 && new FileInfo(segmentPath).Length != expectedLength)
-                {
-                    throw new SeikoException(
-                        $"short segment for {SafeUri(new Uri(uri))}",
-                        "download"
-                    );
-                }
+                            if (!response.IsSuccessStatusCode)
+                            {
+                                throw new SeikoException(
+                                    $"HTTP {(int)response.StatusCode} for {SafeUri(new Uri(uri))}",
+                                    "download"
+                                )
+                                {
+                                    RequestRetriesExhausted = true,
+                                };
+                            }
 
-                return;
+                            if (
+                                currentUsesRange
+                                && response.StatusCode != HttpStatusCode.PartialContent
+                            )
+                            {
+                                if (
+                                    state.SegmentCount == 1
+                                    && currentHave > 0
+                                    && response.StatusCode == HttpStatusCode.OK
+                                )
+                                {
+                                    File.Delete(segmentPath);
+                                }
+
+                                throw new SeikoException(
+                                    $"server did not honor Range for {SafeUri(new Uri(uri))} (HTTP {(int)response.StatusCode})",
+                                    "download"
+                                );
+                            }
+
+                            await AppendBodyAsync(
+                                    response,
+                                    segmentPath,
+                                    currentHave,
+                                    maxBytes,
+                                    onRead,
+                                    token
+                                )
+                                .ConfigureAwait(false);
+
+                            if (
+                                expectedLength >= 0
+                                && new FileInfo(segmentPath).Length != expectedLength
+                            )
+                            {
+                                throw new SeikoException(
+                                    $"short segment for {SafeUri(new Uri(uri))}",
+                                    "download"
+                                );
+                            }
+
+                            return Array.Empty<byte>();
+                        },
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+                response.Dispose();
             }
-            catch (SeikoException ex) when (ex.Code == "download-size")
+            finally
             {
-                // An overrun can leave the segment holding exactly the expected
-                // length (the excess arrived in a later read). Retrying would
-                // then accept that truncated prefix as a complete segment.
-                if (File.Exists(segmentPath))
-                {
-                    File.Delete(segmentPath);
-                }
-
-                throw new SeikoException(ex.Message, "download", ex);
+                session.HttpSlots.Release();
             }
-            catch (SeikoException) when (attempt < MaxAttempts)
+        }
+        catch (SeikoException ex) when (ex.Code == "download-size")
+        {
+            // An overrun can leave the segment holding exactly the expected
+            // length (the excess arrived in a later read). Retrying would then
+            // accept that truncated prefix as a complete segment.
+            if (File.Exists(segmentPath))
             {
-                await Task.Delay(Backoff(attempt), cancellationToken).ConfigureAwait(false);
+                File.Delete(segmentPath);
             }
+
+            throw new SeikoException(ex.Message, "download", ex);
         }
     }
 
@@ -778,12 +825,59 @@ public sealed class HttpSource : ISeiSource, IDisposable
         {
             throw new SeikoException("download read timed out", "download");
         }
+        catch (IOException ex)
+        {
+            throw new SeikoException($"download body failed: {ex.Message}", "download", ex);
+        }
     }
 
     private async Task<HttpResponseMessage> SendWithRetryAsync(
         Func<HttpRequestMessage> requestFactory,
         string errorCode,
         string description,
+        CancellationToken cancellationToken
+    )
+    {
+        var (response, _) = await SendWithRetryCoreAsync(
+                requestFactory,
+                errorCode,
+                description,
+                readBody: null,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        return response;
+    }
+
+    private async Task<(HttpStatusCode Status, byte[] Body)> SendReadBodyWithRetryAsync(
+        Func<HttpRequestMessage> requestFactory,
+        string errorCode,
+        string description,
+        CancellationToken cancellationToken
+    )
+    {
+        var (response, body) = await SendWithRetryCoreAsync(
+                requestFactory,
+                errorCode,
+                description,
+                (response, token) =>
+                    response.IsSuccessStatusCode
+                        ? ReadAllBytesAsync(response, token)
+                        : Task.FromResult(Array.Empty<byte>()),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        using (response)
+        {
+            return (response.StatusCode, body ?? []);
+        }
+    }
+
+    private async Task<(HttpResponseMessage Response, byte[]? Body)> SendWithRetryCoreAsync(
+        Func<HttpRequestMessage> requestFactory,
+        string errorCode,
+        string description,
+        Func<HttpResponseMessage, CancellationToken, Task<byte[]>>? readBody,
         CancellationToken cancellationToken
     )
     {
@@ -819,11 +913,17 @@ public sealed class HttpSource : ISeiSource, IDisposable
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new SeikoException("request timed out", errorCode);
+                throw new SeikoException("request timed out", errorCode)
+                {
+                    RequestRetriesExhausted = true,
+                };
             }
             catch (HttpRequestException ex)
             {
-                throw new SeikoException(ex.Message, errorCode, ex);
+                throw new SeikoException(ex.Message, errorCode, ex)
+                {
+                    RequestRetriesExhausted = true,
+                };
             }
 
             if (IsRetryable(response.StatusCode) && attempt < MaxAttempts)
@@ -837,9 +937,54 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 continue;
             }
 
-            return response;
+            if (readBody is null)
+            {
+                return (response, null);
+            }
+
+            try
+            {
+                var body = await readBody(response, cancellationToken).ConfigureAwait(false);
+                return (response, body);
+            }
+            catch (Exception ex)
+                when (IsRetryableBodyFailure(ex, cancellationToken) && attempt < MaxAttempts)
+            {
+                _session.Log?.Invoke($"{description}: {ex.Message}, retrying (attempt {attempt})");
+                response.Dispose();
+                await Task.Delay(Backoff(attempt), cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                response.Dispose();
+                throw new SeikoException("request timed out", errorCode);
+            }
+            catch (HttpRequestException ex)
+            {
+                response.Dispose();
+                throw new SeikoException(ex.Message, errorCode, ex);
+            }
+            catch
+            {
+                response.Dispose();
+                throw;
+            }
         }
     }
+
+    private static bool IsRetryableBodyFailure(
+        Exception exception,
+        CancellationToken cancellationToken
+    ) =>
+        exception is not SeikoException { RequestRetriesExhausted: true }
+        && (
+            exception is HttpRequestException or InvalidDataException
+            || (
+                !cancellationToken.IsCancellationRequested
+                && exception is OperationCanceledException or SeikoException { Code: "download" }
+            )
+        );
 
     private static bool IsRetryable(HttpStatusCode status) =>
         status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
@@ -937,10 +1082,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
     {
         if (_offline)
         {
-            var (location, cached) = SourceUrls.FindFirstCachedLocation(
-                _metadataRoot,
-                locations
-            );
+            var (location, cached) = SourceUrls.FindFirstCachedLocation(_metadataRoot, locations);
             return new SelectedLocation(location, cached ?? ReadOfflineFallbackRoot(location));
         }
 
@@ -1032,23 +1174,30 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 return cachePath is null ? null : CatalogFile.TryRead(cachePath);
             }
 
-            using var response = SendWithRetryAsync(
-                    () => NewRequest(HttpMethod.Get, uri),
-                    "source",
-                    $"GET {SafeUri(uri)}",
-                    CancellationToken.None
-                )
-                .GetAwaiter()
-                .GetResult();
-            if (!response.IsSuccessStatusCode)
+            _session.HttpSlots.Wait(_session.CancellationToken);
+            SeiCatalog? catalog;
+            try
             {
-                return null;
+                var (status, bytes) = SendReadBodyWithRetryAsync(
+                        () => NewRequest(HttpMethod.Get, uri),
+                        "source",
+                        $"GET {SafeUri(uri)}",
+                        _session.CancellationToken
+                    )
+                    .GetAwaiter()
+                    .GetResult();
+                if ((int)status is < 200 or > 299)
+                {
+                    return null;
+                }
+
+                catalog = JsonSerializer.Deserialize(bytes, SeikoJsonContext.Default.SeiCatalog);
+            }
+            finally
+            {
+                _session.HttpSlots.Release();
             }
 
-            var catalog = JsonSerializer.Deserialize(
-                ReadAllBytesAsync(response, CancellationToken.None).GetAwaiter().GetResult(),
-                SeikoJsonContext.Default.SeiCatalog
-            );
             if (!CatalogFile.IsValid(catalog))
             {
                 return null;
@@ -1065,6 +1214,10 @@ public sealed class HttpSource : ISeiSource, IDisposable
 
             return catalog;
         }
+        catch (OperationCanceledException) when (_session.CancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception)
         {
             // The catalog is derived data: any failure falls back to per-name
@@ -1075,26 +1228,26 @@ public sealed class HttpSource : ISeiSource, IDisposable
 
     private byte[] FetchBytes(Uri uri, Uri location)
     {
-        _session.HttpSlots.Wait();
+        _session.HttpSlots.Wait(_session.CancellationToken);
         try
         {
-            using var response = SendWithRetryAsync(
+            var (status, body) = SendReadBodyWithRetryAsync(
                     () => NewRequest(HttpMethod.Get, uri, location),
                     "source",
                     $"GET {SafeUri(uri)}",
-                    CancellationToken.None
+                    _session.CancellationToken
                 )
                 .GetAwaiter()
                 .GetResult();
-            if (!response.IsSuccessStatusCode)
+            if ((int)status is < 200 or > 299)
             {
                 throw new SeikoException(
-                    $"source '{Id}': HTTP {(int)response.StatusCode} for {SafeUri(uri)}",
+                    $"source '{Id}': HTTP {(int)status} for {SafeUri(uri)}",
                     "source"
                 );
             }
 
-            return ReadAllBytesAsync(response, CancellationToken.None).GetAwaiter().GetResult();
+            return body;
         }
         finally
         {

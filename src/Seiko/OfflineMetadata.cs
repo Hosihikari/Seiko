@@ -602,18 +602,13 @@ internal static class OfflineMetadata
         {
             if (IsHttp(source))
             {
-                var indexUri = SourceUrls.SelectOfflineLocation(source, storePath);
-                var indexPath = MetadataCache.PathFor(storePath, indexUri.AbsoluteUri);
-                if (!File.Exists(indexPath))
-                {
-                    missing.Add($"index metadata of source '{source.Id}'");
-                    continue;
-                }
-
-                var index = MetadataCache.TryRead(indexPath, SeikoJsonContext.Default.IndexRoot);
+                var (indexUri, index) = SourceUrls.FindFirstCachedLocation(
+                    storePath,
+                    SourceUrls.HttpLocations(source)
+                );
                 if (index is null)
                 {
-                    missing.Add($"index metadata of source '{source.Id}' (unreadable)");
+                    missing.Add($"index metadata of source '{source.Id}'");
                     continue;
                 }
 

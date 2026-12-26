@@ -20,7 +20,7 @@ public sealed class LocalSource : ISeiSource
         if (!File.Exists(IndexPath))
         {
             throw new SeikoException(
-                $"source '{config.Id}': index not found: {IndexPath}",
+                $"source '{config.Id}': index not found: {DisplayPath(config.Index, IndexPath)}",
                 "source"
             );
         }
@@ -228,6 +228,14 @@ public sealed class LocalSource : ISeiSource
         }
 
         return Path.GetFullPath(Path.Combine(BaseDirectory, source.Url));
+    }
+
+    internal static string DisplayPath(string configured, string resolved)
+    {
+        var redacted = Urls.RedactAddress(configured);
+        return string.Equals(redacted, configured.Trim(), StringComparison.Ordinal)
+            ? resolved
+            : redacted;
     }
 
     internal static string ResolvePath(string value, string root)

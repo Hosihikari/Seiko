@@ -541,20 +541,20 @@ internal sealed class Fixture : IDisposable
     {
         var parts = new List<string>
         {
-            $"id = \"{ConfigWriter.Escape(id)}\"",
-            $"index = \"{ConfigWriter.Escape(index)}\"",
+            $"id = \"{HoconConfig.Escape(id)}\"",
+            $"index = \"{HoconConfig.Escape(index)}\"",
         };
         if (mirrors is not null)
         {
             parts.Add(
-                $"mirrors = [{string.Join(", ", mirrors.Select(item => $"\"{ConfigWriter.Escape(item)}\""))}]"
+                $"mirrors = [{string.Join(", ", mirrors.Select(item => $"\"{HoconConfig.Escape(item)}\""))}]"
             );
         }
 
         if (tokenHosts is { Count: > 0 })
         {
             parts.Add(
-                $"tokenHosts = [{string.Join(", ", tokenHosts.Select(item => $"\"{ConfigWriter.Escape(item)}\""))}]"
+                $"tokenHosts = [{string.Join(", ", tokenHosts.Select(item => $"\"{HoconConfig.Escape(item)}\""))}]"
             );
         }
 
@@ -620,8 +620,12 @@ internal sealed class Fixture : IDisposable
         File.WriteAllText(Path.Combine(Root, "seiko.conf"), string.Join("\n", lines) + "\n");
     }
 
-    private void WriteConfigCore(string sourceId, string indexUrl, string rid, SpecFixture[] specs) =>
-        WriteSourcesConfig([SourceBlock(sourceId, indexUrl)], rid, specs);
+    private void WriteConfigCore(
+        string sourceId,
+        string indexUrl,
+        string rid,
+        SpecFixture[] specs
+    ) => WriteSourcesConfig([SourceBlock(sourceId, indexUrl)], rid, specs);
 
     public void CorruptChecksum(string name)
     {

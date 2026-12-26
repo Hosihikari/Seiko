@@ -2218,6 +2218,11 @@ public sealed class SeikoClient
             throw new SeikoException("source add requires id and index", "usage");
         }
 
+        if (SourceUrls.IsHttp(index))
+        {
+            index = index.Trim();
+        }
+
         using var rootLock = ProcessLock.Acquire(
             Path.Combine(root, ".seiko", "install.lock"),
             $"install root {root}"
@@ -2226,6 +2231,11 @@ public sealed class SeikoClient
         // would let the next recovery silently undo this command (ADR-0019).
         Deployer.Recover(root, Path.Combine(root, ".seiko"));
         var config = ConfigLoader.Load(root, requireSources: false);
+        if (string.Equals(id, OriginPaths.SourceId, StringComparison.Ordinal))
+        {
+            throw OriginPaths.ReservedSourceIdError();
+        }
+
         if (config.Sources.Any(source => string.Equals(source.Id, id, StringComparison.Ordinal)))
         {
             throw new SeikoException($"source '{id}' already exists", "config");
@@ -2236,9 +2246,7 @@ public sealed class SeikoClient
             .Where(host => host.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var mirrorList = mirrors is null
-            ? null
-            : mirrors.Select(mirror => mirror.Trim()).ToList();
+        var mirrorList = mirrors is null ? null : mirrors.Select(mirror => mirror.Trim()).ToList();
         var added = new SourceConfig
         {
             Id = id,
@@ -2260,7 +2268,10 @@ public sealed class SeikoClient
             var indexPath = LocalSource.ResolvePath(index, root);
             if (!File.Exists(indexPath))
             {
-                throw new SeikoException($"source '{id}': index not found: {indexPath}", "source")
+                throw new SeikoException(
+                    $"source '{id}': index not found: {LocalSource.DisplayPath(index, indexPath)}",
+                    "source"
+                )
                 {
                     Hint = "pass the index file or the directory that holds it",
                     HintKey = "hint.source-path",

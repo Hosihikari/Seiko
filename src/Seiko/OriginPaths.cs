@@ -12,6 +12,18 @@ internal static class OriginPaths
     // source of the same id would be indistinguishable from them.
     public const string SourceId = "origin";
 
+    public static SeikoException ReservedSourceIdError(string? path = null) =>
+        new(
+            path is null
+                ? $"source id '{SourceId}' is reserved for local files"
+                : $"{path}: source id '{SourceId}' is reserved for local files",
+            "source"
+        )
+        {
+            Hint = "rename the source; `origin` is reserved for local files",
+            HintKey = "hint.origin-reserved",
+        };
+
     public static bool IsPathLike(string specification, string workingDirectory)
     {
         if (

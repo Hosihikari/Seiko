@@ -39,7 +39,7 @@ sei = [
     }
 
     [Fact]
-    public void WriteSources_RefusesInlineFieldsWithoutChangingTheFile()
+    public void WriteSources_AcceptsInlineFieldsWithoutLosingOtherFields()
     {
         using var fixture = new Fixture();
         var path = Path.Combine(fixture.Root, "seiko.conf");
@@ -51,21 +51,21 @@ sources = [{ id = "local", index = "source/index.json" }], rid = "win-x64"
 sei = []
 """
         );
-        var before = File.ReadAllText(path);
 
-        var error = Assert.Throws<SeikoException>(() =>
-            ConfigWriter.WriteSources(
-                fixture.Root,
-                [new SourceConfig { Id = "mirror", Index = "https://example.invalid/index.json" }]
-            )
+        ConfigWriter.WriteSources(
+            fixture.Root,
+            [new SourceConfig { Id = "mirror", Index = "https://example.invalid/index.json" }]
         );
 
-        Assert.Equal("config", error.Code);
-        Assert.Equal(before, File.ReadAllText(path));
+        var config = ConfigLoader.Load(fixture.Root);
+        Assert.Equal("win-x64", config.Rid);
+        var source = Assert.Single(config.Sources);
+        Assert.Equal("mirror", source.Id);
+        Assert.Equal("https://example.invalid/index.json", source.Index);
     }
 
     [Fact]
-    public void WriteRid_RefusesInlineFieldsWithoutChangingTheFile()
+    public void WriteRid_AcceptsInlineFieldsWithoutLosingSources()
     {
         using var fixture = new Fixture();
         var path = Path.Combine(fixture.Root, "seiko.conf");
@@ -77,18 +77,16 @@ sources = [{ id = "local", index = "source/index.json" }]
 rid = "win-x64", sei = []
 """
         );
-        var before = File.ReadAllText(path);
 
-        var error = Assert.Throws<SeikoException>(() =>
-            ConfigWriter.WriteRid(fixture.Root, "linux-x64")
-        );
+        ConfigWriter.WriteRid(fixture.Root, "linux-x64");
 
-        Assert.Equal("config", error.Code);
-        Assert.Equal(before, File.ReadAllText(path));
+        var config = ConfigLoader.Load(fixture.Root);
+        Assert.Equal("linux-x64", config.Rid);
+        Assert.Equal("local", Assert.Single(config.Sources).Id);
     }
 
     [Fact]
-    public void WriteRid_RefusesAnInlineRidWithoutChangingTheFile()
+    public void WriteRid_AcceptsAnInlineRid()
     {
         using var fixture = new Fixture();
         var path = Path.Combine(fixture.Root, "seiko.conf");
@@ -100,14 +98,249 @@ sources = [{ id = "local", index = "source/index.json" }], rid = "win-x64"
 sei = []
 """
         );
-        var before = File.ReadAllText(path);
 
-        var error = Assert.Throws<SeikoException>(() =>
-            ConfigWriter.WriteRid(fixture.Root, "linux-x64")
+        ConfigWriter.WriteRid(fixture.Root, "linux-x64");
+
+        var config = ConfigLoader.Load(fixture.Root);
+        Assert.Equal("linux-x64", config.Rid);
+        Assert.Equal("local", Assert.Single(config.Sources).Id);
+    }
+
+    [Fact]
+    public void WriteSources_PreservesCrLfAndUneditedText()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var original = string.Join(
+            "\r\n",
+            [
+                $"schemaVersion = {SeikoConfig.CurrentSchemaVersion}",
+                "meta = { url = ${base} }",
+                "base = hello",
+                "sources = [{ id = \"local\", index = \"source/index.json\" }]",
+                "rid = \"win-x64\"",
+                "sei = []",
+                "",
+            ]
+        );
+        File.WriteAllText(path, original);
+
+        ConfigWriter.WriteSources(
+            fixture.Root,
+            [new SourceConfig { Id = "mirror", Index = "https://example.invalid/index.json" }]
         );
 
-        Assert.Equal("config", error.Code);
-        Assert.Equal(before, File.ReadAllText(path));
+        var text = File.ReadAllText(path);
+        Assert.DoesNotContain("\r\r", text);
+        Assert.Contains("meta = { url = ${base} }\r\n", text);
+        Assert.Contains("base = hello\r\n", text);
+        Assert.Contains("rid = \"win-x64\"\r\n", text);
+        Assert.Equal("win-x64", ConfigLoader.Load(fixture.Root).Rid);
+    }
+
+    [Fact]
+    public void WriteRid_PreservesCrLfLineEndingsWhenAppending()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            string.Join(
+                "\r\n",
+                [
+                    "schemaVersion = 2",
+                    "sources = [{ id = \"local\", index = \"source/index.json\" }]",
+                    "sei = []",
+                    "",
+                ]
+            )
+        );
+
+        ConfigWriter.WriteRid(fixture.Root, "linux-x64");
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("rid = \"linux-x64\"\r\n", text);
+        Assert.DoesNotContain("\n", text.Replace("\r\n", "", StringComparison.Ordinal));
+        Assert.Equal("linux-x64", ConfigLoader.Load(fixture.Root).Rid);
+    }
+
+    [Fact]
+    public void WriteRid_PreservesMissingTrailingNewline()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            "schemaVersion = 2\nsources = [{ id = \"local\", index = \"source/index.json\" }]\nsei = []"
+        );
+
+        ConfigWriter.WriteRid(fixture.Root, "linux-x64");
+
+        var text = File.ReadAllText(path);
+        Assert.False(text.EndsWith('\n'));
+        Assert.Equal("linux-x64", ConfigLoader.Load(fixture.Root).Rid);
+    }
+
+    [Fact]
+    public void WriteRid_PreservesUtf8Bom()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        var text =
+            "schemaVersion = 2\nsources = [{ id = \"local\", index = \"source/index.json\" }]\nsei = []\n";
+        var utf8 = System.Text.Encoding.UTF8.GetBytes(text);
+        File.WriteAllBytes(path, [0xEF, 0xBB, 0xBF, .. utf8]);
+
+        ConfigWriter.WriteRid(fixture.Root, "linux-x64");
+
+        var bytes = File.ReadAllBytes(path);
+        Assert.True(bytes.Length >= 3);
+        Assert.Equal(0xEF, bytes[0]);
+        Assert.Equal(0xBB, bytes[1]);
+        Assert.Equal(0xBF, bytes[2]);
+        Assert.Equal("linux-x64", ConfigLoader.Load(fixture.Root).Rid);
+    }
+
+    [Fact]
+    public void WriteRid_PreservesSlashCommentAfterValue()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            "schemaVersion = 2\nsources = [{ id = \"local\", index = \"source/index.json\" }]\nrid=win//comment\nsei = []\n"
+        );
+
+        ConfigWriter.WriteRid(fixture.Root, "linux-x64");
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("//comment", text);
+        Assert.Equal("linux-x64", ConfigLoader.Load(fixture.Root).Rid);
+    }
+
+    [Fact]
+    public void WriteSources_PreservesCommentsAroundEntries()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = [
+              # before x
+              {
+                # id comment
+                id = "x" # after id
+                index = "http://127.0.0.1/a"
+              } # after x
+              # before end
+            ]
+            sei = []
+            """
+        );
+
+        ConfigWriter.WriteSources(
+            fixture.Root,
+            [
+                new SourceConfig { Id = "x", Index = "http://127.0.0.1/a" },
+                new SourceConfig { Id = "y", Index = "http://127.0.0.1/y" },
+            ]
+        );
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("# before x", text);
+        Assert.Contains("# id comment", text);
+        Assert.Contains("# after id", text);
+        Assert.Contains("# after x", text);
+        Assert.Contains("# before end", text);
+        Assert.Equal(["x", "y"], ConfigLoader.Load(fixture.Root).Sources.Select(s => s.Id));
+    }
+
+    [Fact]
+    public void WriteSpecs_AppendsInsideRootBracedObjectWithChangedLength()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(path, """{schemaVersion=2,sources=[{id=x,index=x}],sei=[]}""");
+
+        ConfigWriter.WriteSpecs(
+            fixture.Root,
+            "sei",
+            [new SeiSpec { Name = "hello", Version = "[1.0.0]" }]
+        );
+
+        var added = ConfigLoader.Load(fixture.Root);
+        var spec = Assert.Single(added.Sei);
+        Assert.Equal("hello", spec.Name);
+        Assert.Equal("[1.0.0]", spec.Version);
+        Assert.Empty(added.Origin);
+    }
+
+    [Fact]
+    public void WriteSpecs_ReplacesInsideRootBracedObjectWithShortenedLength()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            {
+              schemaVersion=2,
+              sources=[{id=x,index=x}],
+              sei=[{
+                name="old",
+                version="1.2.3",
+                note="abcdefghijklmnopqrstuvwxyz"
+              }]
+            }
+            """
+        );
+
+        ConfigWriter.WriteSpecs(
+            fixture.Root,
+            "sei",
+            [new SeiSpec { Name = "new", Version = "1.0.0" }]
+        );
+
+        var shortened = ConfigLoader.Load(fixture.Root);
+        var replaced = Assert.Single(shortened.Sei);
+        Assert.Equal("new", replaced.Name);
+        Assert.Equal("1.0.0", replaced.Version);
+        Assert.Empty(shortened.Origin);
+    }
+
+    [Fact]
+    public void WriteDeclarations_AcceptsEmptySelectorRidWrittenAsWildcard()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            path,
+            """
+            schemaVersion = 2
+            sources = [{ id = "local", index = "source/index.json" }]
+            sei = [{ name = "hello" }]
+            origin = [{ name = "hello", paths = ["hello.sei"], selectors = [{}] }]
+            """
+        );
+
+        ConfigWriter.WriteDeclarations(
+            fixture.Root,
+            "sei",
+            [new SeiSpec { Name = "hello" }],
+            [
+                new OriginSpec
+                {
+                    Name = "hello",
+                    Paths = ["hello.sei"],
+                    Selectors = [new OriginSelector()],
+                },
+            ]
+        );
+
+        var origin = Assert.Single(ConfigLoader.Load(fixture.Root).Origin);
+        Assert.Equal("*", Assert.Single(origin.Selectors).Rid);
     }
 
     [Fact]
