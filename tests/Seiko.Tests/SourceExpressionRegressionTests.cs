@@ -1676,4 +1676,109 @@ public sealed class SourceExpressionRegressionTests
         Assert.Equal(0xBB, bytes[1]);
         Assert.Equal(0xBF, bytes[2]);
     }
+
+    [Fact]
+    public void SourceAdd_RejectsAddingToIndirectWholeOptionalAliasExpression()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            alias = ${?later} { a = { id = x, index = x } }
+            sources = ${alias}
+            """
+        );
+        var before = File.ReadAllBytes(path);
+        var client = new SeikoClient();
+        Assert.Equal(["x"], client.ListSources(fixture.Root).Select(source => source.Id));
+
+        AssertRejectedAtomically(
+            fixture,
+            path,
+            before,
+            () => client.SourceAdd(fixture.Root, "prod", "http://127.0.0.1/y")
+        );
+
+        File.AppendAllText(
+            path,
+            """
+
+            later = {
+              prod = {
+                id = z
+                index = "http://127.0.0.1/z"
+                mirrors = ["https://127.0.0.1/m"]
+              }
+            }
+            """
+        );
+        var reloaded = client.ListSources(fixture.Root);
+        Assert.Equal(["x", "z"], reloaded.Select(source => source.Id));
+        Assert.Equal(
+            ["https://127.0.0.1/m"],
+            reloaded.Single(source => source.Id == "z").Mirrors
+        );
+    }
+
+    [Theory]
+    [InlineData("sources", "Sources")]
+    [InlineData("Sources", "sources")]
+    [InlineData("sources", "SOURCES")]
+    public void SourceAdd_RejectsLiteralObjectTargetWhenOtherContainerHasWholeOptional(
+        string literalContainer,
+        string expressionContainer
+    )
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            $$"""
+            schemaVersion = 2
+            {{literalContainer}} = { a = { id = x, index = x } }
+            {{expressionContainer}} = ${?later}
+            """
+        );
+        var before = File.ReadAllBytes(path);
+        var client = new SeikoClient();
+        Assert.Equal(["x"], client.ListSources(fixture.Root).Select(source => source.Id));
+
+        AssertRejectedAtomically(
+            fixture,
+            path,
+            before,
+            () => client.SourceAdd(fixture.Root, "prod", "http://127.0.0.1/y")
+        );
+
+        File.AppendAllText(
+            path,
+            "\nlater = { prod = { id = z, index = \"http://127.0.0.1/z\" } }\n"
+        );
+        Assert.Equal(["x", "z"], client.ListSources(fixture.Root).Select(source => source.Id));
+    }
+
+    [Fact]
+    public void SourceAdd_RejectsAddingToIndirectWholeOptionalArrayAliasExpression()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+            alias = [{ id = x, index = x }] ${?later}
+            sources = ${alias}
+            """
+        );
+        var before = File.ReadAllBytes(path);
+        var client = new SeikoClient();
+        Assert.Equal(["x"], client.ListSources(fixture.Root).Select(source => source.Id));
+
+        AssertRejectedAtomically(
+            fixture,
+            path,
+            before,
+            () => client.SourceAdd(fixture.Root, "prod", "http://127.0.0.1/y")
+        );
+    }
+
 }

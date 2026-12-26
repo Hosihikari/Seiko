@@ -1249,7 +1249,12 @@ public static class ConfigWriter
 
         if (objectShape)
         {
-            if (HoconSourceText.HasTopLevelOptionalSubstitution(expression))
+            if (
+                HoconSourceText.HasTopLevelOptionalSubstitution(
+                    expression,
+                    rawMap.Document
+                )
+            )
             {
                 throw UnsafeLayout(
                     "sources",
@@ -1658,12 +1663,12 @@ public static class ConfigWriter
             }
 
             if (
-                targetIndex >= 0
-                && declarations[targetIndex].IsExpression
+                additions.Count > 0
                 && declarations.Any(declaration =>
                     declaration.IsExpression
                     && HoconSourceText.HasTopLevelOptionalSubstitution(
-                        declaration.ExpressionText!
+                        declaration.ExpressionText!,
+                        rawMap.Document
                     )
                 )
             )

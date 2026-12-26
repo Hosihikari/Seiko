@@ -1174,7 +1174,10 @@ internal static class HoconSourceText
     public static bool IsPureOptionalSubstitution(string expression) =>
         IsOptionalSubstitutionRaw(expression);
 
-    public static bool HasTopLevelOptionalSubstitution(string expression)
+    public static bool HasTopLevelOptionalSubstitution(
+        string expression,
+        HoconDocument? sourceDocument = null
+    )
     {
         const string prefix = "sources = ";
         var synthetic = prefix + expression;
@@ -1185,20 +1188,179 @@ internal static class HoconSourceText
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException)
         {
-            return false;
+            // Unknown syntax cannot prove that a future optional contribution
+            // will stay below fixed keys, so treat it as unresolved.
+            return true;
         }
 
-        return document.Members.Count == 1
-            && HasTopLevelOptionalNode(document.Members[0].Value, synthetic);
+        if (document.Members.Count != 1)
+        {
+            return true;
+        }
+
+        return DependsOnTopLevelOptional(
+            document.Members[0].Value,
+            synthetic,
+            sourceDocument,
+            new HashSet<string>(StringComparer.Ordinal)
+        );
     }
 
-    private static bool HasTopLevelOptionalNode(HoconValueNode node, string text) =>
-        node switch
+    private static bool DependsOnTopLevelOptional(
+        HoconValueNode node,
+        string text,
+        HoconDocument? sourceDocument,
+        HashSet<string> active
+    )
+    {
+        switch (node)
         {
-            HoconScalarNode scalar => IsOptionalSubstitutionRaw(scalar.Raw(text)),
-            HoconConcatNode concat => concat.Parts.Any(part => HasTopLevelOptionalNode(part, text)),
-            _ => false,
-        };
+            case HoconConcatNode concat:
+                return concat.Parts.Any(part =>
+                    DependsOnTopLevelOptional(part, text, sourceDocument, active)
+                );
+            case HoconScalarNode scalar:
+                var raw = scalar.Raw(text).Trim();
+                if (IsOptionalSubstitutionRaw(raw))
+                {
+                    return true;
+                }
+
+                if (!TryResolveSimpleSubstitution(raw, out var segments))
+                {
+                    return false;
+                }
+
+                if (sourceDocument is null)
+                {
+                    return true;
+                }
+
+                var key = string.Join('\u001e', segments);
+                if (!active.Add(key))
+                {
+                    return true;
+                }
+
+                try
+                {
+                    var found = TryFindTopLevelOptionalDependency(
+                        sourceDocument,
+                        sourceDocument.Members,
+                        segments,
+                        0,
+                        active,
+                        out var dependsOnOptional
+                    );
+                    return !found || dependsOnOptional;
+                }
+                finally
+                {
+                    active.Remove(key);
+                }
+            case HoconObjectNode:
+                // Optional values nested under fixed object keys stay confined
+                // to those keys when a new top-level source key is appended.
+                return false;
+            case HoconArrayNode array:
+                return array.Items.Any(item =>
+                    DependsOnTopLevelOptional(
+                        item.Value,
+                        text,
+                        sourceDocument,
+                        active
+                    )
+                );
+            default:
+                return true;
+        }
+    }
+
+    private static bool TryFindTopLevelOptionalDependency(
+        HoconDocument sourceDocument,
+        IReadOnlyList<HoconMember> members,
+        IReadOnlyList<string> path,
+        int offset,
+        HashSet<string> active,
+        out bool dependsOnOptional
+    )
+    {
+        dependsOnOptional = false;
+        var found = false;
+        foreach (var member in members)
+        {
+            var segments = member.Key.Segments;
+            if (segments.Count == 0 || offset + segments.Count > path.Count)
+            {
+                continue;
+            }
+
+            var matches = true;
+            for (var i = 0; i < segments.Count; i++)
+            {
+                if (
+                    !string.Equals(
+                        segments[i],
+                        path[offset + i],
+                        StringComparison.Ordinal
+                    )
+                )
+                {
+                    matches = false;
+                    break;
+                }
+            }
+
+            if (!matches)
+            {
+                continue;
+            }
+
+            var nextOffset = offset + segments.Count;
+            if (nextOffset == path.Count)
+            {
+                found = true;
+                if (
+                    DependsOnTopLevelOptional(
+                        member.Value,
+                        sourceDocument.Text,
+                        sourceDocument,
+                        active
+                    )
+                )
+                {
+                    dependsOnOptional = true;
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (member.Value is HoconObjectNode obj)
+            {
+                if (
+                    TryFindTopLevelOptionalDependency(
+                        sourceDocument,
+                        obj.Members,
+                        path,
+                        nextOffset,
+                        active,
+                        out var nested
+                    )
+                )
+                {
+                    found = true;
+                    if (nested)
+                    {
+                        dependsOnOptional = true;
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return found;
+    }
 
     public static bool TryGetWholeSubstitution(string expression, out string rawSubstitution)
     {
@@ -1772,6 +1934,13 @@ internal static class HoconSourceText
             && TryResolveSimpleSubstitution(rootScalar.Raw(synthetic), out _)
         )
         {
+            if (HasTopLevelOptionalSubstitution(expression, sourceDocument))
+            {
+                reason =
+                    "cannot append sources to a whole source expression with optional dependencies safely";
+                return false;
+            }
+
             var appended = expression + " [" + string.Join(", ", itemTexts) + "]";
             if (!TryValidateExpression(appended, out reason))
             {
