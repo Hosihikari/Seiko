@@ -2059,7 +2059,13 @@ public static class Urls
         var originalPath = original[span.Start..span.End];
         // Only path characters can collide with markers; query/fragment bytes
         // are discarded and must not consume the marker pool.
-        var used = new HashSet<char>(originalPath);
+        var usedScalars = new HashSet<int>();
+        foreach (var rune in originalPath.EnumerateRunes())
+        {
+            usedScalars.Add(rune.Value);
+        }
+
+        var usedMarkers = new HashSet<string>(StringComparer.Ordinal);
         var markerByWhitespace = new Dictionary<char, string>();
         var encodings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var nextBmp = 0xE000;
@@ -2074,7 +2080,8 @@ public static class Urls
 
             var marker = NextWhitespaceMarker(
                 originalPath,
-                used,
+                usedScalars,
+                usedMarkers,
                 ref nextBmp,
                 ref nextAstral,
                 out var escape
@@ -2104,7 +2111,8 @@ public static class Urls
 
     private static string NextWhitespaceMarker(
         string originalPath,
-        HashSet<char> used,
+        HashSet<int> usedScalars,
+        HashSet<string> usedMarkers,
         ref int nextBmp,
         ref int nextAstral,
         out string escape
@@ -2113,12 +2121,15 @@ public static class Urls
         while (nextBmp <= 0xF8FF)
         {
             var candidate = (char)nextBmp++;
-            if (used.Contains(candidate))
+            var marker = candidate.ToString();
+            if (
+                usedScalars.Contains(candidate)
+                || usedMarkers.Contains(marker)
+            )
             {
                 continue;
             }
 
-            var marker = candidate.ToString();
             escape = Uri.EscapeDataString(marker);
             if (
                 originalPath.Contains(escape, StringComparison.OrdinalIgnoreCase)
@@ -2127,21 +2138,23 @@ public static class Urls
                 continue;
             }
 
-            used.Add(candidate);
+            usedMarkers.Add(marker);
             return marker;
         }
 
         while (nextAstral <= 0xFFFFD)
         {
-            var candidate = char.ConvertFromUtf32(nextAstral++);
-            var high = candidate[0];
-            var low = candidate[1];
-            if (used.Contains(high) || used.Contains(low))
+            var codePoint = nextAstral++;
+            var marker = char.ConvertFromUtf32(codePoint);
+            if (
+                usedScalars.Contains(codePoint)
+                || usedMarkers.Contains(marker)
+            )
             {
                 continue;
             }
 
-            escape = Uri.EscapeDataString(candidate);
+            escape = Uri.EscapeDataString(marker);
             if (
                 originalPath.Contains(escape, StringComparison.OrdinalIgnoreCase)
             )
@@ -2149,9 +2162,38 @@ public static class Urls
                 continue;
             }
 
-            used.Add(high);
-            used.Add(low);
-            return candidate;
+            usedMarkers.Add(marker);
+            return marker;
+        }
+
+        // The single-scalar private-use pools can be exhausted by a finite
+        // path; two-scalar markers keep whitespace boundaries markable
+        // without falling back to treating every path token as an address.
+        for (var first = 0xE000; first <= 0xF8FF; first++)
+        {
+            var firstChar = (char)first;
+            for (var second = 0xE000; second <= 0xF8FF; second++)
+            {
+                var marker = string.Concat(firstChar, (char)second);
+                if (
+                    usedMarkers.Contains(marker)
+                    || originalPath.Contains(marker, StringComparison.Ordinal)
+                )
+                {
+                    continue;
+                }
+
+                escape = Uri.EscapeDataString(marker);
+                if (
+                    originalPath.Contains(escape, StringComparison.OrdinalIgnoreCase)
+                )
+                {
+                    continue;
+                }
+
+                usedMarkers.Add(marker);
+                return marker;
+            }
         }
 
         throw new UriFormatException("no whitespace marker available");

@@ -1,3 +1,4 @@
+using System.Text;
 using Xunit;
 
 namespace Seiko.Tests;
@@ -1675,11 +1676,11 @@ public sealed class UrlRedactionTests
     }
 
     [Fact]
-    public void Redaction_ExhaustedPrivateUseQueryMarkersStillStripEmbeddedHttpUserInfo()
+    public void Redaction_ExhaustedPrivateUseQueryMarkersStillMaskEmbeddedHttpUserInfo()
     {
         var pad = string.Concat(Enumerable.Range(0xE000, 0x1900).Select(i => (char)i));
         var input = "https://127.0.0.1/a https://user:PASS@localhost/q?pad=" + pad;
-        const string expected = "https://127.0.0.1/a%20https://localhost/q";
+        const string expected = "https://127.0.0.1/a%20https://****:****@localhost/q";
 
         Assert.Equal(expected, Urls.RedactAddress(input));
         Assert.Equal(expected, Urls.RedactUrlAddress(input));
@@ -1696,9 +1697,85 @@ public sealed class UrlRedactionTests
         var structured = Urls.RedactUrlAddress(input);
 
         Assert.DoesNotContain("PASS", structured);
-        Assert.Contains("https://localhost/q", structured);
+        Assert.Contains("https://****:****@localhost/q", structured);
         Assert.DoesNotContain("PASS", Urls.RedactValue(input));
         Assert.DoesNotContain("PASS", Urls.RedactText(input));
+    }
+
+    [Fact]
+    public void Redaction_ExhaustedPrivateUseScalarsPreservePathDataAndDistinctAddresses()
+    {
+        var pad = new StringBuilder();
+        for (var value = 0xE000; value <= 0xF8FF; value++)
+        {
+            pad.Append((char)value);
+        }
+
+        for (var value = 0; value < 64; value++)
+        {
+            pad.Append(char.ConvertFromUtf32(0xF0000 + 1024 * value));
+        }
+
+        var path = pad.ToString();
+        const string baseUrl = "https://127.0.0.1/";
+        var cases = new (string Input, string Expected)[]
+        {
+            (
+                baseUrl + path + "/../lib@v1/index.json next",
+                baseUrl + "lib@v1/index.json%20next"
+            ),
+            (
+                baseUrl + path + "/../lib:12@v1.net/index.json next",
+                baseUrl + "lib:12@v1.net/index.json%20next"
+            ),
+            (
+                baseUrl + path + "/../x%20http://lib:12@v1.net/path next",
+                baseUrl + "x%20http://***:**@v1.net/path%20next"
+            ),
+            (
+                baseUrl + path + "/../lib@v1/index.json\tnext",
+                baseUrl + "lib@v1/index.json%09next"
+            ),
+        };
+
+        foreach (var (input, expected) in cases)
+        {
+            Assert.Equal(expected, Urls.RedactAddress(input));
+            Assert.Equal(expected, Urls.RedactUrlAddress(input));
+            Assert.Equal(expected, Urls.RedactValue(input));
+            Assert.Equal(expected, Urls.Redact(new Uri(input)));
+        }
+
+        Assert.NotEqual(
+            Urls.RedactAddress(baseUrl + path + "/../lib@v1/index.json next"),
+            Urls.RedactAddress(baseUrl + "v1/index.json next")
+        );
+        Assert.Equal(
+            baseUrl + "v1/index.json%20next",
+            Urls.RedactAddress(baseUrl + "v1/index.json next")
+        );
+    }
+
+    [Fact]
+    public void Redaction_FullyExhaustedPrivateUseScalarsStillPreservePathData()
+    {
+        var pad = new StringBuilder();
+        for (var value = 0xE000; value <= 0xF8FF; value++)
+        {
+            pad.Append((char)value);
+        }
+
+        for (var value = 0xF0000; value <= 0xFFFFD; value++)
+        {
+            pad.Append(char.ConvertFromUtf32(value));
+        }
+
+        var input = "https://127.0.0.1/" + pad + "/../lib@v1/index.json next";
+
+        var redacted = Urls.RedactAddress(input);
+
+        Assert.EndsWith("lib@v1/index.json%20next", redacted);
+        Assert.DoesNotContain("PASS", redacted);
     }
 
     [Fact]

@@ -8068,4 +8068,72 @@ public sealed class MirrorTests
             return Task.FromResult(_respond(request.RequestUri!));
         }
     }
+    [Fact]
+    public void SourceListAndStatus_ExhaustedPrivateUsePathMarkersPreserveLegalPathData()
+    {
+        var pad = new StringBuilder();
+        for (var value = 0xE000; value <= 0xF8FF; value++)
+        {
+            pad.Append((char)value);
+        }
+
+        for (var value = 0; value < 64; value++)
+        {
+            pad.Append(char.ConvertFromUtf32(0xF0000 + 1024 * value));
+        }
+
+        var path = pad.ToString();
+        var cases = new (string Input, string Expected)[]
+        {
+            (
+                "https://127.0.0.1/" + path + "/../lib@v1/index.json next",
+                "https://127.0.0.1/lib@v1/index.json%20next"
+            ),
+            (
+                "https://127.0.0.1/" + path + "/../lib:12@v1.net/index.json next",
+                "https://127.0.0.1/lib:12@v1.net/index.json%20next"
+            ),
+            (
+                "https://127.0.0.1/" + path + "/../x%20http://lib:12@v1.net/path next",
+                "https://127.0.0.1/x%20http://***:**@v1.net/path%20next"
+            ),
+        };
+
+        foreach (var (input, expected) in cases)
+        {
+            using var fixture = new Fixture();
+            WriteSourcesConfig(fixture, [SourceBlock("src", input)]);
+            var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+            var cliList = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+            Assert.Equal(0, cliList.ExitCode);
+            Assert.Equal(
+                expected,
+                JsonNode.Parse(cliList.Stdout)!["data"]![0]!["index"]!.GetValue<string>()
+            );
+            var cliStatus = Cli.Run(
+                ["source", "status", "--root", fixture.Root, "--offline", "--json"],
+                env
+            );
+            Assert.Equal(
+                expected,
+                JsonNode.Parse(cliStatus.Stdout)!["data"]![0]!["locations"]![0]![
+                    "url"
+                ]!.GetValue<string>()
+            );
+            var server = new Seiko.McpServer.SeikoMcpServer(
+                fixture.Root,
+                allowMutations: false,
+                defaultStore: fixture.StoreDirectory
+            );
+            var mcpList = CallTool(
+                server,
+                "source_list",
+                new JsonObject { ["root"] = fixture.Root }
+            );
+            var mcpItem = JsonNode.Parse(ToolText(mcpList))!.AsArray().Single()!;
+            Assert.Equal(expected, mcpItem["index"]!.GetValue<string>());
+        }
+    }
+
 }
