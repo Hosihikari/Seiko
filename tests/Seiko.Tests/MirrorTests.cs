@@ -8293,7 +8293,17 @@ public sealed class MirrorTests
     [InlineData("failed (SECRET@account)", false)]
     [InlineData("done SECRET@x/a", false)]
     [InlineData("error SECRET@", false)]
+    [InlineData("done @KEY=SECRET", false)]
+    [InlineData("done @alice:PASS", false)]
+    [InlineData("done @alice/SECRET", false)]
+    [InlineData("done @SECRET", false)]
     [InlineData("failed @alice", true)]
+    [InlineData("done pkg@v1.2", true)]
+    [InlineData("done USER@EXAMPLE.NET", true)]
+    [InlineData("done alice@localhost", true)]
+    [InlineData("done host:1234", true)]
+    [InlineData("done SeCrEt@foo.bar", true)]
+    [InlineData("done SECRET@foo.bar", true)]
     public void Mcp_AuditValidatesStructuredSuffixWordsInSourceRemove(string tail, bool preserved)
     {
         var suffix = preserved ? " " + tail : "";
@@ -8312,6 +8322,14 @@ public sealed class MirrorTests
             Assert.DoesNotContain("account", auditText);
             Assert.DoesNotContain("KEY=", auditText);
             Assert.DoesNotContain("x=abc", auditText);
+            if (!expected.Contains("PASS", StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain("PASS", auditText);
+            }
+            if (!expected.Contains("SECRET", StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain("SECRET", auditText);
+            }
         }
     }
 

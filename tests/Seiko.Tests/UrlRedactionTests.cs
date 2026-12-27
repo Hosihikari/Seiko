@@ -2051,6 +2051,42 @@ public sealed class UrlRedactionTests
 
 
 
+    [Theory]
+    [InlineData("done @KEY=SECRET")]
+    [InlineData("done @alice:PASS")]
+    [InlineData("done @alice/SECRET")]
+    [InlineData("done @SECRET")]
+    [InlineData("done @a@SECRET")]
+    [InlineData("done @")]
+    public void RedactText_QueryAndFragmentTailHideInvalidStructuredSuffixSecrets(string tail)
+    {
+        foreach (var marker in new[] { "?x=abc ", "#x=abc " })
+        {
+            var input = "error https://127.0.0.1/a" + marker + tail;
+            const string expected = "error https://127.0.0.1/a";
+            Assert.Equal(expected, Urls.RedactText(input));
+            Assert.Equal(expected, Urls.RedactValue(input));
+        }
+    }
+
+    [Theory]
+    [InlineData("failed @alice")]
+    [InlineData("done pkg@v1.2")]
+    [InlineData("done USER@EXAMPLE.NET")]
+    [InlineData("done alice@localhost")]
+    [InlineData("done host:1234")]
+    [InlineData("done SeCrEt@foo.bar")]
+    [InlineData("done SECRET@foo.bar")]
+    public void RedactText_QueryAndFragmentTailPreserveWellFormedStructuredSuffixes(string tail)
+    {
+        foreach (var marker in new[] { "?x=abc ", "#x=abc " })
+        {
+            var input = "error https://127.0.0.1/a" + marker + tail;
+            var expected = "error https://127.0.0.1/a " + tail;
+            Assert.Equal(expected, Urls.RedactText(input));
+            Assert.Equal(expected, Urls.RedactValue(input));
+        }
+    }
 
 
 

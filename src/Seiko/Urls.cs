@@ -1218,7 +1218,8 @@ public static class Urls
         var end = word.Length;
         while (
             end > lead
-            && word[end - 1] is ')' or ']' or '}' or '\'' or '"' or ',' or ';' or '!' or '?' or '.'
+            && word[end - 1]
+                is ')' or ']' or '}' or '\'' or '"' or ',' or ';' or '!' or '?' or '.' or ':'
         )
         {
             end--;
@@ -1231,62 +1232,272 @@ public static class Urls
 
         var core = word[lead..end];
         var at = core.IndexOf('@');
-        if (at < 0 || core.IndexOf('@', at + 1) >= 0)
+        if (at < 0)
+        {
+            return IsPortShapedDiagnosticSuffix(core);
+        }
+
+        if (core.IndexOf('@', at + 1) >= 0)
         {
             return false;
         }
 
         var left = core[..at];
         var right = core[(at + 1)..];
-        if (right.Length == 0)
-        {
-            return false;
-        }
-
-        // Mentions (`@alice`, `@team/pkg`) carry no local part.
-        if (left.Length == 0)
-        {
-            return true;
-        }
-
         if (
-            left.ContainsAny('=', '?', '#')
+            right.Length == 0
+            || left.ContainsAny('=', '?', '#')
             || right.ContainsAny('=', '?', '#')
         )
         {
             return false;
         }
 
+        if (left.Length == 0)
+        {
+            return IsMentionDiagnosticSuffix(right);
+        }
+
         // Credential-shaped addresses are redacted by the prose pass; they
         // are recognized here so their diagnostic tail is not swallowed.
-        if (left.Contains(':', StringComparison.Ordinal))
+        if (left.Contains(':'))
         {
             return true;
         }
 
+        if (!IsEmailLocalPart(left))
+        {
+            return false;
+        }
+
         var slash = right.IndexOfAny(['/', '\\']);
-        var host = slash < 0 ? right : right[..slash];
-        if (host.Length == 0 || host.IndexOf('.') < 0)
+        var authority = slash < 0 ? right : right[..slash];
+        if (!TrySplitHostAndPort(authority, out var host, out var port))
         {
             return false;
         }
 
-        // All-uppercase tokens without a password are ambiguous synthetic
-        // markers; ordinary package versions and email local parts keep a
-        // lowercase letter.
-        if (!host.Any(char.IsAsciiLetterLower) && !host.Any(char.IsAsciiDigit))
+        if (port is not null && !IsAllAsciiDigits(port))
         {
             return false;
         }
 
-        if (!left.Any(char.IsAsciiLetterLower))
+        if (host.Length == 0)
         {
             return false;
         }
 
-        var versionLike = host.Any(char.IsAsciiDigit);
-        var emailLike = host.Any(char.IsAsciiLetter);
-        return versionLike || emailLike;
+        if (host.IndexOf('.') >= 0)
+        {
+            return IsDottedHostSyntax(host);
+        }
+
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // A single-label host is only email-like with an ordinary lowercase
+        // local part; all-uppercase or mixed synthetic markers stay hidden.
+        return IsLowercaseLocalPart(left);
+    }
+
+    private static bool IsMentionDiagnosticSuffix(string right)
+    {
+        if (right.ContainsAny(':', '@'))
+        {
+            return false;
+        }
+
+        var segments = right.Split('/');
+        if (segments.Length == 0 || segments.Length > 2)
+        {
+            return false;
+        }
+
+        foreach (var segment in segments)
+        {
+            if (segment.Length == 0)
+            {
+                return false;
+            }
+
+            var hasLowercase = false;
+            var allDigits = true;
+            foreach (var current in segment)
+            {
+                if (!char.IsAsciiLetterOrDigit(current) && current is not ('-' or '_' or '.'))
+                {
+                    return false;
+                }
+
+                hasLowercase |= char.IsAsciiLetterLower(current);
+                allDigits &= char.IsAsciiDigit(current);
+            }
+
+            if (!hasLowercase && !allDigits)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsEmailLocalPart(string left)
+    {
+        if (left.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var current in left)
+        {
+            if (
+                !char.IsAsciiLetterOrDigit(current)
+                && current is not ('.' or '_' or '%' or '+' or '-')
+            )
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsLowercaseLocalPart(string left)
+    {
+        if (left.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var current in left)
+        {
+            if (
+                current is not ('.' or '_' or '%' or '+' or '-')
+                && !char.IsAsciiLetterLower(current)
+                && !char.IsAsciiDigit(current)
+            )
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsDottedHostSyntax(string host)
+    {
+        if (host.Length == 0 || host[0] == '.' || host[^1] == '.')
+        {
+            return false;
+        }
+
+        foreach (var current in host)
+        {
+            if (
+                !char.IsAsciiLetterOrDigit(current)
+                && current is not ('.' or '-' or '_')
+            )
+            {
+                return false;
+            }
+        }
+
+        return host.Any(char.IsAsciiLetterOrDigit);
+    }
+
+    private static bool TrySplitHostAndPort(
+        string authority,
+        out string host,
+        out string? port
+    )
+    {
+        host = authority;
+        port = null;
+        if (authority.Length == 0)
+        {
+            return false;
+        }
+
+        if (authority[0] == '[')
+        {
+            var close = authority.IndexOf(']');
+            if (close <= 1)
+            {
+                return false;
+            }
+
+            host = authority[..(close + 1)];
+            var rest = authority[(close + 1)..];
+            if (rest.Length == 0)
+            {
+                return true;
+            }
+
+            if (rest[0] != ':')
+            {
+                return false;
+            }
+
+            port = rest[1..];
+            return port.Length > 0;
+        }
+
+        var colon = authority.IndexOf(':');
+        if (colon < 0)
+        {
+            return true;
+        }
+
+        if (colon == 0 || colon != authority.LastIndexOf(':'))
+        {
+            return false;
+        }
+
+        host = authority[..colon];
+        port = authority[(colon + 1)..];
+        return port.Length > 0;
+    }
+
+    private static bool IsPortShapedDiagnosticSuffix(string core)
+    {
+        if (
+            core.Length < 3
+            || core.IndexOfAny(['=', '?', '#', '/', '\\', '@']) >= 0
+        )
+        {
+            return false;
+        }
+
+        if (!TrySplitHostAndPort(core, out var host, out var port) || port is null)
+        {
+            return false;
+        }
+
+        if (!IsAllAsciiDigits(port) || host.Length == 0)
+        {
+            return false;
+        }
+
+        if (host[0] == '[')
+        {
+            return host.IndexOf(']') > 0;
+        }
+
+        foreach (var current in host)
+        {
+            if (
+                !char.IsAsciiLetterOrDigit(current)
+                && current is not ('.' or '-' or '_')
+            )
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool IsSingleDiagnosticWord(string word)
