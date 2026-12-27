@@ -1978,6 +1978,25 @@ public sealed class UrlRedactionTests
         Assert.DoesNotContain("SECRET", expected);
     }
 
+    [Fact]
+    public void Redaction_RepeatedSeparatorsInDriveRelativePathStayLinear()
+    {
+        var input =
+            "C:docs/a@v1"
+            + string.Concat(Enumerable.Repeat(",item", 16000))
+            + "/index.json";
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = Urls.RedactAddress(input);
+
+        watch.Stop();
+        Assert.Equal(input, result);
+        Assert.True(
+            watch.Elapsed < TimeSpan.FromMilliseconds(500),
+            $"elapsed {watch.Elapsed.TotalMilliseconds:F1} ms"
+        );
+    }
+
     [Theory]
     [InlineData("https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r")]
     [InlineData("https://127.0.0.1/p v/r", "https://127.0.0.1/p%20v/r")]

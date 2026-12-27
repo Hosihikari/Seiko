@@ -99,6 +99,7 @@ public static class Urls
 
     private static int FindIndependentAddressStart(string text, int leading, int trailing)
     {
+        var token = new AddressTokenScan();
         for (var index = leading + 1; index < trailing; index++)
         {
             if (
@@ -126,19 +127,178 @@ public static class Urls
                 return index;
             }
 
-            var tokenEnd = index;
-            while (tokenEnd < trailing && !char.IsWhiteSpace(text[tokenEnd]))
+            if (index >= token.TokenEnd)
             {
-                tokenEnd++;
+                token.Prepare(text, index, trailing);
             }
 
-            if (IsEmbeddedAddressToken(text, index, tokenEnd))
+            if (token.IsEmbeddedAddressToken(text, index))
             {
                 return index;
             }
         }
 
         return -1;
+    }
+
+    // Scans each whitespace-delimited token once while still answering every
+    // boundary candidate inside it in constant time. The previous shape
+    // rescanned the suffix from every comma or separator, making long
+    // separator-heavy drive-relative values quadratic.
+    private struct AddressTokenScan
+    {
+        private int _tokenEnd;
+        private int _trimEnd;
+        private int _lastAt;
+        private int _lead;
+        private bool _leadValid;
+        private int _firstAt;
+        private bool _firstAtValid;
+        private bool _firstAtExhausted;
+        private int _colon;
+        private bool _colonValid;
+
+        public readonly int TokenEnd => _tokenEnd;
+
+        public void Prepare(string text, int start, int trailing)
+        {
+            _tokenEnd = start;
+            while (_tokenEnd < trailing && !char.IsWhiteSpace(text[_tokenEnd]))
+            {
+                _tokenEnd++;
+            }
+
+            _trimEnd = _tokenEnd;
+            while (_trimEnd > start && text[_trimEnd - 1] is ')' or ']' or '}' or '\'' or '"' or ',' or ';')
+            {
+                _trimEnd--;
+            }
+
+            _lastAt = -1;
+            for (var index = _trimEnd - 1; index >= start; index--)
+            {
+                if (text[index] == '@')
+                {
+                    _lastAt = index;
+                    break;
+                }
+            }
+
+            _leadValid = false;
+            _firstAtValid = false;
+            _firstAtExhausted = false;
+            _colonValid = false;
+        }
+
+        public bool IsEmbeddedAddressToken(string text, int start)
+        {
+            var lead = FindLead(text, start);
+            if (lead < _tokenEnd && IsHttpMarkerAt(text, lead))
+            {
+                return true;
+            }
+
+            if (_trimEnd <= lead)
+            {
+                return false;
+            }
+
+            if (
+                lead + 1 < _trimEnd
+                && (
+                    (text[lead] == '/' && text[lead + 1] == '/')
+                    || (text[lead] == '\\' && text[lead + 1] == '\\')
+                )
+                && _lastAt >= lead
+            )
+            {
+                return true;
+            }
+
+            var at = FindFirstAt(text, lead);
+            if (at <= lead || at >= _trimEnd)
+            {
+                return false;
+            }
+
+            var colon = FindFirstColonAfter(text, lead);
+            return colon > lead && colon < at;
+        }
+
+        private int FindLead(string text, int start)
+        {
+            if (!_leadValid || start > _lead)
+            {
+                _lead = start;
+                while (_lead < _tokenEnd && IsAddressWrapper(text[_lead]))
+                {
+                    _lead++;
+                }
+
+                _leadValid = true;
+            }
+
+            return _lead;
+        }
+
+        private int FindFirstAt(string text, int lead)
+        {
+            if (_firstAtExhausted)
+            {
+                return -1;
+            }
+
+            if (!_firstAtValid || lead > _firstAt)
+            {
+                var from = _firstAtValid ? Math.Max(lead, _firstAt + 1) : lead;
+                _firstAt = -1;
+                for (var index = from; index < _trimEnd; index++)
+                {
+                    if (text[index] == '@')
+                    {
+                        _firstAt = index;
+                        break;
+                    }
+                }
+
+                _firstAtValid = true;
+                _firstAtExhausted = _firstAt < 0;
+            }
+
+            return _firstAt;
+        }
+
+        private int FindFirstColonAfter(string text, int lead)
+        {
+            if (_colonValid && _colon > lead)
+            {
+                return _colon;
+            }
+
+            if (_colonValid && _colon < 0)
+            {
+                return -1;
+            }
+
+            var from = lead + 1;
+            if (_colonValid && _colon + 1 > from)
+            {
+                from = _colon + 1;
+            }
+
+            _colon = -1;
+            for (var index = from; index < _trimEnd; index++)
+            {
+                if (text[index] == ':')
+                {
+                    _colon = index;
+                    break;
+                }
+            }
+
+            _colonValid = true;
+            return _colon;
+        }
     }
 
     private static bool IsAddressStartBoundary(char value) =>
@@ -159,53 +319,6 @@ public static class Urls
 
         return end > start
             && text.AsSpan(start, end - start).Contains('@');
-    }
-
-    private static bool IsEmbeddedAddressToken(string text, int start, int end)
-    {
-        if (TokenStartsHttp(text, start, end))
-        {
-            return true;
-        }
-
-        var lead = start;
-        while (lead < end && IsAddressWrapper(text[lead]))
-        {
-            lead++;
-        }
-
-        var trail = end;
-        while (
-            trail > lead
-            && text[trail - 1] is ')' or ']' or '}' or '\'' or '"' or ',' or ';'
-        )
-        {
-            trail--;
-        }
-
-        if (trail <= lead)
-        {
-            return false;
-        }
-
-        var core = text.AsSpan(lead, trail - lead);
-        if (
-            (core.StartsWith("//", StringComparison.Ordinal)
-                || core.StartsWith("\\\\", StringComparison.Ordinal))
-            && core.Contains('@')
-        )
-        {
-            return true;
-        }
-
-        var at = core.IndexOf('@');
-        if (at <= 0)
-        {
-            return false;
-        }
-
-        var colon = core[..at].IndexOf(':');
-        return colon > 0;
     }
 
     private static string RedactFreeText(string text)
