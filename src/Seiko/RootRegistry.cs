@@ -16,8 +16,9 @@ internal static class RootRegistry
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new SeikoException(
-                $"could not register install root for cache cleanup: {ex.Message}",
+            throw SeikoException.FromParts(
+                $"could not register install root for cache cleanup: {SeikoException.RawMessageOf(ex)}",
+                $"could not register install root for cache cleanup: {SeikoException.DisplayMessage(ex)}",
                 "io",
                 ex
             );
@@ -41,11 +42,15 @@ internal static class RootRegistry
 
         if (registryLock is null)
         {
-            var message =
-                $"could not register install root for cache cleanup: {lastError?.Message}";
-            throw lastError is null
-                ? new SeikoException(message, "io")
-                : new SeikoException(message, "io", lastError);
+            var rawDetail = lastError is null ? string.Empty : SeikoException.RawMessageOf(lastError);
+            var displayDetail =
+                lastError is null ? string.Empty : SeikoException.DisplayMessage(lastError);
+            throw SeikoException.FromParts(
+                $"could not register install root for cache cleanup: {rawDetail}",
+                $"could not register install root for cache cleanup: {displayDetail}",
+                "io",
+                lastError
+            );
         }
 
         using (registryLock)

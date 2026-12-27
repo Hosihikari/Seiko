@@ -1733,9 +1733,13 @@ public sealed class Resolver
             // evidence; it is raised beside the ambiguity.
             if (_probeError is not null)
             {
-                throw new SeikoException(
+                var rawDetail = SeikoException.RawMessageOf(_probeError);
+                var displayDetail = SeikoException.DisplayMessage(_probeError);
+                throw SeikoException.FromParts(
                     $"ambiguous artifact for {resolved.Name} {resolved.Version}: {tied} candidates match at specificity {top}; "
-                        + $"also: {_probeError.Message}",
+                        + $"also: {rawDetail}",
+                    $"ambiguous artifact for {resolved.Name} {resolved.Version}: {tied} candidates match at specificity {top}; "
+                        + $"also: {displayDetail}",
                     "resolve",
                     _probeError
                 );

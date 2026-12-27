@@ -205,8 +205,9 @@ internal sealed class DeploymentTransaction
         }
         catch (IOException ex) when (IsCrossDevice(ex))
         {
-            throw new SeikoException(
-                $"cannot purge {normalized}: config/data and the install root are on different volumes ({ex.Message})",
+            throw SeikoException.FromParts(
+                $"cannot purge {normalized}: config/data and the install root are on different volumes ({SeikoException.RawMessageOf(ex)})",
+                $"cannot purge {normalized}: config/data and the install root are on different volumes ({SeikoException.DisplayMessage(ex)})",
                 "io",
                 ex
             );
@@ -261,8 +262,14 @@ internal sealed class DeploymentTransaction
         }
         catch (Exception rollback)
         {
-            throw new SeikoException(
-                $"deployment failed ({original.Message}) and rollback also failed ({rollback.Message}); "
+            var originalRaw = SeikoException.RawMessageOf(original);
+            var originalDisplay = SeikoException.DisplayMessage(original);
+            var rollbackRaw = SeikoException.RawMessageOf(rollback);
+            var rollbackDisplay = SeikoException.DisplayMessage(rollback);
+            throw SeikoException.FromParts(
+                $"deployment failed ({originalRaw}) and rollback also failed ({rollbackRaw}); "
+                    + "the transaction journal is kept for the next sync",
+                $"deployment failed ({originalDisplay}) and rollback also failed ({rollbackDisplay}); "
                     + "the transaction journal is kept for the next sync",
                 "deploy",
                 rollback

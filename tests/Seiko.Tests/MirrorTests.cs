@@ -5024,6 +5024,115 @@ public sealed class MirrorTests
         Assert.Contains("/p%20q:*ca978112ca1bbdca@v/r", requested);
     }
 
+    [Fact]
+    public void ResolverAmbiguityWithProbeFailure_DisplaysEachHTTPAddressOnce()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        const string prefix = "/p%20q:a@v/r/";
+        var index = server.BaseUrl + "p%20q:a@v/r/index.json";
+        server.AddPathPrefix(prefix);
+        var forbidden = prefix + "sei/bad.json";
+        server.OverrideStatus(forbidden, 403, "Forbidden");
+        fixture.AddSei(
+            "ok",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["ok.txt"] = "ok" } }],
+            }
+        );
+        fixture.AddSei(
+            "bad",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["bad.txt"] = "bad" } }],
+            }
+        );
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Prerequisites = [new DepFixture("ok", "*")],
+                        Files = { ["a.txt"] = "one" },
+                    },
+                    new ArtifactFixture
+                    {
+                        Prerequisites = [new DepFixture("ok", "*")],
+                        Files = { ["b.txt"] = "two" },
+                    },
+                    new ArtifactFixture
+                    {
+                        Dependencies = [new DepFixture("bad", "*")],
+                        Files = { ["c.txt"] = "three" },
+                    },
+                ],
+            }
+        );
+        var displayOnce =
+            server.BaseUrl + "p%20q:*ca978112ca1bbdca@v/r/sei/bad.json";
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var mcp = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            defaultStore: fixture.StoreDirectory,
+            auditLog: audit
+        );
+
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("first", index)],
+            new SpecFixture("bad", "[1.0.0]")
+        );
+        var directCli = Cli.Run(["sync", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(1, directCli.ExitCode);
+        var directMessage = JsonNode.Parse(directCli.Stdout)!["error"]!["message"]!
+            .GetValue<string>();
+        Assert.Contains($"HTTP 403 for {displayOnce}", directMessage);
+        Assert.DoesNotContain("402b142b26d3a984", directMessage);
+
+        var directMcp = CallTool(mcp, "sync", new JsonObject { ["root"] = fixture.Root });
+        Assert.True(directMcp["isError"]!.GetValue<bool>());
+        Assert.Equal(directMessage, ToolText(directMcp));
+        var directAudit = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(directMessage, directAudit["result"]!.GetValue<string>());
+
+        WriteSourcesConfig(
+            fixture,
+            [SourceBlock("first", index)],
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("ok", "[1.0.0]")
+        );
+        var cli = Cli.Run(["sync", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(1, cli.ExitCode);
+        var message = JsonNode.Parse(cli.Stdout)!["error"]!["message"]!.GetValue<string>();
+        Assert.Contains("ambiguous artifact for a 1.0.0", message);
+        Assert.Contains("2 candidates match at specificity 1", message);
+        Assert.Contains("also: source 'first': HTTP 403 for", message);
+        Assert.Contains($"HTTP 403 for {displayOnce}", message);
+        Assert.DoesNotContain("402b142b26d3a984", message);
+
+        var mcpSync = CallTool(mcp, "sync", new JsonObject { ["root"] = fixture.Root });
+        Assert.True(mcpSync["isError"]!.GetValue<bool>());
+        Assert.Equal(message, ToolText(mcpSync));
+        var auditEntry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(message, auditEntry["result"]!.GetValue<string>());
+
+        var requested = server.Requests
+            .Where(request => request.Method == "GET")
+            .Select(request => request.Path)
+            .ToList();
+        Assert.Contains(forbidden, requested);
+        Assert.All(requested, path => Assert.Contains("q:a@v", path));
+    }
+
     public static IEnumerable<object[]> SingleLetterCredentialAddressFieldCases()
     {
         var cases = new (string Tail, string ExpectedTail)[]

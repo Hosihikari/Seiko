@@ -14,6 +14,10 @@ internal sealed class TestHttpServer : IDisposable
     private readonly List<string?> _authorizations = [];
     private readonly List<string?> _userAgents = [];
     private readonly List<(string Method, string Path)> _requests = [];
+    private readonly List<string> _pathPrefixes = [];
+    private readonly Dictionary<string, (int Status, string Reason)> _statusOverrides = new(
+        StringComparer.Ordinal
+    );
 
     public TestHttpServer(string root)
     {
@@ -66,6 +70,26 @@ internal sealed class TestHttpServer : IDisposable
             {
                 return _authorizations.ToList();
             }
+        }
+    }
+
+    // Serves the same files under one or more URL path prefixes, so a test
+    // can configure a source whose index URL carries an arbitrary path shape
+    // without mirroring that shape in the temporary filesystem.
+    public void AddPathPrefix(string prefix)
+    {
+        lock (_pathPrefixes)
+        {
+            _pathPrefixes.Add(prefix);
+        }
+    }
+
+    // Answers a request path with a non-404 status, independent of files.
+    public void OverrideStatus(string path, int status, string reason)
+    {
+        lock (_statusOverrides)
+        {
+            _statusOverrides[path] = (status, reason);
         }
     }
 
@@ -153,7 +177,35 @@ internal sealed class TestHttpServer : IDisposable
                 _requests.Add((method, path));
             }
 
-            var relative = Uri.UnescapeDataString(path.TrimStart('/'))
+            (int Status, string Reason)? statusOverride;
+            lock (_statusOverrides)
+            {
+                statusOverride = _statusOverrides.TryGetValue(path, out var value)
+                    ? value
+                    : null;
+            }
+
+            if (statusOverride is { } overridden)
+            {
+                await WriteResponseAsync(
+                    stream,
+                    $"{overridden.Status} {overridden.Reason}",
+                    [],
+                    null
+                );
+                return;
+            }
+
+            string relative;
+            lock (_pathPrefixes)
+            {
+                var prefix = _pathPrefixes.FirstOrDefault(candidate =>
+                    path.StartsWith(candidate, StringComparison.Ordinal)
+                );
+                relative = prefix is null ? path : path[prefix.Length..];
+            }
+
+            relative = Uri.UnescapeDataString(relative.TrimStart('/'))
                 .Replace('/', Path.DirectorySeparatorChar);
             var file = Path.GetFullPath(Path.Combine(_root, relative));
             if (

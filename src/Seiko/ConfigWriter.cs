@@ -735,8 +735,9 @@ public static class ConfigWriter
         }
         catch (Exception ex)
         {
-            throw new SeikoException(
-                $"cannot safely edit {editNames[0]} in seiko.conf ({ex.Message})",
+            throw SeikoException.FromParts(
+                $"cannot safely edit {editNames[0]} in seiko.conf ({SeikoException.RawMessageOf(ex)})",
+                $"cannot safely edit {editNames[0]} in seiko.conf ({SeikoException.DisplayMessage(ex)})",
                 "config",
                 ex
             );

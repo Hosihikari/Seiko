@@ -1557,8 +1557,9 @@ public sealed class SeikoClient
             }
             catch (Exception restore)
             {
-                throw new SeikoException(
-                    $"failed to restore the environment after a failed change: {restore.Message}",
+                throw SeikoException.FromParts(
+                    $"failed to restore the environment after a failed change: {SeikoException.RawMessageOf(restore)}",
+                    $"failed to restore the environment after a failed change: {SeikoException.DisplayMessage(restore)}",
                     "config",
                     ex
                 );
