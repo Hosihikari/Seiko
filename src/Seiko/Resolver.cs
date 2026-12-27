@@ -499,8 +499,10 @@ public sealed class Resolver
                 var skipped = SkippedWarnings();
                 if (skipped.Count > 0)
                 {
-                    throw new SeikoException(
-                        $"{failure.Message} ({string.Join("; ", skipped)})",
+                    var warnings = string.Join("; ", skipped);
+                    throw SeikoException.FromParts(
+                        $"{SeikoException.RawMessageOf(failure)} ({warnings})",
+                        $"{SeikoException.DisplayMessage(failure)} ({warnings})",
                         failure.Code ?? "resolve"
                     );
                 }

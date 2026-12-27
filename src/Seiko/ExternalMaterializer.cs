@@ -477,35 +477,32 @@ internal static class ExternalMaterializer
     {
         // Errors may be persisted or handed to MCP callers; the label is a
         // signed URL and must not leak its query (ADR-0024).
-        label = Urls.Redact(new Uri(label));
+        var displayLabel = Urls.Redact(new Uri(label));
         var length = new FileInfo(path).Length;
         if (length > maxBytes)
         {
-            throw new SeikoException(
+            throw SeikoException.FromParts(
                 $"{name}: external payload '{label}' is {length} bytes; the limit is {maxBytes}",
+                $"{name}: external payload '{displayLabel}' is {length} bytes; the limit is {maxBytes}",
                 "checksum"
-            )
-            {
-                MessageRedacted = true,
-            };
+            );
         }
 
         if (size > 0 && length != size)
         {
-            throw new SeikoException(
+            throw SeikoException.FromParts(
                 $"{name}: external size mismatch for {label}: expected {size}, got {length}",
+                $"{name}: external size mismatch for {displayLabel}: expected {size}, got {length}",
                 "checksum"
-            )
-            {
-                MessageRedacted = true,
-            };
+            );
         }
 
         var actual = Hashing.Sha256File(path);
         if (!string.Equals(actual, sha256.ToLowerInvariant(), StringComparison.Ordinal))
         {
-            throw new SeikoException(
+            throw SeikoException.FromParts(
                 $"{name}: external checksum mismatch for {label}: expected {sha256}, got {actual}",
+                $"{name}: external checksum mismatch for {displayLabel}: expected {sha256}, got {actual}",
                 "checksum"
             );
         }

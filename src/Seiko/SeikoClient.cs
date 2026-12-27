@@ -2268,15 +2268,13 @@ public sealed class SeikoClient
             var indexPath = LocalSource.ResolvePath(index, root);
             if (!File.Exists(indexPath))
             {
-                throw new SeikoException(
+                throw SeikoException.FromParts(
+                    $"source '{id}': index not found: {index}",
                     $"source '{id}': index not found: {LocalSource.DisplayPath(index, indexPath)}",
-                    "source"
-                )
-                {
-                    Hint = "pass the index file or the directory that holds it",
-                    HintKey = "hint.source-path",
-                    MessageRedacted = true,
-                };
+                    "source",
+                    hint: "pass the index file or the directory that holds it",
+                    hintKey: "hint.source-path"
+                );
             }
         }
 

@@ -59,13 +59,11 @@ internal static class ExternalFiles
                     || (firstFile.Size > 0 && file.Size > 0 && firstFile.Size != file.Size)
                 )
                 {
-                    throw new SeikoException(
+                    throw SeikoException.FromParts(
+                        $"{name}: repeated external file '{file.Url}' must keep the same digest and size",
                         $"{name}: repeated external file '{SafeUrl(file.Url)}' must keep the same digest and size",
                         code
-                    )
-                    {
-                        MessageRedacted = true,
-                    };
+                    );
                 }
             }
             else
@@ -104,13 +102,11 @@ internal static class ExternalFiles
                     || (first.Size > 0 && archive.Size > 0 && first.Size != archive.Size)
                 )
                 {
-                    throw new SeikoException(
+                    throw SeikoException.FromParts(
+                        $"{name}: repeated external archive '{archive.Url}' must keep the same digest, format, and size",
                         $"{name}: repeated external archive '{SafeUrl(archive.Url)}' must keep the same digest, format, and size",
                         code
-                    )
-                    {
-                        MessageRedacted = true,
-                    };
+                    );
                 }
             }
             else

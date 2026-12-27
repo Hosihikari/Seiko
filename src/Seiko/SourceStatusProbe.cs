@@ -133,7 +133,7 @@ internal static class SourceStatusProbe
         }
         catch (Exception ex) when (SourceUrls.IsLocationFailure(ex))
         {
-            return new ProbeOutcome(false, null, false, [ex.Message]);
+            return new ProbeOutcome(false, null, false, [SeikoException.DisplayMessage(ex)]);
         }
 
         using (probe)
@@ -186,7 +186,7 @@ internal static class SourceStatusProbe
         }
         catch (Exception ex) when (SourceUrls.IsLocationFailure(ex))
         {
-            return new ProbeOutcome(false, null, false, [ex.Message]);
+            return new ProbeOutcome(false, null, false, [SeikoException.DisplayMessage(ex)]);
         }
 
         return new ProbeOutcome(

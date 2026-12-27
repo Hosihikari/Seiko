@@ -4915,6 +4915,115 @@ public sealed class MirrorTests
         Assert.Equal(new[] { primaryDisplay, mirrorDisplay }, auditedStatusUrls);
     }
 
+    [Fact]
+    public void OnlineHttpFailure_RedactsEachAggregatedLocationOnce()
+    {
+        using var fixture = new Fixture();
+        var empty = Path.Combine(fixture.Root, "missing-source");
+        Directory.CreateDirectory(empty);
+        using var server = new TestHttpServer(empty);
+        var primary = server.BaseUrl + "p%20q:a@v/r";
+        var mirror = server.BaseUrl + "p%20q:*ca978112ca1bbdca@v/r";
+        var primaryDisplay = server.BaseUrl + "p%20q:*ca978112ca1bbdca@v/r";
+        var mirrorDisplay = server.BaseUrl + "p%20q:*402b142b26d3a984@v/r";
+        var nextDisplay = server.BaseUrl + "p%20q:*90c4f05faf467240@v/r";
+        WriteSourcesConfig(fixture, [SourceBlock("first", primary, [mirror])]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var list = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, list.ExitCode);
+        var listed = JsonNode.Parse(list.Stdout)!["data"]![0]!;
+        Assert.Equal(primaryDisplay, listed["index"]!.GetValue<string>());
+        Assert.Equal(mirrorDisplay, listed["mirrors"]![0]!.GetValue<string>());
+
+        var status = Cli.Run(["source", "status", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(1, status.ExitCode);
+        var statusRow = JsonNode.Parse(status.Stdout)!["data"]![0]!;
+        var statusUrls = statusRow["locations"]!.AsArray()
+            .Select(location => location!["url"]!.GetValue<string>())
+            .ToArray();
+        Assert.Equal(new[] { primaryDisplay, mirrorDisplay }, statusUrls);
+        var statusProblems = statusRow["problems"]!.AsArray()
+            .Select(problem => problem!.GetValue<string>())
+            .ToArray();
+        Assert.Equal(2, statusProblems.Length);
+        Assert.StartsWith(primaryDisplay + ": ", statusProblems[0]);
+        Assert.Contains($"HTTP 404 for {primaryDisplay}", statusProblems[0]);
+        Assert.DoesNotContain(mirrorDisplay, statusProblems[0]);
+        Assert.StartsWith(mirrorDisplay + ": ", statusProblems[1]);
+        Assert.Contains($"HTTP 404 for {mirrorDisplay}", statusProblems[1]);
+        Assert.DoesNotContain(primaryDisplay, statusProblems[1]);
+        Assert.DoesNotContain(nextDisplay, string.Join("\n", statusProblems));
+
+        var search = Cli.Run(["search", "hello", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(1, search.ExitCode);
+        var searchMessage = JsonNode.Parse(search.Stdout)!["error"]!["message"]!.GetValue<string>();
+        Assert.Contains(
+            $"{primaryDisplay}: source 'first': HTTP 404 for {primaryDisplay}",
+            searchMessage
+        );
+        Assert.Contains(
+            $"{mirrorDisplay}: source 'first': HTTP 404 for {mirrorDisplay}",
+            searchMessage
+        );
+        Assert.DoesNotContain(nextDisplay, searchMessage);
+
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var mcpServer = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: false,
+            defaultStore: fixture.StoreDirectory,
+            auditLog: audit
+        );
+        var mcpStatus = CallTool(
+            mcpServer,
+            "source_status",
+            new JsonObject { ["root"] = fixture.Root }
+        );
+        Assert.False(mcpStatus["isError"]!.GetValue<bool>());
+        var mcpRow = JsonNode.Parse(ToolText(mcpStatus))!.AsArray().Single()!;
+        var mcpUrls = mcpRow["locations"]!.AsArray()
+            .Select(location => location!["url"]!.GetValue<string>())
+            .ToArray();
+        Assert.Equal(new[] { primaryDisplay, mirrorDisplay }, mcpUrls);
+        var mcpProblems = mcpRow["problems"]!.AsArray()
+            .Select(problem => problem!.GetValue<string>())
+            .ToArray();
+        Assert.Equal(statusProblems, mcpProblems);
+        var statusEntry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        var auditedRow = statusEntry["result"]!.AsArray().Single()!;
+        Assert.Equal(
+            mcpProblems,
+            auditedRow["problems"]!.AsArray()
+                .Select(problem => problem!.GetValue<string>())
+                .ToArray()
+        );
+        Assert.Equal(
+            new[] { primaryDisplay, mirrorDisplay },
+            auditedRow["locations"]!.AsArray()
+                .Select(location => location!["url"]!.GetValue<string>())
+                .ToArray()
+        );
+
+        var mcpSearch = CallTool(
+            mcpServer,
+            "search",
+            new JsonObject { ["root"] = fixture.Root, ["term"] = "hello" }
+        );
+        Assert.True(mcpSearch["isError"]!.GetValue<bool>());
+        var mcpSearchMessage = ToolText(mcpSearch);
+        Assert.Equal(searchMessage, mcpSearchMessage);
+        var searchEntry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(mcpSearchMessage, searchEntry["result"]!.GetValue<string>());
+
+        var requested = server.Requests
+            .Where(request => request.Method == "GET")
+            .Select(request => request.Path)
+            .ToList();
+        Assert.Contains("/p%20q:a@v/r", requested);
+        Assert.Contains("/p%20q:*ca978112ca1bbdca@v/r", requested);
+    }
+
     public static IEnumerable<object[]> SingleLetterCredentialAddressFieldCases()
     {
         var cases = new (string Tail, string ExpectedTail)[]

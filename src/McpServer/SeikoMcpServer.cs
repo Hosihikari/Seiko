@@ -283,7 +283,8 @@ public sealed class SeikoMcpServer
         }
         catch (SeikoException ex)
         {
-            var message = ex.MessageRedacted ? ex.Message : Urls.RedactValue(ex.Message);
+            // SeikoException.Message is already a single-pass display value.
+            var message = ex.Message;
             AuditText("error", name, arguments, message, alreadyRedacted: true);
             return ToolError(message);
         }

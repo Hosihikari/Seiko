@@ -223,13 +223,11 @@ public sealed class HttpSource : ISeiSource, IDisposable
 
             if ((int)status is < 200 or > 299)
             {
-                throw new SeikoException(
+                throw SeikoException.FromParts(
+                    $"source '{Id}': HTTP {(int)status} for {uri.OriginalString}",
                     $"source '{Id}': HTTP {(int)status} for {SafeUri(uri)}",
                     "source"
-                )
-                {
-                    MessageRedacted = true,
-                };
+                );
             }
 
             SeiIndex? sei;
@@ -414,13 +412,11 @@ public sealed class HttpSource : ISeiSource, IDisposable
 
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                throw new SeikoException(
+                throw SeikoException.FromParts(
+                    $"artifact not found: {uri}",
                     $"artifact not found: {SafeUri(new Uri(uri))}",
                     "download"
-                )
-                {
-                    MessageRedacted = true,
-                };
+                );
             }
 
             if (!response.IsSuccessStatusCode)
@@ -539,14 +535,12 @@ public sealed class HttpSource : ISeiSource, IDisposable
 
                             if (!response.IsSuccessStatusCode)
                             {
-                                throw new SeikoException(
+                                throw SeikoException.FromParts(
+                                    $"HTTP {(int)response.StatusCode} for {uri}",
                                     $"HTTP {(int)response.StatusCode} for {SafeUri(new Uri(uri))}",
-                                    "download"
-                                )
-                                {
-                                    RequestRetriesExhausted = true,
-                                    MessageRedacted = true,
-                                };
+                                    "download",
+                                    requestRetriesExhausted: true
+                                );
                             }
 
                             if (
@@ -563,13 +557,11 @@ public sealed class HttpSource : ISeiSource, IDisposable
                                     File.Delete(segmentPath);
                                 }
 
-                                throw new SeikoException(
+                                throw SeikoException.FromParts(
+                                    $"server did not honor Range for {uri} (HTTP {(int)response.StatusCode})",
                                     $"server did not honor Range for {SafeUri(new Uri(uri))} (HTTP {(int)response.StatusCode})",
                                     "download"
-                                )
-                                {
-                                    MessageRedacted = true,
-                                };
+                                );
                             }
 
                             await AppendBodyAsync(
@@ -587,13 +579,11 @@ public sealed class HttpSource : ISeiSource, IDisposable
                                 && new FileInfo(segmentPath).Length != expectedLength
                             )
                             {
-                                throw new SeikoException(
+                                throw SeikoException.FromParts(
+                                    $"short segment for {uri}",
                                     $"short segment for {SafeUri(new Uri(uri))}",
                                     "download"
-                                )
-                                {
-                                    MessageRedacted = true,
-                                };
+                                );
                             }
 
                             return Array.Empty<byte>();
@@ -618,7 +608,12 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 File.Delete(segmentPath);
             }
 
-            throw new SeikoException(ex.Message, "download", ex);
+            throw SeikoException.FromParts(
+                SeikoException.RawMessageOf(ex),
+                SeikoException.DisplayMessage(ex),
+                "download",
+                ex
+            );
         }
     }
 
@@ -725,7 +720,12 @@ public sealed class HttpSource : ISeiSource, IDisposable
         }
         catch (IOException ex)
         {
-            throw new SeikoException($"download body failed: {ex.Message}", "download", ex);
+            throw SeikoException.FromParts(
+                $"download body failed: {SeikoException.RawMessageOf(ex)}",
+                $"download body failed: {SeikoException.DisplayMessage(ex)}",
+                "download",
+                ex
+            );
         }
     }
 
@@ -742,7 +742,12 @@ public sealed class HttpSource : ISeiSource, IDisposable
         }
         catch (IOException ex)
         {
-            throw new SeikoException($"download body failed: {ex.Message}", "download", ex);
+            throw SeikoException.FromParts(
+                $"download body failed: {SeikoException.RawMessageOf(ex)}",
+                $"download body failed: {SeikoException.DisplayMessage(ex)}",
+                "download",
+                ex
+            );
         }
     }
 
@@ -840,7 +845,12 @@ public sealed class HttpSource : ISeiSource, IDisposable
         }
         catch (IOException ex)
         {
-            throw new SeikoException($"download body failed: {ex.Message}", "download", ex);
+            throw SeikoException.FromParts(
+                $"download body failed: {SeikoException.RawMessageOf(ex)}",
+                $"download body failed: {SeikoException.DisplayMessage(ex)}",
+                "download",
+                ex
+            );
         }
     }
 
@@ -933,10 +943,13 @@ public sealed class HttpSource : ISeiSource, IDisposable
             }
             catch (HttpRequestException ex)
             {
-                throw new SeikoException(ex.Message, errorCode, ex)
-                {
-                    RequestRetriesExhausted = true,
-                };
+                throw SeikoException.FromParts(
+                    SeikoException.RawMessageOf(ex),
+                    SeikoException.DisplayMessage(ex),
+                    errorCode,
+                    ex,
+                    requestRetriesExhausted: true
+                );
             }
 
             if (IsRetryable(response.StatusCode) && attempt < MaxAttempts)
@@ -976,7 +989,12 @@ public sealed class HttpSource : ISeiSource, IDisposable
             catch (HttpRequestException ex)
             {
                 response.Dispose();
-                throw new SeikoException(ex.Message, errorCode, ex);
+                throw SeikoException.FromParts(
+                    SeikoException.RawMessageOf(ex),
+                    SeikoException.DisplayMessage(ex),
+                    errorCode,
+                    ex
+                );
             }
             catch
             {
@@ -1099,7 +1117,8 @@ public sealed class HttpSource : ISeiSource, IDisposable
             return new SelectedLocation(location, cached ?? ReadOfflineFallbackRoot(location));
         }
 
-        var failures = new List<string>();
+        var rawFailures = new List<string>();
+        var displayFailures = new List<string>();
         foreach (var uri in locations)
         {
             try
@@ -1108,12 +1127,14 @@ public sealed class HttpSource : ISeiSource, IDisposable
             }
             catch (Exception ex) when (SourceUrls.IsLocationFailure(ex))
             {
-                failures.Add($"{SafeUri(uri)}: {Urls.RedactText(ex.Message)}");
+                rawFailures.Add($"{uri.OriginalString}: {SeikoException.RawMessageOf(ex)}");
+                displayFailures.Add($"{SafeUri(uri)}: {SeikoException.DisplayMessage(ex)}");
             }
         }
 
-        throw new SeikoException(
-            $"source '{Id}': unable to open index at any location: {string.Join("; ", failures)}",
+        throw SeikoException.FromParts(
+            $"source '{Id}': unable to open index at any location: {string.Join("; ", rawFailures)}",
+            $"source '{Id}': unable to open index at any location: {string.Join("; ", displayFailures)}",
             "source"
         );
     }
@@ -1254,13 +1275,11 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 .GetResult();
             if ((int)status is < 200 or > 299)
             {
-                throw new SeikoException(
+                throw SeikoException.FromParts(
+                    $"source '{Id}': HTTP {(int)status} for {uri.OriginalString}",
                     $"source '{Id}': HTTP {(int)status} for {SafeUri(uri)}",
                     "source"
-                )
-                {
-                    MessageRedacted = true,
-                };
+                );
             }
 
             return body;

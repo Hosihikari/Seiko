@@ -132,15 +132,14 @@ internal static class OfflineMetadata
             failure =
                 failure is null || ReferenceEquals(failure, built)
                     ? built
-                    : new SeikoException(
-                        $"{built.Message}; also: {failure.Message}",
+                    : SeikoException.FromParts(
+                        $"{SeikoException.RawMessageOf(built)}; also: {SeikoException.RawMessageOf(failure)}",
+                        $"{SeikoException.DisplayMessage(built)}; also: {SeikoException.DisplayMessage(failure)}",
                         built.Code ?? "source",
-                        built
-                    )
-                    {
-                        Hint = built.Hint,
-                        HintKey = built.HintKey,
-                    };
+                        built,
+                        built.Hint,
+                        built.HintKey
+                    );
         }
 
         return new VerifyResult(missing, failure, resolver.Incomplete);
@@ -153,22 +152,26 @@ internal static class OfflineMetadata
         SeikoException failure,
         IEnumerable<string> gaps,
         bool incomplete
-    ) =>
-        new(
-            $"{failure.Message} (offline: missing cached metadata: {string.Join("; ", gaps)}"
-                + (
-                    incomplete
-                        ? "; the probe hit a search limit, so the list may be incomplete"
-                        : ""
-                )
-                + ")",
-            failure.Code ?? "source"
-        )
-        {
-            // The hint belongs to the failure and still applies.
-            Hint = failure.Hint,
-            HintKey = failure.HintKey,
-        };
+    )
+    {
+        var rawGaps = string.Join("; ", gaps);
+        var displayGaps = Urls.RedactValue(rawGaps);
+        string BuildTail(string gapText) =>
+            $" (offline: missing cached metadata: {gapText}"
+            + (
+                incomplete
+                    ? "; the probe hit a search limit, so the list may be incomplete"
+                    : ""
+            )
+            + ")";
+        return SeikoException.FromParts(
+            $"{SeikoException.RawMessageOf(failure)}{BuildTail(rawGaps)}",
+            $"{SeikoException.DisplayMessage(failure)}{BuildTail(displayGaps)}",
+            failure.Code ?? "source",
+            hint: failure.Hint,
+            hintKey: failure.HintKey
+        );
+    }
 
     private static SeikoException MissingError(IEnumerable<string> missing, bool incomplete) =>
         new(

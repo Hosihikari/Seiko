@@ -19,13 +19,11 @@ public sealed class LocalSource : ISeiSource
 
         if (!File.Exists(IndexPath))
         {
-            throw new SeikoException(
+            throw SeikoException.FromParts(
+                $"source '{config.Id}': index not found: {config.Index}",
                 $"source '{config.Id}': index not found: {DisplayPath(config.Index, IndexPath)}",
                 "source"
-            )
-            {
-                MessageRedacted = true,
-            };
+            );
         }
 
         Index = JsonSerializer.Deserialize(

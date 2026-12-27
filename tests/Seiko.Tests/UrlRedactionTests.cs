@@ -2320,6 +2320,41 @@ public sealed class UrlRedactionTests
     }
 
     [Fact]
+    public void SeikoException_WrappingPreservesSinglePassDisplayProvenance()
+    {
+        const string rawPath = "http://127.0.0.1/p%20q:a@v/r";
+        const string once = "http://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r";
+        var leaf = new SeikoException($"source 'first': HTTP 404 for {rawPath}", "source");
+        Assert.Equal($"source 'first': HTTP 404 for {once}", leaf.Message);
+        Assert.Equal($"source 'first': HTTP 404 for {rawPath}", leaf.RawMessage);
+
+        var wrapped = SeikoException.FromParts(
+            $"attempt: {SeikoException.RawMessageOf(leaf)}",
+            $"attempt: {SeikoException.DisplayMessage(leaf)}",
+            "source",
+            leaf
+        );
+        Assert.Equal($"attempt: source 'first': HTTP 404 for {once}", wrapped.Message);
+        Assert.Equal($"attempt: source 'first': HTTP 404 for {rawPath}", wrapped.RawMessage);
+        Assert.Equal(wrapped.Message, SeikoException.DisplayMessage(wrapped));
+
+        var aggregate = SeikoException.FromParts(
+            $"aggregate: {SeikoException.RawMessageOf(wrapped)}",
+            $"aggregate: {SeikoException.DisplayMessage(wrapped)}",
+            "source"
+        );
+        Assert.Equal(
+            $"aggregate: attempt: source 'first': HTTP 404 for {once}",
+            aggregate.Message
+        );
+        Assert.Equal(
+            $"aggregate: attempt: source 'first': HTTP 404 for {rawPath}",
+            aggregate.RawMessage
+        );
+        Assert.NotEqual(aggregate.Message, Urls.RedactValue(aggregate.Message));
+    }
+
+    [Fact]
     public void Redact_DisplayedPathDataIsDistinctWhenUsedAsRawLocation()
     {
         const string primary = "http://127.0.0.1/p%20q:a@v/r";

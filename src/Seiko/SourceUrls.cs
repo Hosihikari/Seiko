@@ -78,7 +78,12 @@ internal static class SourceUrls
         {
             if (!IsTokenHost(host))
             {
-                throw Fail(source, context, $"invalid token host '{Urls.RedactUrlAddress(host)}'");
+                throw Fail(
+                    source,
+                    context,
+                    $"invalid token host '{host}'",
+                    $"invalid token host '{Urls.RedactUrlAddress(host)}'"
+                );
             }
         }
 
@@ -98,6 +103,7 @@ internal static class SourceUrls
             throw Fail(
                 source,
                 context,
+                $"invalid http index '{source.Index}' ({reason})",
                 $"invalid http index '{RedactedAddress(source.Index)}' ({reason})"
             );
         }
@@ -115,13 +121,19 @@ internal static class SourceUrls
                 throw Fail(
                     source,
                     context,
+                    $"invalid mirror '{mirror}' ({reason})",
                     $"invalid mirror '{RedactedAddress(mirror)}' ({reason})"
                 );
             }
 
             if (!seen.Add(parsed!.AbsoluteUri))
             {
-                throw Fail(source, context, $"duplicate source address '{Urls.Redact(parsed)}'");
+                throw Fail(
+                    source,
+                    context,
+                    $"duplicate source address '{mirror}'",
+                    $"duplicate source address '{Urls.Redact(parsed)}'"
+                );
             }
         }
     }
@@ -134,6 +146,7 @@ internal static class SourceUrls
             throw Fail(
                 source,
                 null,
+                $"invalid http index '{source.Index}' (must be an absolute http(s) URL)",
                 $"invalid http index '{RedactedAddress(source.Index)}' (must be an absolute http(s) URL)"
             );
         }
@@ -286,14 +299,23 @@ internal static class SourceUrls
 
     private static string RedactedAddress(string value) => Urls.RedactUrlAddress(value);
 
-    private static SeikoException Fail(SourceConfig source, string? context, string detail) =>
-        new(
-            string.IsNullOrEmpty(context)
-                ? $"source '{Urls.RedactValue(source.Id)}': {detail}"
-                : $"{context}: source '{Urls.RedactValue(source.Id)}': {detail}",
+    private static SeikoException Fail(
+        SourceConfig source,
+        string? context,
+        string rawDetail,
+        string? displayDetail = null
+    )
+    {
+        var rawPrefix = string.IsNullOrEmpty(context)
+            ? $"source '{source.Id}': "
+            : $"{context}: source '{source.Id}': ";
+        var displayPrefix = string.IsNullOrEmpty(context)
+            ? $"source '{Urls.RedactValue(source.Id)}': "
+            : $"{context}: source '{Urls.RedactValue(source.Id)}': ";
+        return SeikoException.FromParts(
+            rawPrefix + rawDetail,
+            displayPrefix + (displayDetail ?? rawDetail),
             "config"
-        )
-        {
-            MessageRedacted = true,
-        };
+        );
+    }
 }
