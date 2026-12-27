@@ -2529,13 +2529,13 @@ public static class Urls
         || token.StartsWith("\\\\", StringComparison.Ordinal);
 
     // A nested HTTP(S) marker inside path data has two possible roles:
-    // - a conventional user:password authority (or an empty password), or a
-    //   bare non-lowercase credential token, is a definite credential-bearing
-    //   address; ADR-0015 strips its userinfo;
-    // - a marker with an all-digit password is indistinguishable from path
-    //   data (port or version-like label:number), and a bare lowercase label
-    //   is path data (package or directory name), so its location identity is
-    //   fingerprinted.
+    // - a bare non-lowercase token or a userinfo whose password is not a
+    //   path-label (uppercase-only, a single letter, empty, or punctuation) is
+    //   a credential-bearing address; ADR-0015 strips its userinfo;
+    // - a userinfo made of path-label characters with a version-like spelling
+    //   (letters, digits, and . _ + - ~; any digit, or at least two lowercase
+    //   letters) is path data (package/version/directory label), so its
+    //   location identity is fingerprinted instead of stripped.
     // The decision depends on the token itself, not on whether the outer path
     // used literal whitespace or %20 to draw the boundary.
     private static bool IsCredentialBearingAddress(string token)
@@ -2581,36 +2581,59 @@ public static class Urls
 
     private static bool IsCredentialUserInfo(ReadOnlySpan<char> userInfo)
     {
+        if (userInfo.IsEmpty)
+        {
+            return false;
+        }
+
         var colon = userInfo.IndexOf(':');
         if (colon < 0)
         {
-            foreach (var character in userInfo)
-            {
-                if (char.IsAsciiLetterLower(character))
-                {
-                    return false;
-                }
-            }
-
-            return !userInfo.IsEmpty;
+            return !IsPathDataLabel(userInfo);
         }
 
         var password = userInfo[(colon + 1)..];
-        if (password.IsEmpty)
-        {
-            return true;
-        }
+        return password.IsEmpty || !IsPathDataPassword(password);
+    }
 
+    private static bool IsPathDataPassword(ReadOnlySpan<char> password)
+    {
+        var hasDigit = false;
+        var hasLower = false;
         foreach (var character in password)
         {
-            if (!char.IsAsciiDigit(character))
+            if (!IsPathLabelCharacter(character))
             {
-                return true;
+                return false;
             }
+
+            hasDigit |= char.IsAsciiDigit(character);
+            hasLower |= char.IsAsciiLetterLower(character);
         }
 
-        return false;
+        return hasDigit || (hasLower && password.Length >= 2);
     }
+
+    private static bool IsPathDataLabel(ReadOnlySpan<char> label)
+    {
+        var hasDigit = false;
+        var hasLower = false;
+        foreach (var character in label)
+        {
+            if (!IsPathLabelCharacter(character))
+            {
+                return false;
+            }
+
+            hasDigit |= char.IsAsciiDigit(character);
+            hasLower |= char.IsAsciiLetterLower(character);
+        }
+
+        return hasDigit || hasLower;
+    }
+
+    private static bool IsPathLabelCharacter(char character) =>
+        char.IsAsciiLetterOrDigit(character) || character is '.' or '-' or '_' or '+' or '~';
 
     private static bool HasPlainHttpAuthority(string value)
     {

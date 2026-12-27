@@ -5024,6 +5024,128 @@ public sealed class MirrorTests
         Assert.Contains("/p%20q:*ca978112ca1bbdca@v/r", requested);
     }
 
+    [Theory]
+    [InlineData("%20")]
+    [InlineData(" ")]
+    public void OnlineHttpFailure_PreservesVersionedEmbeddedPathIdentityAcrossExits(string space)
+    {
+        using var fixture = new Fixture();
+        var empty = Path.Combine(fixture.Root, "missing-versioned");
+        Directory.CreateDirectory(empty);
+        using var server = new TestHttpServer(empty);
+        var primaryRaw = server.BaseUrl + "p" + space + "http://pkg:v1@v1.net/path";
+        var mirrorRaw = server.BaseUrl + "p" + space + "http://pkg:v2@v1.net/path";
+        var primaryRequest = "/p%20http://pkg:v1@v1.net/path";
+        var mirrorRequest = "/p%20http://pkg:v2@v1.net/path";
+        var primaryDisplay = server.BaseUrl + "p%20http://*606d737e0ed26dae@v1.net/path";
+        var mirrorDisplay = server.BaseUrl + "p%20http://*933ec1c2da2de8a2@v1.net/path";
+        WriteSourcesConfig(fixture, [SourceBlock("first", primaryRaw, [mirrorRaw])]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var list = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, list.ExitCode);
+        var listed = JsonNode.Parse(list.Stdout)!["data"]![0]!;
+        Assert.Equal(primaryDisplay, listed["index"]!.GetValue<string>());
+        Assert.Equal(mirrorDisplay, listed["mirrors"]![0]!.GetValue<string>());
+
+        var status = Cli.Run(["source", "status", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(1, status.ExitCode);
+        var statusRow = JsonNode.Parse(status.Stdout)!["data"]![0]!;
+        var statusUrls = statusRow["locations"]!.AsArray()
+            .Select(location => location!["url"]!.GetValue<string>())
+            .ToArray();
+        Assert.Equal(new[] { primaryDisplay, mirrorDisplay }, statusUrls);
+        var statusProblems = statusRow["problems"]!.AsArray()
+            .Select(problem => problem!.GetValue<string>())
+            .ToArray();
+        Assert.Equal(2, statusProblems.Length);
+        Assert.StartsWith(primaryDisplay + ": ", statusProblems[0]);
+        Assert.Contains($"HTTP 404 for {primaryDisplay}", statusProblems[0]);
+        Assert.StartsWith(mirrorDisplay + ": ", statusProblems[1]);
+        Assert.Contains($"HTTP 404 for {mirrorDisplay}", statusProblems[1]);
+
+        var search = Cli.Run(["search", "hello", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(1, search.ExitCode);
+        var searchMessage = JsonNode.Parse(search.Stdout)!["error"]!["message"]!.GetValue<string>();
+        Assert.Contains(
+            $"{primaryDisplay}: source 'first': HTTP 404 for {primaryDisplay}",
+            searchMessage
+        );
+        Assert.Contains(
+            $"{mirrorDisplay}: source 'first': HTTP 404 for {mirrorDisplay}",
+            searchMessage
+        );
+
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var mcp = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: false,
+            defaultStore: fixture.StoreDirectory,
+            auditLog: audit
+        );
+        var mcpList = CallTool(mcp, "source_list", new JsonObject { ["root"] = fixture.Root });
+        Assert.False(mcpList["isError"]!.GetValue<bool>());
+        var mcpListed = JsonNode.Parse(ToolText(mcpList))!.AsArray().Single()!;
+        Assert.Equal(primaryDisplay, mcpListed["index"]!.GetValue<string>());
+        Assert.Equal(mirrorDisplay, mcpListed["mirrors"]![0]!.GetValue<string>());
+        var listAudit = JsonNode.Parse(File.ReadAllLines(audit)[^1])!["result"]!
+            .AsArray()
+            .Single()!;
+        Assert.Equal(primaryDisplay, listAudit["index"]!.GetValue<string>());
+        Assert.Equal(mirrorDisplay, listAudit["mirrors"]![0]!.GetValue<string>());
+
+        var mcpStatus = CallTool(
+            mcp,
+            "source_status",
+            new JsonObject { ["root"] = fixture.Root }
+        );
+        Assert.False(mcpStatus["isError"]!.GetValue<bool>());
+        var mcpRow = JsonNode.Parse(ToolText(mcpStatus))!.AsArray().Single()!;
+        var mcpUrls = mcpRow["locations"]!.AsArray()
+            .Select(location => location!["url"]!.GetValue<string>())
+            .ToArray();
+        Assert.Equal(new[] { primaryDisplay, mirrorDisplay }, mcpUrls);
+        Assert.Equal(
+            statusProblems,
+            mcpRow["problems"]!.AsArray()
+                .Select(problem => problem!.GetValue<string>())
+                .ToArray()
+        );
+        var statusAudit = JsonNode.Parse(File.ReadAllLines(audit)[^1])!["result"]!
+            .AsArray()
+            .Single()!;
+        Assert.Equal(
+            new[] { primaryDisplay, mirrorDisplay },
+            statusAudit["locations"]!.AsArray()
+                .Select(location => location!["url"]!.GetValue<string>())
+                .ToArray()
+        );
+        Assert.Equal(
+            statusProblems,
+            statusAudit["problems"]!.AsArray()
+                .Select(problem => problem!.GetValue<string>())
+                .ToArray()
+        );
+
+        var mcpSearch = CallTool(
+            mcp,
+            "search",
+            new JsonObject { ["root"] = fixture.Root, ["term"] = "hello" }
+        );
+        Assert.True(mcpSearch["isError"]!.GetValue<bool>());
+        Assert.Equal(searchMessage, ToolText(mcpSearch));
+        var searchAudit = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        Assert.Equal(searchMessage, searchAudit["result"]!.GetValue<string>());
+
+        var requested = server.Requests
+            .Where(request => request.Method == "GET")
+            .Select(request => request.Path)
+            .ToList();
+        Assert.Equal(4, requested.Count(path => path == primaryRequest));
+        Assert.Equal(4, requested.Count(path => path == mirrorRequest));
+        Assert.All(requested, path => Assert.StartsWith("/p", path));
+    }
+
     [Fact]
     public void ResolverAmbiguityWithProbeFailure_DisplaysEachHTTPAddressOnce()
     {
@@ -5901,6 +6023,18 @@ public sealed class MirrorTests
         "http://127.0.0.1/p%20http://v1.net/path",
         "http://127.0.0.1/p%20http://*425c759418b52e89@v1.net/path",
         "http://127.0.0.1/p%20http://v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p http://pkg:v1@v1.net/path",
+        "http://127.0.0.1/p http://pkg:v2@v1.net/path",
+        "http://127.0.0.1/p%20http://*606d737e0ed26dae@v1.net/path",
+        "http://127.0.0.1/p%20http://*933ec1c2da2de8a2@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p%20http://pkg:v1@v1.net/path",
+        "http://127.0.0.1/p%20http://pkg:v2@v1.net/path",
+        "http://127.0.0.1/p%20http://*606d737e0ed26dae@v1.net/path",
+        "http://127.0.0.1/p%20http://*933ec1c2da2de8a2@v1.net/path"
     )]
     public void SourceStatusAndList_PreserveDistinctCrossSegmentAndEncodedSpacePaths(
         string index,

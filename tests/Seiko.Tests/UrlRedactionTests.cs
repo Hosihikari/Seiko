@@ -2179,6 +2179,31 @@ public sealed class UrlRedactionTests
         "https://127.0.0.1/p%20http://*425c759418b52e89@v1.net/path",
         "https://127.0.0.1/p%20http://*425c759418b52e89@v1.net/path"
     )]
+    [InlineData(
+        "https://127.0.0.1/p http://pkg:v1@v1.net/path",
+        "https://127.0.0.1/p%20http://*606d737e0ed26dae@v1.net/path",
+        "https://127.0.0.1/p http://v1.net/path"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p http://pkg:v2@v1.net/path",
+        "https://127.0.0.1/p%20http://*933ec1c2da2de8a2@v1.net/path",
+        "https://127.0.0.1/p http://v1.net/path"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p%20http://pkg:v1@v1.net/path",
+        "https://127.0.0.1/p%20http://*606d737e0ed26dae@v1.net/path",
+        "https://127.0.0.1/p%20http://*606d737e0ed26dae@v1.net/path"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p%20http://pkg:v2@v1.net/path",
+        "https://127.0.0.1/p%20http://*933ec1c2da2de8a2@v1.net/path",
+        "https://127.0.0.1/p%20http://*933ec1c2da2de8a2@v1.net/path"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p%20http://pkg:alpha@v1.net/path",
+        "https://127.0.0.1/p%20http://*f0b7cdc00587e8b6@v1.net/path",
+        "https://127.0.0.1/p%20http://*f0b7cdc00587e8b6@v1.net/path"
+    )]
     public void Redaction_EmbeddedAddressVersionStructuredDisplayIgnoresWhitespaceSpelling(
         string input,
         string structuredExpected,
@@ -2221,6 +2246,30 @@ public sealed class UrlRedactionTests
             embedded34
         );
         Assert.NotEqual(embedded12, embedded34);
+        var v1 = Urls.RedactAddress("https://127.0.0.1/p http://pkg:v1@v1.net/path");
+        var v2 = Urls.RedactAddress("https://127.0.0.1/p http://pkg:v2@v1.net/path");
+        var alpha = Urls.RedactAddress("https://127.0.0.1/p http://pkg:alpha@v1.net/path");
+        Assert.Equal(
+            "https://127.0.0.1/p%20http://*606d737e0ed26dae@v1.net/path",
+            v1
+        );
+        Assert.Equal(
+            "https://127.0.0.1/p%20http://*933ec1c2da2de8a2@v1.net/path",
+            v2
+        );
+        Assert.Equal(
+            "https://127.0.0.1/p%20http://*f0b7cdc00587e8b6@v1.net/path",
+            alpha
+        );
+        Assert.Equal(v1, Urls.RedactAddress("https://127.0.0.1/p%20http://pkg:v1@v1.net/path"));
+        Assert.Equal(v2, Urls.RedactAddress("https://127.0.0.1/p%20http://pkg:v2@v1.net/path"));
+        Assert.NotEqual(
+            Urls.RedactUrlAddress("https://127.0.0.1/p%20http://pkg:v1@v1.net/path"),
+            Urls.RedactUrlAddress("https://127.0.0.1/p%20http://pkg:v2@v1.net/path")
+        );
+        Assert.NotEqual(v1, v2);
+        Assert.NotEqual(v1, alpha);
+        Assert.NotEqual(v2, alpha);
         Assert.Equal(
             "https://127.0.0.1/p%20http://*c63ec8b2409dc67b@v1.net/path",
             Urls.RedactAddress("https://127.0.0.1/p http://lib:12@v1.net/path")
