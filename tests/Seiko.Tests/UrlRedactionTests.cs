@@ -147,7 +147,7 @@ public sealed class UrlRedactionTests
             },
             {
                 "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/p%20https://*f690cae7c1865221@127.0.0.1/b"
+                "https://127.0.0.1/p%20https://127.0.0.1/b"
             },
             { "https://127.0.0.1/a failed b/c?sig=SECRET", "https://127.0.0.1/a%20failed%20b/c" },
             { "https:/user:PASS failed WORD@127.0.0.1/x", "https:/127.0.0.1/x" },
@@ -216,7 +216,7 @@ public sealed class UrlRedactionTests
             },
             {
                 "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/p%20https://*f690cae7c1865221@127.0.0.1/b"
+                "https://127.0.0.1/p%20https://127.0.0.1/b"
             },
             { "https://127.0.0.1/a failed b/c?sig=SECRET", "https://127.0.0.1/a failed b/c" },
             { "https:/user:PASS failed WORD@127.0.0.1/x", "https:/127.0.0.1/x" },
@@ -288,7 +288,7 @@ public sealed class UrlRedactionTests
             },
             {
                 "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/p%20https://*f690cae7c1865221@127.0.0.1/b"
+                "https://127.0.0.1/p%20https://127.0.0.1/b"
             },
             { "https://127.0.0.1/a failed b/c?sig=SECRET", "https://127.0.0.1/a%20failed%20b/c" },
             { "https:/user:PASS failed WORD@127.0.0.1/x", "https:/127.0.0.1/x" },
@@ -574,7 +574,7 @@ public sealed class UrlRedactionTests
             Urls.Redact(new Uri("https://127.0.0.1/pkg http://AbCd:80/a?sig=SECRET"))
         );
         Assert.Equal(
-            "https://127.0.0.1/p%20https://*f690cae7c1865221@127.0.0.1/b",
+            "https://127.0.0.1/p%20https://127.0.0.1/b",
             Urls.Redact(new Uri("https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b"))
         );
     }
@@ -2080,7 +2080,15 @@ public sealed class UrlRedactionTests
         "https://127.0.0.1/p%20https://intranet/a"
     )]
     [InlineData(
+        "https://127.0.0.1/p%20https://user:!--_@intranet/a",
+        "https://127.0.0.1/p%20https://intranet/a"
+    )]
+    [InlineData(
         "https://127.0.0.1/p /q:!$@v/r",
+        "https://127.0.0.1/p%20/*361b60c62d02878c@v/r"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p%20/q:!$@v/r",
         "https://127.0.0.1/p%20/*361b60c62d02878c@v/r"
     )]
     public void Redaction_SymbolPasswordsAreFullyMaskedAcrossModes(string input, string expected)
@@ -2146,6 +2154,44 @@ public sealed class UrlRedactionTests
         Assert.Equal(textExpected, Urls.RedactText(input));
     }
 
+    [Theory]
+    [InlineData(
+        "https://127.0.0.1/p http://lib:12@v1.net/path",
+        "https://127.0.0.1/p%20http://*c63ec8b2409dc67b@v1.net/path",
+        "https://127.0.0.1/p http://v1.net/path"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p http://lib:34@v1.net/path",
+        "https://127.0.0.1/p%20http://*425c759418b52e89@v1.net/path",
+        "https://127.0.0.1/p http://v1.net/path"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p%20http://lib:12@v1.net/path",
+        "https://127.0.0.1/p%20http://*c63ec8b2409dc67b@v1.net/path",
+        "https://127.0.0.1/p%20http://*c63ec8b2409dc67b@v1.net/path"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p%20http://lib:34@v1.net/path",
+        "https://127.0.0.1/p%20http://*425c759418b52e89@v1.net/path",
+        "https://127.0.0.1/p%20http://*425c759418b52e89@v1.net/path"
+    )]
+    public void Redaction_EmbeddedAddressVersionStructuredDisplayIgnoresWhitespaceSpelling(
+        string input,
+        string structuredExpected,
+        string textExpected
+    )
+    {
+        Assert.Equal(structuredExpected, Urls.RedactAddress(input));
+        Assert.Equal(structuredExpected, Urls.RedactUrlAddress(input));
+        Assert.Equal(structuredExpected, Urls.RedactValue(input));
+        Assert.Equal(structuredExpected, Urls.Redact(new Uri(input)));
+        // Free text splits at literal whitespace and redacts the tail as its own
+        // address; structured fields keep the containing URI's path identity.
+        Assert.Equal(textExpected, Urls.RedactText(input));
+        Assert.DoesNotContain("lib", structuredExpected);
+        Assert.DoesNotContain("lib", textExpected);
+    }
+
     [Fact]
     public void Redaction_HttpPathDataVariantsStayDistinctIncludingEmbeddedAuthorityShapes()
     {
@@ -2172,8 +2218,20 @@ public sealed class UrlRedactionTests
         );
         Assert.NotEqual(embedded12, embedded34);
         Assert.Equal(
-            "https://127.0.0.1/p%20http://v1.net/path",
+            "https://127.0.0.1/p%20http://*c63ec8b2409dc67b@v1.net/path",
             Urls.RedactAddress("https://127.0.0.1/p http://lib:12@v1.net/path")
+        );
+        Assert.Equal(
+            "https://127.0.0.1/p%20http://*425c759418b52e89@v1.net/path",
+            Urls.RedactAddress("https://127.0.0.1/p http://lib:34@v1.net/path")
+        );
+        Assert.Equal(
+            embedded12,
+            Urls.RedactAddress("https://127.0.0.1/p http://lib:12@v1.net/path")
+        );
+        Assert.Equal(
+            embedded34,
+            Urls.RedactAddress("https://127.0.0.1/p http://lib:34@v1.net/path")
         );
     }
 

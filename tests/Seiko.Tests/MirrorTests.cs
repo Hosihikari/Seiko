@@ -5769,6 +5769,30 @@ public sealed class MirrorTests
         "http://127.0.0.1/pkg/https://lib@v1/index.json",
         "http://127.0.0.1/pkg/https://v1/index.json"
     )]
+    [InlineData(
+        "http://127.0.0.1/p http://lib:12@v1.net/path",
+        "http://127.0.0.1/p http://v1.net/path",
+        "http://127.0.0.1/p%20http://*c63ec8b2409dc67b@v1.net/path",
+        "http://127.0.0.1/p%20http://v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p http://lib:34@v1.net/path",
+        "http://127.0.0.1/p http://v1.net/path",
+        "http://127.0.0.1/p%20http://*425c759418b52e89@v1.net/path",
+        "http://127.0.0.1/p%20http://v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p%20http://lib:12@v1.net/path",
+        "http://127.0.0.1/p%20http://v1.net/path",
+        "http://127.0.0.1/p%20http://*c63ec8b2409dc67b@v1.net/path",
+        "http://127.0.0.1/p%20http://v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p%20http://lib:34@v1.net/path",
+        "http://127.0.0.1/p%20http://v1.net/path",
+        "http://127.0.0.1/p%20http://*425c759418b52e89@v1.net/path",
+        "http://127.0.0.1/p%20http://v1.net/path"
+    )]
     public void SourceStatusAndList_PreserveDistinctCrossSegmentAndEncodedSpacePaths(
         string index,
         string mirror,
@@ -5810,6 +5834,43 @@ public sealed class MirrorTests
             .Select(location => location!["url"]!.GetValue<string>())
             .ToArray();
         Assert.Equal([redactedIndex, redactedMirror], cliUrls);
+
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var mcp = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: false,
+            defaultStore: fixture.StoreDirectory,
+            auditLog: audit
+        );
+        var mcpList = CallTool(mcp, "source_list", new JsonObject { ["root"] = fixture.Root });
+        Assert.False(mcpList["isError"]!.GetValue<bool>());
+        var mcpItem = JsonNode.Parse(ToolText(mcpList))!.AsArray().Single()!;
+        Assert.Equal(redactedIndex, mcpItem["index"]!.GetValue<string>());
+        Assert.Equal(redactedMirror, mcpItem["mirrors"]![0]!.GetValue<string>());
+        var listAudit = JsonNode.Parse(File.ReadAllLines(audit)[^1])!["result"]!
+            .AsArray()
+            .Single()!;
+        Assert.Equal(redactedIndex, listAudit["index"]!.GetValue<string>());
+        Assert.Equal(redactedMirror, listAudit["mirrors"]![0]!.GetValue<string>());
+
+        var mcpStatus = CallTool(
+            mcp,
+            "source_status",
+            new JsonObject { ["root"] = fixture.Root, ["offline"] = true }
+        );
+        Assert.False(mcpStatus["isError"]!.GetValue<bool>());
+        var mcpRow = JsonNode.Parse(ToolText(mcpStatus))!.AsArray().Single()!;
+        var mcpUrls = mcpRow["locations"]!.AsArray()
+            .Select(location => location!["url"]!.GetValue<string>())
+            .ToArray();
+        Assert.Equal([redactedIndex, redactedMirror], mcpUrls);
+        var statusAudit = JsonNode.Parse(File.ReadAllLines(audit)[^1])!["result"]!
+            .AsArray()
+            .Single()!;
+        var auditUrls = statusAudit["locations"]!.AsArray()
+            .Select(location => location!["url"]!.GetValue<string>())
+            .ToArray();
+        Assert.Equal([redactedIndex, redactedMirror], auditUrls);
     }
 
     [Theory]
@@ -6052,8 +6113,8 @@ public sealed class MirrorTests
             },
             {
                 "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/p%20https://*f690cae7c1865221@127.0.0.1/b",
-                "https://127.0.0.1/p%20https://*f690cae7c1865221@127.0.0.1/b"
+                "https://127.0.0.1/p%20https://127.0.0.1/b",
+                "https://127.0.0.1/p%20https://127.0.0.1/b"
             },
             {
                 "https://127.0.0.1/a failed b/c?sig=SECRET",

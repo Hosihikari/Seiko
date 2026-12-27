@@ -2432,10 +2432,9 @@ public static class Urls
             : stripped;
     }
 
-    // A literal whitespace boundary inside an address value separates an
-    // independent address from the path data before it. Its URI userinfo is
-    // stripped per ADR-0015 rather than turned into a credential-derived
-    // identifier; path data identity is handled separately.
+    // A ready-made credential-bearing address token has its userinfo stripped
+    // per ADR-0015 rather than turned into a credential-derived identifier;
+    // path-data identity is handled separately for ambiguous tokens.
     private static string StripIndependentAddressToken(string token)
     {
         var visible = TryFindCredentialSpan(
@@ -2458,6 +2457,90 @@ public static class Urls
         || StartsSchemedAuthority(token)
         || token.StartsWith("//", StringComparison.Ordinal)
         || token.StartsWith("\\\\", StringComparison.Ordinal);
+
+    // A nested HTTP(S) marker inside path data has two possible roles:
+    // - a conventional user:password authority (or an empty password), or a
+    //   bare non-lowercase credential token, is a definite credential-bearing
+    //   address; ADR-0015 strips its userinfo;
+    // - a marker with an all-digit password is indistinguishable from path
+    //   data (port or version-like label:number), and a bare lowercase label
+    //   is path data (package or directory name), so its location identity is
+    //   fingerprinted.
+    // The decision depends on the token itself, not on whether the outer path
+    // used literal whitespace or %20 to draw the boundary.
+    private static bool IsCredentialBearingAddress(string token)
+    {
+        int authorityStart;
+        if (
+            token.StartsWith("//", StringComparison.Ordinal)
+            || token.StartsWith("\\\\", StringComparison.Ordinal)
+        )
+        {
+            authorityStart = 2;
+        }
+        else
+        {
+            var separator = token.IndexOf("://", StringComparison.Ordinal);
+            if (separator <= 0)
+            {
+                return false;
+            }
+
+            authorityStart = separator + 3;
+        }
+
+        var authorityEnd = token.IndexOfAny(['/', '?', '#'], authorityStart);
+        if (authorityEnd < 0)
+        {
+            authorityEnd = token.Length;
+        }
+
+        if (authorityEnd <= authorityStart)
+        {
+            return false;
+        }
+
+        var at = token.LastIndexOf('@', authorityEnd - 1, authorityEnd - authorityStart);
+        if (at < authorityStart)
+        {
+            return false;
+        }
+
+        return IsCredentialUserInfo(token.AsSpan(authorityStart, at - authorityStart));
+    }
+
+    private static bool IsCredentialUserInfo(ReadOnlySpan<char> userInfo)
+    {
+        var colon = userInfo.IndexOf(':');
+        if (colon < 0)
+        {
+            foreach (var character in userInfo)
+            {
+                if (char.IsAsciiLetterLower(character))
+                {
+                    return false;
+                }
+            }
+
+            return !userInfo.IsEmpty;
+        }
+
+        var password = userInfo[(colon + 1)..];
+        if (password.IsEmpty)
+        {
+            return true;
+        }
+
+        foreach (var character in password)
+        {
+            if (!char.IsAsciiDigit(character))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool HasPlainHttpAuthority(string value)
     {
@@ -2524,6 +2607,34 @@ public static class Urls
 
     private static string EncodePathDataIdentity(string candidate)
     {
+        var query = candidate.IndexOfAny(['?', '#']);
+        var marker = FindNextHttp(candidate, 0);
+        if (marker > 0 && (query < 0 || marker < query))
+        {
+            var maskedPrefix = EncodePathDataSpan(
+                candidate[..marker],
+                out var prefixStart,
+                out var prefixEnd
+            );
+            var combined = maskedPrefix + candidate[marker..];
+            var combinedCut = combined.IndexOfAny(['?', '#']);
+            var strippedCombined = combinedCut < 0 ? combined : combined[..combinedCut];
+            if (FindNextHttp(strippedCombined, 0) < 0)
+            {
+                return strippedCombined;
+            }
+
+            (int Start, int End)? prefixFingerprint =
+                prefixStart >= 0 && prefixEnd <= strippedCombined.Length
+                    ? (prefixStart, prefixEnd)
+                    : null;
+            return RedactEmbeddedHttpMarkers(
+                strippedCombined,
+                preservePathIdentity: true,
+                prefixFingerprint
+            );
+        }
+
         var masked = EncodePathDataSpan(
             candidate,
             out var fingerprintStart,
@@ -3330,7 +3441,6 @@ public static class Urls
         builder.Append(value, 0, pathStart);
         var index = 0;
         var pendingIndependent = false;
-        var pendingWhitespaceBoundary = false;
         while (index < path.Length)
         {
             while (
@@ -3341,8 +3451,7 @@ public static class Urls
                     markerEncodings,
                     out var length,
                     out var replacement,
-                    out var delimiterIndependent,
-                    out var delimiterWhitespaceBoundary
+                    out var delimiterIndependent
                 )
             )
             {
@@ -3350,7 +3459,6 @@ public static class Urls
                 if (delimiterIndependent)
                 {
                     pendingIndependent = true;
-                    pendingWhitespaceBoundary = delimiterWhitespaceBoundary;
                 }
 
                 index += length;
@@ -3370,7 +3478,6 @@ public static class Urls
                     markerEncodings,
                     out _,
                     out _,
-                    out _,
                     out _
                 )
             )
@@ -3379,16 +3486,8 @@ public static class Urls
             }
 
             var independent = pendingIndependent || stripUnmarkedTokens;
-            var whitespaceBoundary = pendingWhitespaceBoundary;
             pendingIndependent = false;
-            pendingWhitespaceBoundary = false;
-            builder.Append(
-                RedactPathDataToken(
-                    path[tokenStart..index],
-                    independent,
-                    whitespaceBoundary
-                )
-            );
+            builder.Append(RedactPathDataToken(path[tokenStart..index], independent));
         }
 
         return builder.ToString();
@@ -3400,8 +3499,7 @@ public static class Urls
         IReadOnlyDictionary<string, string>? markerEncodings,
         out int length,
         out string replacement,
-        out bool independent,
-        out bool whitespaceBoundary
+        out bool independent
     )
     {
         if (IsEncodedSpace(path, index))
@@ -3409,7 +3507,6 @@ public static class Urls
             length = 3;
             replacement = "%20";
             independent = true;
-            whitespaceBoundary = false;
             return true;
         }
 
@@ -3432,7 +3529,6 @@ public static class Urls
                     length = pair.Key.Length;
                     replacement = pair.Value;
                     independent = true;
-                    whitespaceBoundary = true;
                     return true;
                 }
             }
@@ -3443,14 +3539,12 @@ public static class Urls
             length = 1;
             replacement = "%20";
             independent = false;
-            whitespaceBoundary = true;
             return true;
         }
 
         length = 0;
         replacement = "";
         independent = false;
-        whitespaceBoundary = false;
         return false;
     }
 
@@ -3460,11 +3554,7 @@ public static class Urls
         && value[index + 1] == '2'
         && value[index + 2] == '0';
 
-    private static string RedactPathDataToken(
-        string token,
-        bool independentToken,
-        bool whitespaceBoundary
-    )
+    private static string RedactPathDataToken(string token, bool independentToken)
     {
         if (!independentToken)
         {
@@ -3475,8 +3565,8 @@ public static class Urls
         }
 
         if (
-            whitespaceBoundary
-            && StartsIndependentAddressToken(token)
+            StartsIndependentAddressToken(token)
+            && IsCredentialBearingAddress(token)
         )
         {
             return StripIndependentAddressToken(token);
@@ -3559,6 +3649,17 @@ public static class Urls
                 builder.Append(token, cursor, authorityStart - cursor);
                 if (preservePathIdentity)
                 {
+                    if (
+                        IsCredentialUserInfo(
+                            token.AsSpan(authorityStart, at - authorityStart)
+                        )
+                    )
+                    {
+                        cursor = at + 1;
+                        scan = cursor;
+                        continue;
+                    }
+
                     builder.Append(FingerprintPathData(token[authorityStart..at]));
                     cursor = at;
                     scan = at;
