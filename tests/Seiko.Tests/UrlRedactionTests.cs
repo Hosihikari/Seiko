@@ -2050,6 +2050,46 @@ public sealed class UrlRedactionTests
 
 
 
+    [Fact]
+    public void Redaction_ExhaustedSingleScalarPoolAvoidsMixedEncodedMarkerCollisions()
+    {
+        var pad = new StringBuilder();
+        for (var value = 0xE000; value <= 0xF8FF; value++)
+        {
+            pad.Append((char)value);
+        }
+
+        for (var value = 0xF0000; value <= 0xFFFFD; value++)
+        {
+            pad.Append(char.ConvertFromUtf32(value));
+        }
+
+        var path = pad.ToString();
+        const char edge = '\uE000';
+        var cases = new (string Input, string Expected)[]
+        {
+            (
+                "https://127.0.0.1/" + path + "/../" + edge + "%EE%80%80/a next",
+                "https://127.0.0.1/%EE%80%80%EE%80%80/a%20next"
+            ),
+            (
+                "https://127.0.0.1/" + path + "/../%EE%80%80" + edge + "/a next",
+                "https://127.0.0.1/%EE%80%80%EE%80%80/a%20next"
+            ),
+            (
+                "https://127.0.0.1/" + path + "/../" + edge + " " + edge + "/a next",
+                "https://127.0.0.1/%EE%80%80%20%EE%80%80/a%20next"
+            ),
+        };
+
+        foreach (var (input, expected) in cases)
+        {
+            Assert.Equal(expected, Urls.RedactAddress(input));
+            Assert.Equal(expected, Urls.RedactUrlAddress(input));
+            Assert.Equal(expected, Urls.RedactValue(input));
+            Assert.Equal(expected, Urls.Redact(new Uri(input)));
+        }
+    }
 
     [Theory]
     [InlineData("done @KEY=SECRET")]

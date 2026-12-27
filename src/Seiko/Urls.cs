@@ -2727,6 +2727,7 @@ public static class Urls
     )
     {
         var originalPath = original[span.Start..span.End];
+        var normalizedPath = NormalizePathForWhitespaceMarkers(original, span);
         // Only path characters can collide with markers; query/fragment bytes
         // are discarded and must not consume the marker pool.
         var usedScalars = new HashSet<int>();
@@ -2750,6 +2751,7 @@ public static class Urls
 
             var marker = NextWhitespaceMarker(
                 originalPath,
+                normalizedPath,
                 usedScalars,
                 usedMarkers,
                 ref nextBmp,
@@ -2779,8 +2781,50 @@ public static class Urls
         return encodings;
     }
 
+    private static string NormalizePathForWhitespaceMarkers(
+        string original,
+        (int Start, int End) span
+    )
+    {
+        var probe = original.ToCharArray();
+        for (var index = span.Start; index < span.End; index++)
+        {
+            if (char.IsWhiteSpace(probe[index]))
+            {
+                probe[index] = 'x';
+            }
+        }
+
+        if (!Uri.TryCreate(new string(probe), UriKind.Absolute, out var uri))
+        {
+            return "";
+        }
+
+        var left = uri.GetLeftPart(UriPartial.Path);
+        var schemeSeparator = left.IndexOf("://", StringComparison.Ordinal);
+        if (schemeSeparator < 0)
+        {
+            return left;
+        }
+
+        var pathStart = left.IndexOf('/', schemeSeparator + 3);
+        return pathStart < 0 ? "" : left[pathStart..];
+    }
+
+    private static bool MarkerCollides(
+        string originalPath,
+        string normalizedPath,
+        string marker,
+        string escape
+    ) =>
+        originalPath.Contains(marker, StringComparison.Ordinal)
+        || originalPath.Contains(escape, StringComparison.OrdinalIgnoreCase)
+        || normalizedPath.Contains(escape, StringComparison.OrdinalIgnoreCase)
+        || normalizedPath.Contains(marker, StringComparison.Ordinal);
+
     private static string NextWhitespaceMarker(
         string originalPath,
+        string normalizedPath,
         HashSet<int> usedScalars,
         HashSet<string> usedMarkers,
         ref int nextBmp,
@@ -2801,9 +2845,7 @@ public static class Urls
             }
 
             escape = Uri.EscapeDataString(marker);
-            if (
-                originalPath.Contains(escape, StringComparison.OrdinalIgnoreCase)
-            )
+            if (MarkerCollides(originalPath, normalizedPath, marker, escape))
             {
                 continue;
             }
@@ -2825,9 +2867,7 @@ public static class Urls
             }
 
             escape = Uri.EscapeDataString(marker);
-            if (
-                originalPath.Contains(escape, StringComparison.OrdinalIgnoreCase)
-            )
+            if (MarkerCollides(originalPath, normalizedPath, marker, escape))
             {
                 continue;
             }
@@ -2844,23 +2884,26 @@ public static class Urls
             var firstChar = (char)first;
             for (var second = 0xE000; second <= 0xF8FF; second++)
             {
+                if (first == second)
+                {
+                    continue;
+                }
+
                 var marker = string.Concat(firstChar, (char)second);
                 if (
                     usedMarkers.Contains(marker)
-                    || originalPath.Contains(marker, StringComparison.Ordinal)
+                    || MarkerCollides(
+                        originalPath,
+                        normalizedPath,
+                        marker,
+                        Uri.EscapeDataString(marker)
+                    )
                 )
                 {
                     continue;
                 }
 
                 escape = Uri.EscapeDataString(marker);
-                if (
-                    originalPath.Contains(escape, StringComparison.OrdinalIgnoreCase)
-                )
-                {
-                    continue;
-                }
-
                 usedMarkers.Add(marker);
                 return marker;
             }
