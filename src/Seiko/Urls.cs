@@ -1059,7 +1059,8 @@ public static class Urls
         {
             return IsSingleDiagnosticWord(first)
                 || IsUnsegmentedDiagnosticWord(words[0])
-                || IsProtocolDiagnosticToken(words[0]);
+                || IsProtocolDiagnosticToken(words[0])
+                || IsStructuredDiagnosticCodeToken(words[0]);
         }
 
         var second = CleanDiagnosticWord(words[1]);
@@ -1093,6 +1094,7 @@ public static class Urls
             return false;
         }
 
+        var first = CleanDiagnosticWord(words[0]);
         var knownCount = 0;
         var unknownCount = 0;
         var firstKnown = false;
@@ -1137,8 +1139,8 @@ public static class Urls
             if (
                 count < 3
                 || hasCode
-                || !AllWordsAreUppercaseAscii(words, count)
-                || CleanDiagnosticWord(words[0]) is "status:" or "status="
+                || !AllWordsHaveNoLowercaseAscii(words, count)
+                || first is ("status:" or "status=")
             )
             {
                 return false;
@@ -1160,13 +1162,33 @@ public static class Urls
             return true;
         }
 
-        if (IsSingleDiagnosticWord(CleanDiagnosticWord(words[0])))
+        if (IsSingleDiagnosticWord(CleanDiagnosticWord(words[0])) && KeepsStrictPrefix(first))
         {
             return false;
         }
 
         return count >= 3 || firstKnown;
     }
+
+    // These leading words announce an outcome or status rather than a normal
+    // error phrase, so they keep the old strict boundary (for example
+    // "error secret" still hides). Other single-word diagnostics such as
+    // "invalid" may prefix ordinary descriptive words ("invalid argument").
+    private static bool KeepsStrictPrefix(string first) =>
+        first
+            is "error"
+                or "fail"
+                or "failed"
+                or "failure"
+                or "timeout"
+                or "retry"
+                or "done"
+                or "success"
+                or "succeeded"
+                or "complete"
+                or "completed"
+        || first.StartsWith("status", StringComparison.Ordinal)
+        || (first.Length == 3 && IsAllAsciiDigits(first));
 
     private static bool IsAllUppercaseAsciiWord(string word)
     {
@@ -1184,7 +1206,7 @@ public static class Urls
         return hasLetter;
     }
 
-    private static bool AllWordsAreUppercaseAscii(string[] words, int count)
+    private static bool AllWordsHaveNoLowercaseAscii(string[] words, int count)
     {
         for (var index = 0; index < count; index++)
         {
@@ -1272,24 +1294,92 @@ public static class Urls
 
     private static bool IsDiagnosticCodeWord(string token)
     {
-        var start = 0;
-        var end = token.Length;
-        while (start < end && IsDiagnosticCodePunctuation(token[start]))
+        var core = TrimDiagnosticWord(token);
+        if (core.Length is >= 1 and <= 8 && IsAllAsciiDigits(core))
         {
-            start++;
+            return true;
         }
 
-        while (end > start && IsDiagnosticCodePunctuation(token[end - 1]))
+        if (
+            core.Length is >= 3 and <= 18
+            && core.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            && core[2..].All(char.IsAsciiHexDigit)
+        )
         {
-            end--;
+            return true;
         }
 
-        var core = token.AsSpan(start, end - start);
-        return core.Length is >= 1 and <= 8 && IsAllAsciiDigits(core);
+        if (IsErrnoDiagnosticToken(core))
+        {
+            return true;
+        }
+
+        return IsSymbolicErrorCode(core);
     }
 
-    private static bool IsDiagnosticCodePunctuation(char character) =>
-        char.IsPunctuation(character) || char.IsSymbol(character);
+    private static bool IsErrnoDiagnosticToken(string token)
+    {
+        if (
+            token.Length <= 6
+            || !token.StartsWith("errno", StringComparison.OrdinalIgnoreCase)
+            || token[5] is not ('=' or ':')
+        )
+        {
+            return false;
+        }
+
+        var value = token[6..];
+        if (value.Length is >= 1 and <= 8 && IsAllAsciiDigits(value))
+        {
+            return true;
+        }
+
+        return IsSymbolicErrorCode(value);
+    }
+
+    private static bool IsStructuredDiagnosticCodeToken(string token)
+    {
+        if (IsProtocolDiagnosticToken(token))
+        {
+            return true;
+        }
+
+        var core = TrimDiagnosticWord(token);
+        if (IsAllAsciiDigits(core))
+        {
+            return core.Length == 3;
+        }
+
+        return IsDiagnosticCodeWord(token);
+    }
+
+    private static bool IsSymbolicErrorCode(string word)
+    {
+        var start = word.StartsWith("WSA", StringComparison.Ordinal) ? 3 : 0;
+        if (
+            word.Length - start < 3
+            || word[start] != 'E'
+            || word.Length > 32
+        )
+        {
+            return false;
+        }
+
+        for (var index = start + 1; index < word.Length; index++)
+        {
+            var character = word[index];
+            if (
+                !char.IsAsciiLetterUpper(character)
+                && !char.IsAsciiDigit(character)
+                && character != '_'
+            )
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool IsOrdinaryDiagnosticWord(string token)
     {
@@ -1584,14 +1674,17 @@ public static class Urls
         "aborted",
         "access",
         "address",
+        "argument",
         "authentication",
         "authorization",
+        "available",
         "bad",
         "blocked",
         "body",
         "broken",
         "buffer",
         "busy",
+        "call",
         "canceled",
         "cancelled",
         "cannot",
@@ -1614,9 +1707,12 @@ public static class Urls
         "decode",
         "decoding",
         "denied",
+        "descriptor",
         "disconnected",
         "disk",
+        "directory",
         "dns",
+        "domain",
         "done",
         "down",
         "duplicate",
@@ -1626,6 +1722,7 @@ public static class Urls
         "end",
         "entity",
         "eof",
+        "errno",
         "econnaborted",
         "econnrefused",
         "econnreset",
@@ -1642,12 +1739,15 @@ public static class Urls
         "failed",
         "failing",
         "failure",
+        "family",
         "file",
         "finish",
         "finished",
         "forbidden",
+        "format",
         "found",
         "full",
+        "function",
         "gateway",
         "handshake",
         "handshaking",
@@ -1659,8 +1759,12 @@ public static class Urls
         "hostnames",
         "http",
         "https",
+        "illegal",
+        "implemented",
         "incomplete",
         "insecure",
+        "input",
+        "input/output",
         "interrupted",
         "invalid",
         "io",
@@ -1668,23 +1772,30 @@ public static class Urls
         "large",
         "length",
         "limit",
+        "link",
+        "list",
         "load",
         "loading",
+        "long",
         "lookup",
         "lost",
         "malformed",
+        "medium",
         "message",
         "mismatched",
         "missing",
         "name",
         "network",
+        "number",
         "nxdomain",
         "ok",
         "okay",
         "open",
         "operation",
         "operations",
+        "option",
         "out",
+        "output",
         "overflow",
         "oversized",
         "parse",
@@ -1692,12 +1803,15 @@ public static class Urls
         "payload",
         "peer",
         "permission",
+        "permitted",
         "pipe",
         "port",
         "process",
+        "protocol",
         "proxy",
         "query",
         "quota",
+        "range",
         "read",
         "reading",
         "receive",
@@ -1719,10 +1833,12 @@ public static class Urls
         "resources",
         "reset",
         "response",
+        "result",
         "retry",
         "retrylater",
         "retrying",
         "return",
+        "seek",
         "send",
         "sending",
         "server",
@@ -1746,6 +1862,9 @@ public static class Urls
         "succeeded",
         "succeeding",
         "success",
+        "such",
+        "system",
+        "text",
         "timeout",
         "timeouts",
         "timed",
@@ -1764,6 +1883,7 @@ public static class Urls
         "unsupported",
         "unexpected",
         "upstream",
+        "value",
         "verification",
         "verify",
         "verifying",
@@ -2161,8 +2281,25 @@ public static class Urls
         return TrimDiagnosticWord(lower);
     }
 
-    private static string TrimDiagnosticWord(string word) =>
-        word.TrimEnd('.', ',', ';', ':', '!', '?', ')', '\'', '"');
+    private static string TrimDiagnosticWord(string word)
+    {
+        var start = 0;
+        var end = word.Length;
+        while (start < end && IsDiagnosticCodePunctuation(word[start]))
+        {
+            start++;
+        }
+
+        while (end > start && IsDiagnosticCodePunctuation(word[end - 1]))
+        {
+            end--;
+        }
+
+        return word[start..end];
+    }
+
+    private static bool IsDiagnosticCodePunctuation(char character) =>
+        char.IsPunctuation(character) || char.IsSymbol(character);
 
     private static string RedactHttpCandidate(string candidate)
     {
