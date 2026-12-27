@@ -5419,6 +5419,10 @@ public sealed class MirrorTests
         "http://127.0.0.1/a%20http://*c63ec8b2409dc67b@v1.net/path",
         "http://127.0.0.1/a%20http://v1.net/path"
     )]
+    [InlineData(
+        "http://127.0.0.1/a%20http://lib:34@v1.net/path",
+        "http://127.0.0.1/a%20http://v1.net/path",
+        "http://127.0.0.1/a%20http://*425c759418b52e89@v1.net/path",
         "http://127.0.0.1/a%20http://v1.net/path"
     )]
     [InlineData(
@@ -5580,6 +5584,25 @@ public sealed class MirrorTests
                 "https://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r",
                 "https://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r"
             },
+            {
+                "https://127.0.0.1/p q:b@v/r?key=SECRET",
+                "https://127.0.0.1/p%20q:*3e23e8160039594a@v/r",
+                "https://127.0.0.1/p%20q:*3e23e8160039594a@v/r"
+            },
+            {
+                "https://127.0.0.1/p q:c@v/r?key=SECRET",
+                "https://127.0.0.1/p%20q:*2e7d2c03a9507ae2@v/r",
+                "https://127.0.0.1/p%20q:*2e7d2c03a9507ae2@v/r"
+            },
+            {
+                "https://127.0.0.1/p /q:b@v/r?key=SECRET",
+                "https://127.0.0.1/p%20/*4fbde1ef38776b63@v/r",
+                "https://127.0.0.1/p%20/*4fbde1ef38776b63@v/r"
+            },
+            {
+                "https://127.0.0.1/p /q:c@v/r?key=SECRET",
+                "https://127.0.0.1/p%20/*9c8d3232d7f722a3@v/r",
+                "https://127.0.0.1/p%20/*9c8d3232d7f722a3@v/r"
             },
             {
                 "https://127.0.0.1/p v/r",
@@ -5747,6 +5770,10 @@ public sealed class MirrorTests
                 "http://127.0.0.1/a%20http://*c63ec8b2409dc67b@v1.net/path",
                 "http://127.0.0.1/a%20http://*c63ec8b2409dc67b@v1.net/path"
             },
+            {
+                "http://127.0.0.1/a%20http://lib:34@v1.net/path",
+                "http://127.0.0.1/a%20http://*425c759418b52e89@v1.net/path",
+                "http://127.0.0.1/a%20http://*425c759418b52e89@v1.net/path"
             },
             {
                 "http://127.0.0.1/pkg/https://lib@v1/index.json",

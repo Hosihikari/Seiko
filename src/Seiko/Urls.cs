@@ -3063,10 +3063,7 @@ public static class Urls
             || token.StartsWith("\\\\", StringComparison.Ordinal)
         )
         {
-            var masked = MaskMalformedAddressIdentity(token);
-            return FindNextHttp(masked, 0) >= 0
-                ? RedactEmbeddedHttpMarkers(masked, preserveIdentity: true)
-                : masked;
+            return MaskMalformedAddressIdentity(token);
         }
 
         if (token.StartsWith('/'))

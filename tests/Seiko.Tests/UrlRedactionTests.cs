@@ -2048,6 +2048,84 @@ public sealed class UrlRedactionTests
         Assert.DoesNotContain("PASS", text);
     }
 
+    [Theory]
+    [InlineData(
+        "https://127.0.0.1/p q:a@v/r?key=SECRET",
+        "https://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r",
+        "https://127.0.0.1/p q:*ca978112ca1bbdca@v/r"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p q:b@v/r?key=SECRET",
+        "https://127.0.0.1/p%20q:*3e23e8160039594a@v/r",
+        "https://127.0.0.1/p q:*3e23e8160039594a@v/r"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p q:c@v/r?key=SECRET",
+        "https://127.0.0.1/p%20q:*2e7d2c03a9507ae2@v/r",
+        "https://127.0.0.1/p q:*2e7d2c03a9507ae2@v/r"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p%20q:a@v/r?key=SECRET",
+        "https://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r",
+        "https://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p /q:a@v/r?key=SECRET",
+        "https://127.0.0.1/p%20/*eb6e41176731c9ae@v/r",
+        "https://127.0.0.1/p /*eb6e41176731c9ae@v/r"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p /q:b@v/r?key=SECRET",
+        "https://127.0.0.1/p%20/*4fbde1ef38776b63@v/r",
+        "https://127.0.0.1/p /*4fbde1ef38776b63@v/r"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p /q:c@v/r?key=SECRET",
+        "https://127.0.0.1/p%20/*9c8d3232d7f722a3@v/r",
+        "https://127.0.0.1/p /*9c8d3232d7f722a3@v/r"
+    )]
+    public void Redaction_EqualLengthHttpPathDataRemainsDistinctAcrossModes(
+        string input,
+        string structuredExpected,
+        string textExpected
+    )
+    {
+        Assert.Equal(structuredExpected, Urls.RedactAddress(input));
+        Assert.Equal(structuredExpected, Urls.RedactUrlAddress(input));
+        Assert.Equal(structuredExpected, Urls.RedactValue(input));
+        Assert.Equal(textExpected, Urls.RedactText(input));
+    }
+
+    [Fact]
+    public void Redaction_HttpPathDataVariantsStayDistinctIncludingEmbeddedAuthorityShapes()
+    {
+        var qa = Urls.RedactAddress("https://127.0.0.1/p q:a@v/r?key=SECRET");
+        var qb = Urls.RedactAddress("https://127.0.0.1/p q:b@v/r?key=SECRET");
+        var qc = Urls.RedactAddress("https://127.0.0.1/p q:c@v/r?key=SECRET");
+        Assert.NotEqual(qa, qb);
+        Assert.NotEqual(qa, qc);
+        Assert.NotEqual(qb, qc);
+
+        var embedded12 = Urls.RedactAddress(
+            "https://127.0.0.1/p http://lib:12@v1.net/path"
+        );
+        var embedded34 = Urls.RedactAddress(
+            "https://127.0.0.1/p http://lib:34@v1.net/path"
+        );
+        Assert.Equal(
+            "https://127.0.0.1/p%20http://*c63ec8b2409dc67b@v1.net/path",
+            embedded12
+        );
+        Assert.Equal(
+            "https://127.0.0.1/p%20http://*425c759418b52e89@v1.net/path",
+            embedded34
+        );
+        Assert.NotEqual(embedded12, embedded34);
+        Assert.Equal(
+            embedded12,
+            Urls.RedactAddress("https://127.0.0.1/p%20http://lib:12@v1.net/path")
+        );
+    }
 
 
     [Fact]
@@ -2129,6 +2207,24 @@ public sealed class UrlRedactionTests
     }
 
 
+    [Theory]
+    [InlineData("https://127.0.0.1/p https://user:!--_@intranet/a")]
+    [InlineData("https://127.0.0.1/p /q:!$@v/r")]
+    [InlineData("https://127.0.0.1/p q:a@v/r")]
+    [InlineData("C:foo@v1/index.json")]
+    [InlineData("C:pkg@v1/a b#prod")]
+    public void Redact_FingerprintedIdentityMasksRemainStableWhenRedactedAgain(string input)
+    {
+        var address = Urls.RedactAddress(input);
+        var urlAddress = Urls.RedactUrlAddress(input);
+        var value = Urls.RedactValue(input);
+        var text = Urls.RedactText(input);
+
+        Assert.Equal(address, Urls.RedactAddress(address));
+        Assert.Equal(urlAddress, Urls.RedactUrlAddress(urlAddress));
+        Assert.Equal(value, Urls.RedactValue(value));
+        Assert.Equal(text, Urls.RedactText(text));
+    }
 
     [Theory]
     [InlineData(
