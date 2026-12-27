@@ -1050,6 +1050,10 @@ public sealed class UrlRedactionTests
         "error https://127.0.0.1/a?x=abc DNS lookup failed",
         "error https://127.0.0.1/a DNS lookup failed"
     )]
+    [InlineData(
+        "error https://127.0.0.1/a?x=abc 密码SECRET",
+        "error https://127.0.0.1/a"
+    )]
     public void RedactText_QueryTailKeepsDiagnosticsWithoutDroppingSecrets(
         string input,
         string expected
@@ -2343,10 +2347,17 @@ public sealed class UrlRedactionTests
     [InlineData("too many redirects")]
     [InlineData("malformed response")]
     [InlineData("disk full")]
+    [InlineData("Disk Full")]
     [InlineData("request entity too large")]
+    [InlineData("Request Entity Too Large")]
     [InlineData("read-only file system")]
+    [InlineData("Read-only file system")]
+    [InlineData("Read-Only File System")]
     [InlineData("service temporarily unavailable")]
+    [InlineData("Service Temporarily Unavailable")]
+    [InlineData("resource busy")]
     [InlineData("no space left on device")]
+    [InlineData("磁盘空间不足")]
     public void RedactText_QueryAndFragmentTailPreserveCompositionalDiagnostics(string tail)
     {
         foreach (var marker in new[] { "?x=abc ", "#x=abc " })

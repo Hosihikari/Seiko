@@ -8795,10 +8795,17 @@ public sealed class MirrorTests
     [InlineData("malformed response")]
     [InlineData("operation canceled")]
     [InlineData("disk full")]
+    [InlineData("Disk Full")]
     [InlineData("request entity too large")]
+    [InlineData("Request Entity Too Large")]
     [InlineData("read-only file system")]
+    [InlineData("Read-only file system")]
+    [InlineData("Read-Only File System")]
     [InlineData("service temporarily unavailable")]
+    [InlineData("Service Temporarily Unavailable")]
+    [InlineData("resource busy")]
     [InlineData("no space left on device")]
+    [InlineData("磁盘空间不足")]
     public void Mcp_AuditPreservesReportedDiagnosticsInSourceRemove(string tail)
     {
         var expected = $"error https://127.0.0.1/a {tail}";

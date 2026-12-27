@@ -1057,7 +1057,7 @@ public static class Urls
         var first = CleanDiagnosticWord(words[0]);
         if (count == 1)
         {
-            return IsSingleDiagnosticWord(first);
+            return IsSingleDiagnosticWord(first) || IsUnsegmentedDiagnosticWord(words[0]);
         }
 
         var second = CleanDiagnosticWord(words[1]);
@@ -1079,10 +1079,10 @@ public static class Urls
             || IsCompositionalDiagnosticPhrase(words, count);
     }
 
-    // Ordinary lowercase words are allowed when the phrase has a diagnostic
-    // anchor, so unseen combinations such as "disk full" or "request entity
-    // too large" survive without extending a phrase table. Prefix markers
-    // keep their stricter old behavior so "error secret" still hides.
+    // Ordinary words are allowed when the phrase has a diagnostic anchor, so
+    // unseen combinations such as "disk full" or "request entity too large"
+    // survive without extending a phrase table. Prefix markers keep their
+    // stricter old behavior so "error secret" still hides.
     private static bool IsCompositionalDiagnosticPhrase(string[] words, int count)
     {
         if (count < 2)
@@ -1093,6 +1093,7 @@ public static class Urls
         var knownCount = 0;
         var unknownCount = 0;
         var firstKnown = false;
+        var hasUnsegmented = false;
         for (var index = 0; index < count; index++)
         {
             var token = words[index];
@@ -1104,12 +1105,18 @@ public static class Urls
                 continue;
             }
 
-            if (!IsOrdinaryLowercaseDiagnosticWord(token))
+            if (!IsOrdinaryDiagnosticWord(token))
             {
                 return false;
             }
 
+            hasUnsegmented |= ContainsNonAsciiLetter(token);
             unknownCount++;
+        }
+
+        if (hasUnsegmented)
+        {
+            return true;
         }
 
         if (knownCount == 0)
@@ -1130,7 +1137,7 @@ public static class Urls
         return count >= 3 || firstKnown;
     }
 
-    private static bool IsOrdinaryLowercaseDiagnosticWord(string token)
+    private static bool IsOrdinaryDiagnosticWord(string token)
     {
         var word = TrimDiagnosticWord(token);
         if (word.Length < 2)
@@ -1139,33 +1146,94 @@ public static class Urls
         }
 
         var letters = 0;
+        var allLower = true;
+        var titleCase = true;
+        var sentenceCase = true;
+        var seenLetter = false;
+        var segmentStart = true;
         for (var index = 0; index < word.Length; index++)
         {
             var current = word[index];
             if (current == '-')
             {
-                if (
-                    index == 0
-                    || index == word.Length - 1
-                    || word[index - 1] == '-'
-                )
+                if (segmentStart || index == word.Length - 1 || word[index + 1] == '-')
                 {
                     return false;
                 }
 
+                segmentStart = true;
                 continue;
             }
 
-            if (!char.IsAsciiLetterLower(current))
+            if (!char.IsLetter(current))
             {
                 return false;
             }
 
             letters++;
+            if (!char.IsAscii(current))
+            {
+                seenLetter = true;
+                segmentStart = false;
+                continue;
+            }
+
+            var lower = char.IsAsciiLetterLower(current);
+            allLower &= lower;
+            titleCase &= segmentStart ? !lower : lower;
+            sentenceCase &= seenLetter ? lower : !lower;
+            seenLetter = true;
+            segmentStart = false;
         }
 
-        return letters >= 2;
+        if (letters < 2 || segmentStart)
+        {
+            return false;
+        }
+
+        return allLower || titleCase || sentenceCase;
     }
+
+    private static bool IsUnsegmentedDiagnosticWord(string token)
+    {
+        var word = TrimDiagnosticWord(token);
+        if (word.Length < 2 || !ContainsNonAsciiLetter(word))
+        {
+            return false;
+        }
+
+        var letters = 0;
+        var segmentStart = true;
+        foreach (var current in word)
+        {
+            if (current == '-')
+            {
+                if (segmentStart)
+                {
+                    return false;
+                }
+
+                segmentStart = true;
+                continue;
+            }
+
+            if (
+                !char.IsLetter(current)
+                || (char.IsAscii(current) && !char.IsAsciiLetterLower(current))
+            )
+            {
+                return false;
+            }
+
+            letters++;
+            segmentStart = false;
+        }
+
+        return letters >= 2 && !segmentStart;
+    }
+
+    private static bool ContainsNonAsciiLetter(string word) =>
+        word.Any(character => char.IsLetter(character) && !char.IsAscii(character));
 
     // Phrases are compositional rather than a fixed phrase table: every word
     // must belong to the diagnostic vocabulary, with at least one content
@@ -1473,6 +1541,8 @@ public static class Urls
         "resolve",
         "resolved",
         "resolving",
+        "resource",
+        "resources",
         "reset",
         "response",
         "retry",
