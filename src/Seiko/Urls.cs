@@ -333,7 +333,7 @@ public static class Urls
             var urlStart = FindNextHttp(text, cursor);
             if (urlStart < 0)
             {
-                builder.Append(RedactProse(text[cursor..], preserveIdentity: hadUrl));
+                builder.Append(RedactProse(text[cursor..], preservePathIdentity: hadUrl));
                 break;
             }
 
@@ -345,7 +345,7 @@ public static class Urls
                     proseEnd--;
                 }
 
-                builder.Append(RedactProse(text[cursor..proseEnd], preserveIdentity: hadUrl));
+                builder.Append(RedactProse(text[cursor..proseEnd], preservePathIdentity: hadUrl));
                 builder.Append(text, proseEnd, urlStart - proseEnd);
             }
 
@@ -1935,7 +1935,7 @@ public static class Urls
     private static string RedactSingleHttpAddress(string candidate) =>
         RedactHttpCandidate(candidate);
 
-    private static string RedactProse(string text, bool preserveIdentity = false)
+    private static string RedactProse(string text, bool preservePathIdentity = false)
     {
         if (
             !text.Contains('@', StringComparison.Ordinal)
@@ -2051,7 +2051,7 @@ public static class Urls
                     var regionEnd = tokens[atToken].End;
                     var region = text[regionStart..regionEnd];
                     builder.Append(text[cursor..regionStart]);
-                    builder.Append(RedactProseCredentialRegion(region, preserveIdentity));
+                    builder.Append(RedactProseCredentialRegion(region, preservePathIdentity));
                     cursor = regionEnd;
                     current = atToken + 1;
                     continue;
@@ -2098,7 +2098,7 @@ public static class Urls
         return builder.ToString();
     }
 
-    private static string RedactProseCredentialRegion(string region, bool preserveIdentity)
+    private static string RedactProseCredentialRegion(string region, bool preservePathIdentity)
     {
         if (TryUnwrapWrappedDriveRelative(region, out var lead, out var core, out var trail))
         {
@@ -2113,9 +2113,9 @@ public static class Urls
             || StartsSchemedAuthority(region)
             ? StripMalformedAddress(region)
             : IsDrivePath(region)
-                ? MaskLocalDrivePathIdentity(region)
-                : preserveIdentity
-                    ? MaskMalformedAddressIdentity(region)
+                ? EncodeDrivePathIdentity(region)
+                : preservePathIdentity
+                    ? EncodePathDataIdentity(region)
                     : StripMalformedAddress(region);
     }
 
@@ -2309,23 +2309,107 @@ public static class Urls
             : stripped;
     }
 
+    // A literal whitespace boundary inside an address value separates an
+    // independent address from the path data before it. Its URI userinfo is
+    // stripped per ADR-0015 rather than turned into a credential-derived
+    // identifier; path data identity is handled separately.
+    private static string StripIndependentAddressToken(string token)
+    {
+        var visible = TryFindCredentialSpan(
+            token,
+            out var start,
+            out var end,
+            allowPathFallback: !HasPlainHttpAuthority(token)
+        )
+            ? token[..start] + token[end..]
+            : token;
+        var cut = visible.IndexOfAny(['?', '#']);
+        var stripped = cut < 0 ? visible : visible[..cut];
+        return FindNextHttp(stripped, 0) >= 0
+            ? RedactEmbeddedHttpMarkers(stripped)
+            : stripped;
+    }
+
+    private static bool StartsIndependentAddressToken(string token) =>
+        StartsHttpScheme(token)
+        || StartsSchemedAuthority(token)
+        || token.StartsWith("//", StringComparison.Ordinal)
+        || token.StartsWith("\\\\", StringComparison.Ordinal);
+
+    private static bool HasPlainHttpAuthority(string value)
+    {
+        var separator = value.IndexOf("://", StringComparison.Ordinal);
+        if (separator <= 0)
+        {
+            return false;
+        }
+
+        var scheme = value.AsSpan(0, separator);
+        if (
+            !scheme.Equals("http", StringComparison.OrdinalIgnoreCase)
+            && !scheme.Equals("https", StringComparison.OrdinalIgnoreCase)
+        )
+        {
+            return false;
+        }
+
+        var authorityStart = separator + 3;
+        var authorityEnd = value.IndexOfAny(['/', '?', '#'], authorityStart);
+        if (authorityEnd < 0)
+        {
+            authorityEnd = value.Length;
+        }
+
+        if (authorityEnd <= authorityStart)
+        {
+            return false;
+        }
+
+        var colon = value.IndexOf(':', authorityStart, authorityEnd - authorityStart);
+        if (colon < 0)
+        {
+            return true;
+        }
+
+        if (value.IndexOf(':', colon + 1, authorityEnd - colon - 1) >= 0)
+        {
+            return false;
+        }
+
+        var port = value.AsSpan(colon + 1, authorityEnd - colon - 1);
+        if (port.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var character in port)
+        {
+            if (!char.IsAsciiDigit(character))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static bool StartsSchemedAuthority(string value)
     {
         var separator = value.IndexOf("://", StringComparison.Ordinal);
         return separator > 0 && IsScheme(value.AsSpan(0, separator));
     }
 
-    private static string MaskMalformedAddressIdentity(string candidate)
+    private static string EncodePathDataIdentity(string candidate)
     {
-        var masked = MaskCredentialSpanIdentity(candidate);
+        var masked = EncodePathDataSpan(candidate);
         var cut = masked.IndexOfAny(['?', '#']);
         var stripped = cut < 0 ? masked : masked[..cut];
         return FindNextHttp(stripped, 0) >= 0
-            ? RedactEmbeddedHttpMarkers(stripped, preserveIdentity: true)
+            ? RedactEmbeddedHttpMarkers(stripped, preservePathIdentity: true)
             : stripped;
     }
 
-    private static string MaskCredentialSpanIdentity(string candidate)
+    private static string EncodePathDataSpan(string candidate)
     {
         if (!TryFindCredentialSpan(candidate, out var start, out var end) || end <= start)
         {
@@ -2342,13 +2426,16 @@ public static class Urls
 
         var builder = new StringBuilder(candidate.Length + 20);
         builder.Append(candidate, 0, contentStart);
-        builder.Append(FingerprintCredentialContent(candidate[contentStart..at]));
+        builder.Append(FingerprintPathData(candidate[contentStart..at]));
         builder.Append('@');
         builder.Append(candidate, end, candidate.Length - end);
         return builder.ToString();
     }
 
-    private static string FingerprintCredentialContent(string content)
+    // Location identity for ambiguous path data (drive-relative prefixes,
+    // bare local hash tails, and credential-shaped path tokens). Userinfo in
+    // a definite URL authority is stripped instead of fingerprinted.
+    private static string FingerprintPathData(string content)
     {
         if (IsFingerprintContent(content))
         {
@@ -2377,12 +2464,12 @@ public static class Urls
         return true;
     }
 
-    private static string MaskLocalDrivePathIdentity(string value)
+    private static string EncodeDrivePathIdentity(string value)
     {
-        var masked = MaskCredentialSpanIdentity(value);
+        var masked = EncodePathDataSpan(value);
         // `?` cannot occur in a Windows file name, while `#` is an ordinary
-        // path character: keep its directory suffix, and mask a bare trailing
-        // fragment so it still locates the same path without exposing it.
+        // path character: keep its directory suffix, and identify a bare
+        // trailing fragment so it still locates the same path.
         var query = masked.IndexOf('?');
         if (query >= 0)
         {
@@ -2398,13 +2485,18 @@ public static class Urls
         {
             masked =
                 masked[..(hash + 1)]
-                + FingerprintCredentialContent(masked[(hash + 1)..]);
+                + FingerprintPathData(masked[(hash + 1)..]);
         }
 
         return masked;
     }
 
-    private static bool TryFindCredentialSpan(string value, out int start, out int end)
+    private static bool TryFindCredentialSpan(
+        string value,
+        out int start,
+        out int end,
+        bool allowPathFallback = true
+    )
     {
         start = -1;
         end = -1;
@@ -2452,6 +2544,11 @@ public static class Urls
             start = authorityStart;
             end = authorityAt + 1;
             return true;
+        }
+
+        if (!allowPathFallback)
+        {
+            return false;
         }
 
         var lastAt = value.LastIndexOf('@');
@@ -2701,7 +2798,7 @@ public static class Urls
 
             if (IsAmbiguousDriveRelativePath(trimmed))
             {
-                return MaskLocalDrivePathIdentity(trimmed);
+                return EncodeDrivePathIdentity(trimmed);
             }
 
             if (trimmed.Contains('?', StringComparison.Ordinal))
@@ -3106,6 +3203,7 @@ public static class Urls
         builder.Append(value, 0, pathStart);
         var index = 0;
         var pendingIndependent = false;
+        var pendingWhitespaceBoundary = false;
         while (index < path.Length)
         {
             while (
@@ -3116,7 +3214,8 @@ public static class Urls
                     markerEncodings,
                     out var length,
                     out var replacement,
-                    out var delimiterIndependent
+                    out var delimiterIndependent,
+                    out var delimiterWhitespaceBoundary
                 )
             )
             {
@@ -3124,6 +3223,7 @@ public static class Urls
                 if (delimiterIndependent)
                 {
                     pendingIndependent = true;
+                    pendingWhitespaceBoundary = delimiterWhitespaceBoundary;
                 }
 
                 index += length;
@@ -3143,6 +3243,7 @@ public static class Urls
                     markerEncodings,
                     out _,
                     out _,
+                    out _,
                     out _
                 )
             )
@@ -3151,8 +3252,16 @@ public static class Urls
             }
 
             var independent = pendingIndependent || stripUnmarkedTokens;
+            var whitespaceBoundary = pendingWhitespaceBoundary;
             pendingIndependent = false;
-            builder.Append(RedactPathDataToken(path[tokenStart..index], independent));
+            pendingWhitespaceBoundary = false;
+            builder.Append(
+                RedactPathDataToken(
+                    path[tokenStart..index],
+                    independent,
+                    whitespaceBoundary
+                )
+            );
         }
 
         return builder.ToString();
@@ -3164,7 +3273,8 @@ public static class Urls
         IReadOnlyDictionary<string, string>? markerEncodings,
         out int length,
         out string replacement,
-        out bool independent
+        out bool independent,
+        out bool whitespaceBoundary
     )
     {
         if (IsEncodedSpace(path, index))
@@ -3172,6 +3282,7 @@ public static class Urls
             length = 3;
             replacement = "%20";
             independent = true;
+            whitespaceBoundary = false;
             return true;
         }
 
@@ -3194,6 +3305,7 @@ public static class Urls
                     length = pair.Key.Length;
                     replacement = pair.Value;
                     independent = true;
+                    whitespaceBoundary = true;
                     return true;
                 }
             }
@@ -3204,12 +3316,14 @@ public static class Urls
             length = 1;
             replacement = "%20";
             independent = false;
+            whitespaceBoundary = true;
             return true;
         }
 
         length = 0;
         replacement = "";
         independent = false;
+        whitespaceBoundary = false;
         return false;
     }
 
@@ -3219,7 +3333,11 @@ public static class Urls
         && value[index + 1] == '2'
         && value[index + 2] == '0';
 
-    private static string RedactPathDataToken(string token, bool independentToken)
+    private static string RedactPathDataToken(
+        string token,
+        bool independentToken,
+        bool whitespaceBoundary
+    )
     {
         if (!independentToken)
         {
@@ -3230,11 +3348,19 @@ public static class Urls
         }
 
         if (
+            whitespaceBoundary
+            && StartsIndependentAddressToken(token)
+        )
+        {
+            return StripIndependentAddressToken(token);
+        }
+
+        if (
             token.StartsWith("//", StringComparison.Ordinal)
             || token.StartsWith("\\\\", StringComparison.Ordinal)
         )
         {
-            return MaskMalformedAddressIdentity(token);
+            return EncodePathDataIdentity(token);
         }
 
         if (token.StartsWith('/'))
@@ -3242,7 +3368,7 @@ public static class Urls
             var slashAt = token.LastIndexOf('@');
             return slashAt <= 0 || slashAt + 1 >= token.Length
                 ? token
-                : MaskMalformedAddressIdentity(token);
+                : EncodePathDataIdentity(token);
         }
 
         if (IsDrivePath(token))
@@ -3250,17 +3376,17 @@ public static class Urls
             var driveAt = token.LastIndexOf('@');
             return driveAt <= 1 || driveAt + 1 >= token.Length
                 ? token
-                : MaskMalformedAddressIdentity(token);
+                : EncodePathDataIdentity(token);
         }
 
         return token.Contains('@', StringComparison.Ordinal)
-            ? MaskMalformedAddressIdentity(token)
+            ? EncodePathDataIdentity(token)
             : token;
     }
 
     private static string RedactEmbeddedHttpMarkers(
         string token,
-        bool preserveIdentity = false
+        bool preservePathIdentity = false
     )
     {
         StringBuilder? builder = null;
@@ -3292,9 +3418,9 @@ public static class Urls
             {
                 builder ??= new StringBuilder(token.Length);
                 builder.Append(token, cursor, authorityStart - cursor);
-                if (preserveIdentity)
+                if (preservePathIdentity)
                 {
-                    builder.Append(FingerprintCredentialContent(token[authorityStart..at]));
+                    builder.Append(FingerprintPathData(token[authorityStart..at]));
                     cursor = at;
                     scan = at;
                     continue;

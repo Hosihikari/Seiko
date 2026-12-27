@@ -120,7 +120,7 @@ public sealed class UrlRedactionTests
             { "\\\\user:PASS@127.0.0.1\\a?sig=SECRET", "\\\\127.0.0.1\\a" },
             {
                 "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/a%20https://*f690cae7c1865221@127.0.0.1/b"
+                "https://127.0.0.1/a%20https://127.0.0.1/b"
             },
             { "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
             { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
@@ -260,7 +260,7 @@ public sealed class UrlRedactionTests
             { "u:PASS@127.0.0.1/a", "u:*2f9acb02faa121bb@127.0.0.1/a" },
             {
                 "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/a%20https://*f690cae7c1865221@127.0.0.1/b"
+                "https://127.0.0.1/a%20https://127.0.0.1/b"
             },
             { "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
             { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
@@ -661,11 +661,11 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@localhost/a",
-        "https://127.0.0.1/a%20//*42112e20e80d5c7d@localhost/a"
+        "https://127.0.0.1/a%20//localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a failed //user:PASS@127.0.0.1",
-        "https://127.0.0.1/a%20failed%20//*f690cae7c1865221@127.0.0.1"
+        "https://127.0.0.1/a%20failed%20//127.0.0.1"
     )]
     [InlineData(
         "https://127.0.0.1/a failed /user:PASS/WORD@127.0.0.1",
@@ -798,7 +798,7 @@ public sealed class UrlRedactionTests
     public void Redaction_StripsColonlessEmbeddedAddressUserInfo()
     {
         const string input = "https://127.0.0.1/a https://ACCESSKEY@localhost/a";
-        const string structured = "https://127.0.0.1/a%20https://*42112e20e80d5c7d@localhost/a";
+        const string structured = "https://127.0.0.1/a%20https://localhost/a";
 
         Assert.Equal(structured, Urls.RedactAddress(input));
         Assert.Equal(structured, Urls.RedactUrlAddress(input));
@@ -962,11 +962,11 @@ public sealed class UrlRedactionTests
     [Theory]
     [InlineData(
         "https://127.0.0.1/a https://ACCESSKEY@intranet/a",
-        "https://127.0.0.1/a%20https://*42112e20e80d5c7d@intranet/a"
+        "https://127.0.0.1/a%20https://intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@intranet/a",
-        "https://127.0.0.1/a%20//*42112e20e80d5c7d@intranet/a"
+        "https://127.0.0.1/a%20//intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a user:PASS@internal/a",
@@ -974,11 +974,11 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "https://127.0.0.1/a https://user:PASS@内部/a",
-        "https://127.0.0.1/a%20https://*f690cae7c1865221@%E5%86%85%E9%83%A8/a"
+        "https://127.0.0.1/a%20https://%E5%86%85%E9%83%A8/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@localhost/a/http://x/b",
-        "https://127.0.0.1/a%20//*42112e20e80d5c7d@localhost/a/http://x/b"
+        "https://127.0.0.1/a%20//localhost/a/http://x/b"
     )]
     public void RedactAddress_StripsEmbeddedUserInfoRegardlessOfHostShape(
         string input,
@@ -1114,12 +1114,12 @@ public sealed class UrlRedactionTests
     [Theory]
     [InlineData(
         "https://127.0.0.1/a http://ACCESSKEY@intranet/a",
-        "https://127.0.0.1/a%20http://*42112e20e80d5c7d@intranet/a",
+        "https://127.0.0.1/a%20http://intranet/a",
         "https://127.0.0.1/a http://intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a https://ACCESSKEY:p@intranet/a",
-        "https://127.0.0.1/a%20https://*a20d3d7464816589@intranet/a",
+        "https://127.0.0.1/a%20https://intranet/a",
         "https://127.0.0.1/a https://intranet/a"
     )]
     [InlineData(
@@ -1129,7 +1129,7 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "https://127.0.0.1/a https://ACCESSKEY:@[::1]/a",
-        "https://127.0.0.1/a%20https://*58303d5067a97479@[::1]/a",
+        "https://127.0.0.1/a%20https://[::1]/a",
         "https://127.0.0.1/a https://[::1]/a"
     )]
     [InlineData(
@@ -1452,17 +1452,17 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "https://127.0.0.1/a //intranet/path/http://user:PASS@localhost/a",
-        "https://127.0.0.1/a%20//intranet/path/http://*f690cae7c1865221@localhost/a",
+        "https://127.0.0.1/a%20//intranet/path/http://localhost/a",
         "https://127.0.0.1/a //intranet/path/http://localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@x/http://user:p@localhost/a",
-        "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*5b917b0fe1bb3585@localhost/a",
+        "https://127.0.0.1/a%20//x/http://localhost/a",
         "https://127.0.0.1/a //x/http://localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@x/http://ACCESSKEY@localhost/a",
-        "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*42112e20e80d5c7d@localhost/a",
+        "https://127.0.0.1/a%20//x/http://localhost/a",
         "https://127.0.0.1/a //x/http://localhost/a"
     )]
     [InlineData(
@@ -1527,12 +1527,12 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
-        "https://127.0.0.1/c%20http://*f690cae7c1865221@intranet/a",
+        "https://127.0.0.1/c%20http://intranet/a",
         "https://127.0.0.1/c http://intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a\thttp://user:PASS@intranet/a",
-        "https://127.0.0.1/a%09http://*f690cae7c1865221@intranet/a",
+        "https://127.0.0.1/a%09http://intranet/a",
         "https://127.0.0.1/a\thttp://intranet/a"
     )]
     public void Redaction_StripsEmbeddedCredentialsAcrossPathBranches(
@@ -1811,7 +1811,7 @@ public sealed class UrlRedactionTests
     {
         var pad = string.Concat(Enumerable.Range(0xE000, 0x1900).Select(i => (char)i));
         var input = "https://127.0.0.1/a https://user:PASS@localhost/q?pad=" + pad;
-        const string expected = "https://127.0.0.1/a%20https://*f690cae7c1865221@localhost/q";
+        const string expected = "https://127.0.0.1/a%20https://localhost/q";
 
         Assert.Equal(expected, Urls.RedactAddress(input));
         Assert.Equal(expected, Urls.RedactUrlAddress(input));
@@ -1828,7 +1828,7 @@ public sealed class UrlRedactionTests
         var structured = Urls.RedactUrlAddress(input);
 
         Assert.DoesNotContain("PASS", structured);
-        Assert.Contains("https://*f690cae7c1865221@localhost/q", structured);
+        Assert.Contains("https://localhost/q", structured);
         Assert.DoesNotContain("PASS", Urls.RedactValue(input));
         Assert.DoesNotContain("PASS", Urls.RedactText(input));
     }
@@ -2043,10 +2043,30 @@ public sealed class UrlRedactionTests
         Assert.Equal("C:*e0ce1a7f3f76d7bf@v1/a b", Urls.RedactAddress("C:pkg@v1/a b"));
     }
 
+    [Fact]
+    public void Redaction_StripsIndependentAddressCredentialsWithoutStableIdentifier()
+    {
+        const string first = "https://127.0.0.1/p https://user:!--_@intranet/a";
+        const string second = "https://127.0.0.1/p https://user:!$@intranet/a";
+        const string expected = "https://127.0.0.1/p%20https://intranet/a";
+
+        Assert.Equal(expected, Urls.RedactAddress(first));
+        Assert.Equal(expected, Urls.RedactUrlAddress(first));
+        Assert.Equal(expected, Urls.RedactValue(first));
+        Assert.Equal(expected, Urls.RedactAddress(second));
+        Assert.Equal(expected, Urls.RedactUrlAddress(second));
+        Assert.Equal(expected, Urls.RedactValue(second));
+
+        var text = Urls.RedactText(first);
+        Assert.Equal("https://127.0.0.1/p https://intranet/a", text);
+        Assert.DoesNotContain("!--_", text);
+        Assert.DoesNotContain("*", text);
+    }
+
     [Theory]
     [InlineData(
         "https://127.0.0.1/p https://user:!--_@intranet/a",
-        "https://127.0.0.1/p%20https://*0b5ce97ed077ba96@intranet/a"
+        "https://127.0.0.1/p%20https://intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/p /q:!$@v/r",
@@ -2126,10 +2146,10 @@ public sealed class UrlRedactionTests
         Assert.NotEqual(qb, qc);
 
         var embedded12 = Urls.RedactAddress(
-            "https://127.0.0.1/p http://lib:12@v1.net/path"
+            "https://127.0.0.1/p%20http://lib:12@v1.net/path"
         );
         var embedded34 = Urls.RedactAddress(
-            "https://127.0.0.1/p http://lib:34@v1.net/path"
+            "https://127.0.0.1/p%20http://lib:34@v1.net/path"
         );
         Assert.Equal(
             "https://127.0.0.1/p%20http://*c63ec8b2409dc67b@v1.net/path",
@@ -2141,8 +2161,8 @@ public sealed class UrlRedactionTests
         );
         Assert.NotEqual(embedded12, embedded34);
         Assert.Equal(
-            embedded12,
-            Urls.RedactAddress("https://127.0.0.1/p%20http://lib:12@v1.net/path")
+            "https://127.0.0.1/p%20http://v1.net/path",
+            Urls.RedactAddress("https://127.0.0.1/p http://lib:12@v1.net/path")
         );
     }
 
