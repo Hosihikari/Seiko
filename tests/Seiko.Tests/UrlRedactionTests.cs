@@ -2227,6 +2227,23 @@ public sealed class UrlRedactionTests
         }
     }
 
+    [Theory]
+    [InlineData("cannot resolve hostname")]
+    [InlineData("unexpected end of stream")]
+    [InlineData("access forbidden")]
+    [InlineData("operation canceled")]
+    [InlineData("too many redirects")]
+    [InlineData("malformed response")]
+    public void RedactText_QueryAndFragmentTailPreserveCompositionalDiagnostics(string tail)
+    {
+        foreach (var marker in new[] { "?x=abc ", "#x=abc " })
+        {
+            var input = "error https://127.0.0.1/a" + marker + tail;
+            var expected = "error https://127.0.0.1/a " + tail;
+            Assert.Equal(expected, Urls.RedactText(input));
+            Assert.Equal(expected, Urls.RedactValue(input));
+        }
+    }
 
     [Theory]
     [InlineData("https://127.0.0.1/p https://user:!--_@intranet/a")]

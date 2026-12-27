@@ -8385,6 +8385,12 @@ public sealed class MirrorTests
     [InlineData("name resolution failed")]
     [InlineData("remote end closed connection")]
     [InlineData("upstream unavailable")]
+    [InlineData("cannot resolve hostname")]
+    [InlineData("unexpected end of stream")]
+    [InlineData("access forbidden")]
+    [InlineData("too many redirects")]
+    [InlineData("malformed response")]
+    [InlineData("operation canceled")]
     public void Mcp_AuditPreservesReportedDiagnosticsInSourceRemove(string tail)
     {
         var expected = $"error https://127.0.0.1/a {tail}";

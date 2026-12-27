@@ -962,226 +962,330 @@ public static class Urls
             return true;
         }
 
-        if (count == 3)
+        return AllWordsAreDiagnosticTerms(words, 0, count);
+    }
+
+    // Phrases are compositional rather than a fixed phrase table: every word
+    // must belong to the diagnostic vocabulary, with at least one content
+    // word beyond connectors/modifiers. This admits unseen combinations such
+    // as "cannot resolve hostname" and "operation canceled" without letting
+    // arbitrary secret-shaped words qualify.
+    private static bool AllWordsAreDiagnosticTerms(string[] words, int start, int count)
+    {
+        if (count <= 0 || count > DiagnosticWordLimit)
         {
-            var third = CleanDiagnosticWord(words[2]);
-            if (first == "request" && second == "timed" && third == "out")
+            return false;
+        }
+
+        var hasContent = false;
+        for (var index = start; index < count; index++)
+        {
+            var word = CleanDiagnosticWord(words[index]);
+            if (!IsDiagnosticTerm(word))
             {
-                return true;
+                return false;
             }
 
-            if (first == "connection" && second == "timed" && third == "out")
+            if (!s_diagnosticConnectors.Contains(word))
             {
-                return true;
-            }
-
-            if (first == "failed" && second == "to" && third == "open")
-            {
-                return true;
-            }
-
-            if (first == "host" && second == "not" && third == "found")
-            {
-                return true;
-            }
-
-            if (
-                first == "dns"
-                && second is "lookup" or "resolution" or "query"
-                && IsFailureOutcome(third)
-            )
-            {
-                return true;
-            }
-
-            if (
-                first == "tls"
-                && second is "handshake" or "error"
-                && IsFailureOutcome(third)
-            )
-            {
-                return true;
+                hasContent = true;
             }
         }
 
-        if (count == 4)
+        return hasContent;
+    }
+
+    private static bool IsDiagnosticTerm(string word) =>
+        s_diagnosticTerms.Contains(word)
+        || s_diagnosticConnectors.Contains(word)
+        || IsDiagnosticInflection(word);
+
+    private static bool IsDiagnosticInflection(string word)
+    {
+        if (word.Length < 5 || !word.All(char.IsAsciiLetter))
         {
-            if (
-                first == "connection"
-                && second == "reset"
-                && CleanDiagnosticWord(words[2]) == "by"
-                && CleanDiagnosticWord(words[3]) == "peer"
-            )
-            {
-                return true;
-            }
+            return false;
         }
 
-        if (count == 2)
-        {
-            if (
-                first == "connection"
-                && second is "lost" or "refused" or "reset" or "closed" or "failed" or "timed"
-            )
-            {
-                return true;
-            }
-
-            if (first == "invalid" && second == "signature")
-            {
-                return true;
-            }
-
-            if (first == "not" && second == "found")
-            {
-                return true;
-            }
-
-            if (first == "done" && second == "now")
-            {
-                return true;
-            }
-
-            if (first == "timed" && second == "out")
-            {
-                return true;
-            }
-
-            if ((first is "permission" or "access") && second == "denied")
-            {
-                return true;
-            }
-
-            if (
-                first == "dns"
-                && second
-                    is "lookup"
-                        or "resolution"
-                        or "error"
-                        or "failed"
-                        or "timeout"
-                        or "query"
-                        or "servfail"
-                        or "nxdomain"
-            )
-            {
-                return true;
-            }
-
-            if (first == "tls" && second is "handshake" or "error" or "failed")
-            {
-                return true;
-            }
-
-            if (first == "handshake" && second is "failed" or "error")
-            {
-                return true;
-            }
-
-            if (
-                first == "network"
-                && second is "unreachable" or "error" or "timeout" or "down" or "failed"
-            )
-            {
-                return true;
-            }
-
-            if (first == "broken" && second is "pipe" or "connection")
-            {
-                return true;
-            }
-
-            if (first == "bad" && second is "gateway" or "request" or "response")
-            {
-                return true;
-            }
-        }
-
-        if (
-            count <= 4
-            && AllWordsAreDiagnosticTerms(words, 0, count)
+        foreach (
+            var suffix in new[] { "ing", "ed", "able", "ible", "less", "ous", "ive" }
         )
         {
-            return true;
+            if (
+                word.EndsWith(suffix, StringComparison.Ordinal)
+                && s_diagnosticTerms.Contains(word[..^suffix.Length])
+            )
+            {
+                return true;
+            }
         }
 
         return false;
     }
 
+    private static readonly HashSet<string> s_diagnosticConnectors = new(
+        StringComparer.Ordinal
+    )
+    {
+        "a",
+        "about",
+        "after",
+        "again",
+        "against",
+        "all",
+        "already",
+        "also",
+        "an",
+        "and",
+        "any",
+        "are",
+        "as",
+        "at",
+        "be",
+        "because",
+        "been",
+        "before",
+        "between",
+        "but",
+        "by",
+        "during",
+        "each",
+        "even",
+        "ever",
+        "every",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "here",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "just",
+        "many",
+        "more",
+        "next",
+        "no",
+        "not",
+        "now",
+        "of",
+        "on",
+        "once",
+        "one",
+        "only",
+        "onto",
+        "or",
+        "over",
+        "so",
+        "some",
+        "still",
+        "than",
+        "that",
+        "the",
+        "then",
+        "there",
+        "these",
+        "this",
+        "those",
+        "through",
+        "to",
+        "too",
+        "under",
+        "very",
+        "was",
+        "were",
+        "when",
+        "while",
+        "with",
+        "within",
+        "without",
+        "yet",
+    };
+
     private static readonly HashSet<string> s_diagnosticTerms = new(StringComparer.Ordinal)
     {
+        "aborted",
         "access",
+        "address",
         "authentication",
+        "authorization",
         "bad",
+        "blocked",
+        "body",
         "broken",
+        "buffer",
         "busy",
         "canceled",
         "cancelled",
+        "cannot",
         "certificate",
         "chain",
+        "client",
+        "close",
         "closed",
         "complete",
         "completed",
+        "conflict",
+        "connect",
+        "connected",
+        "connecting",
         "connection",
+        "connections",
+        "content",
+        "corrupt",
+        "corrupted",
+        "decode",
+        "decoding",
         "denied",
+        "disconnected",
         "disk",
         "dns",
         "done",
         "down",
+        "duplicate",
+        "empty",
+        "encode",
+        "encoding",
         "end",
         "eof",
+        "econnaborted",
+        "econnrefused",
+        "econnreset",
+        "ehostunreach",
+        "enetunreach",
+        "enotfound",
+        "etimedout",
         "error",
+        "errors",
         "exceeded",
+        "exhausted",
         "expired",
         "fail",
         "failed",
+        "failing",
         "failure",
         "file",
+        "finish",
+        "finished",
+        "forbidden",
         "found",
         "gateway",
         "handshake",
+        "handshaking",
+        "handle",
+        "header",
+        "headers",
         "host",
+        "hostname",
+        "hostnames",
         "http",
         "https",
+        "incomplete",
+        "insecure",
+        "interrupted",
         "invalid",
+        "length",
+        "limit",
+        "load",
+        "loading",
         "lookup",
         "lost",
+        "malformed",
+        "message",
+        "mismatched",
         "missing",
         "name",
         "network",
-        "not",
-        "now",
+        "nxdomain",
+        "ok",
+        "okay",
         "open",
+        "operation",
+        "operations",
         "out",
+        "overflow",
+        "oversized",
+        "parse",
+        "parsing",
+        "payload",
         "peer",
         "permission",
         "pipe",
+        "port",
+        "process",
+        "proxy",
         "query",
         "quota",
         "read",
+        "reading",
+        "receive",
+        "receiving",
+        "redirect",
+        "redirected",
+        "redirecting",
+        "redirects",
         "refused",
+        "rejected",
         "remote",
         "request",
         "required",
         "resolution",
+        "resolve",
+        "resolved",
+        "resolving",
+        "reset",
         "response",
         "retry",
+        "retrylater",
+        "retrying",
+        "return",
+        "send",
+        "sending",
+        "server",
+        "servfail",
         "signature",
+        "size",
+        "slow",
+        "socket",
         "ssl",
+        "stale",
+        "start",
+        "started",
         "status",
+        "stop",
+        "stopped",
+        "stream",
+        "streams",
+        "succeed",
         "succeeded",
+        "succeeding",
         "success",
         "timeout",
+        "timeouts",
         "timed",
         "tls",
-        "to",
+        "truncated",
+        "unable",
         "unavailable",
-        "unexpected",
+        "unauthorized",
+        "unhandled",
+        "unknown",
         "unreachable",
+        "unrecognized",
+        "unsupported",
+        "unexpected",
         "upstream",
         "verification",
         "verify",
+        "verifying",
+        "wait",
+        "waiting",
         "write",
+        "writing",
     };
 
     private static bool IsDiagnosticWithStructuredSuffix(string[] words, int count)
@@ -1557,50 +1661,6 @@ public static class Urls
 
         return false;
     }
-
-    private static bool AllWordsAreDiagnosticTerms(string[] words, int start, int count)
-    {
-        for (var index = start; index < count; index++)
-        {
-            if (!s_diagnosticTerms.Contains(CleanDiagnosticWord(words[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool IsFailureOutcome(string word) =>
-        word
-            is "failed"
-                or "failure"
-                or "error"
-                or "expired"
-                or "refused"
-                or "denied"
-                or "unreachable"
-                or "lost"
-                or "reset"
-                or "closed"
-                or "aborted"
-                or "cancelled"
-                or "canceled"
-                or "unavailable"
-                or "invalid"
-                or "missing"
-                or "timeout"
-                or "rejected"
-                or "dropped"
-                or "broken"
-                or "exceeded"
-                or "exhausted"
-                or "interrupted"
-                or "disconnected"
-                or "down"
-                or "out"
-                or "timedout"
-                or "corrupt";
 
     private static bool IsDiagnosticStatusValue(string value) =>
         (value.Length == 3 && IsAllAsciiDigits(value)) || value == "timeout";
