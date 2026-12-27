@@ -3701,7 +3701,8 @@ public sealed class MirrorTests
             auditLog: audit
         );
         const string input = "https://127.0.0.1/a https://ACCESSKEY@localhost/a";
-        const string expected = "https://127.0.0.1/a%20https://localhost/a";
+        const string expected =
+            "https://127.0.0.1/a%20https://*42112e20e80d5c7d@localhost/a";
 
         CallTool(
             server,
@@ -3743,10 +3744,10 @@ public sealed class MirrorTests
         string[] expected =
         [
             "https://127.0.0.1/a%20failed%20*f690cae7c1865221@127.0.0.1",
-            "https://127.0.0.1/a%20//localhost/a",
+            "https://127.0.0.1/a%20//*42112e20e80d5c7d@localhost/a",
             "https://127.0.0.1/a%20failed%20u:*ebdf8cc00bc4d9ce@localhost/a",
-            "https://127.0.0.1/a%20http://intranet/a",
-            "https://127.0.0.1/a%20https://intranet/a",
+            "https://127.0.0.1/a%20http://*42112e20e80d5c7d@intranet/a",
+            "https://127.0.0.1/a%20https://*a20d3d7464816589@intranet/a",
             "https://127.0.0.1/a%20*a20d3d7464816589@internal/a",
             "https://127.0.0.1/a%20https://[::1]/a",
             "https://127.0.0.1/a%20*f690cae7c1865221@intranet/a/http://x/b",
@@ -3998,7 +3999,7 @@ public sealed class MirrorTests
             { "c:pkg@123/path", "c:*e0ce1a7f3f76d7bf@123/path" },
             {
                 "https://127.0.0.1/a failed //user:PASS@127.0.0.1",
-                "https://127.0.0.1/a%20failed%20//127.0.0.1"
+                "https://127.0.0.1/a%20failed%20//*f690cae7c1865221@127.0.0.1"
             },
             {
                 "https://127.0.0.1/a failed user:PASS@127.0.0.1",
@@ -4006,7 +4007,7 @@ public sealed class MirrorTests
             },
             {
                 "https://127.0.0.1/a //ACCESSKEY@localhost/a",
-                "https://127.0.0.1/a%20//localhost/a"
+                "https://127.0.0.1/a%20//*42112e20e80d5c7d@localhost/a"
             },
             {
                 "https://127.0.0.1/a failed u:Pass@localhost/a",
@@ -4025,15 +4026,15 @@ public sealed class MirrorTests
             },
             {
                 "https://127.0.0.1/a //intranet/path/http://user:PASS@localhost/a",
-                "https://127.0.0.1/a%20//intranet/path/http://localhost/a"
+                "https://127.0.0.1/a%20//intranet/path/http://*f690cae7c1865221@localhost/a"
             },
             {
                 "https://127.0.0.1/a //ACCESSKEY@x/http://user:p@localhost/a",
-                "https://127.0.0.1/a%20//x/http://localhost/a"
+                "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*5b917b0fe1bb3585@localhost/a"
             },
             {
                 "https://127.0.0.1/a //ACCESSKEY@x/http://ACCESSKEY@localhost/a",
-                "https://127.0.0.1/a%20//x/http://localhost/a"
+                "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*42112e20e80d5c7d@localhost/a"
             },
         };
 
@@ -4573,12 +4574,12 @@ public sealed class MirrorTests
             {
                 "index",
                 "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
-                "https://127.0.0.1/c%20http://intranet/a"
+                "https://127.0.0.1/c%20http://*f690cae7c1865221@intranet/a"
             },
             {
                 "index",
                 "https://127.0.0.1/a\thttp://user:PASS@intranet/a",
-                "https://127.0.0.1/a%09http://intranet/a"
+                "https://127.0.0.1/a%09http://*f690cae7c1865221@intranet/a"
             },
             {
                 "index",
@@ -4618,12 +4619,12 @@ public sealed class MirrorTests
             {
                 "mirrors",
                 "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
-                "https://127.0.0.1/c%20http://intranet/a"
+                "https://127.0.0.1/c%20http://*f690cae7c1865221@intranet/a"
             },
             {
                 "mirrors",
                 "https://127.0.0.1/a\thttp://user:PASS@intranet/a",
-                "https://127.0.0.1/a%09http://intranet/a"
+                "https://127.0.0.1/a%09http://*f690cae7c1865221@intranet/a"
             },
             {
                 "mirrors",
@@ -4663,12 +4664,12 @@ public sealed class MirrorTests
             {
                 "tokenHosts",
                 "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
-                "https://127.0.0.1/c%20http://intranet/a"
+                "https://127.0.0.1/c%20http://*f690cae7c1865221@intranet/a"
             },
             {
                 "tokenHosts",
                 "https://127.0.0.1/a\thttp://user:PASS@intranet/a",
-                "https://127.0.0.1/a%09http://intranet/a"
+                "https://127.0.0.1/a%09http://*f690cae7c1865221@intranet/a"
             },
             {
                 "tokenHosts",
@@ -5146,6 +5147,132 @@ public sealed class MirrorTests
         Assert.All(requested, path => Assert.StartsWith("/p", path));
     }
 
+    [Theory]
+    [InlineData("%20")]
+    [InlineData(" ")]
+    public void OnlineHttpStatus_PreservesVersionPathIdentityWhenPrimaryFailsAndMirrorSucceeds(
+        string boundary
+    )
+    {
+        using var fixture = HelloFixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        const string primaryRequest = "/p%20http://pkg:v@v1.net/index.json";
+        const string mirrorRequest = "/p%20http://pkg:x@v1.net/index.json";
+        const string mirrorCatalogRequest = "/p%20http://pkg:x@v1.net/catalog.json";
+        server.AddPathPrefix("/p%20http://pkg:x@v1.net/");
+        server.OverrideStatus(primaryRequest, 404, "Not Found");
+        var primaryRaw =
+            server.BaseUrl + "p" + boundary + "http://pkg:v@v1.net/index.json";
+        var mirrorRaw =
+            server.BaseUrl + "p" + boundary + "http://pkg:x@v1.net/index.json";
+        var primaryDisplay =
+            server.BaseUrl + "p%20http://*d5e0d51d40e1bfa4@v1.net/index.json";
+        var mirrorDisplay =
+            server.BaseUrl + "p%20http://*8e9241c0b298d93f@v1.net/index.json";
+        WriteSourcesConfig(fixture, [SourceBlock("first", primaryRaw, [mirrorRaw])]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var list = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, list.ExitCode);
+        var listed = JsonNode.Parse(list.Stdout)!["data"]![0]!;
+        Assert.Equal(primaryDisplay, listed["index"]!.GetValue<string>());
+        Assert.Equal(mirrorDisplay, listed["mirrors"]![0]!.GetValue<string>());
+
+        var status = Cli.Run(["source", "status", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, status.ExitCode);
+        var statusRow = JsonNode.Parse(status.Stdout)!["data"]![0]!;
+        Assert.True(statusRow["reachable"]!.GetValue<bool>());
+        Assert.Equal(mirrorDisplay, statusRow["selected"]!.GetValue<string>());
+        Assert.Equal(1, statusRow["seiCount"]!.GetValue<int>());
+        Assert.True(statusRow["catalogPresent"]!.GetValue<bool>());
+        var statusLocations = statusRow["locations"]!.AsArray();
+        Assert.Equal(2, statusLocations.Count);
+        Assert.Equal(primaryDisplay, statusLocations[0]!["url"]!.GetValue<string>());
+        Assert.False(statusLocations[0]!["reachable"]!.GetValue<bool>());
+        Assert.False(statusLocations[0]!["selected"]!.GetValue<bool>());
+        Assert.Equal(mirrorDisplay, statusLocations[1]!["url"]!.GetValue<string>());
+        Assert.True(statusLocations[1]!["reachable"]!.GetValue<bool>());
+        Assert.True(statusLocations[1]!["selected"]!.GetValue<bool>());
+        var statusProblems = statusRow["problems"]!.AsArray()
+            .Select(problem => problem!.GetValue<string>())
+            .ToArray();
+        var problem = Assert.Single(statusProblems);
+        Assert.StartsWith(primaryDisplay + ": ", problem);
+        Assert.Contains($"HTTP 404 for {primaryDisplay}", problem);
+        Assert.DoesNotContain(mirrorDisplay, problem);
+
+        var search = Cli.Run(["search", "hello", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, search.ExitCode);
+        Assert.Contains("hello", search.Stdout);
+
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var mcp = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: false,
+            defaultStore: fixture.StoreDirectory,
+            auditLog: audit
+        );
+        var mcpList = CallTool(mcp, "source_list", new JsonObject { ["root"] = fixture.Root });
+        Assert.False(mcpList["isError"]!.GetValue<bool>());
+        var mcpListed = JsonNode.Parse(ToolText(mcpList))!.AsArray().Single()!;
+        Assert.Equal(primaryDisplay, mcpListed["index"]!.GetValue<string>());
+        Assert.Equal(mirrorDisplay, mcpListed["mirrors"]![0]!.GetValue<string>());
+        var listAudit = JsonNode.Parse(File.ReadAllLines(audit)[^1])!["result"]!
+            .AsArray()
+            .Single()!;
+        Assert.Equal(primaryDisplay, listAudit["index"]!.GetValue<string>());
+        Assert.Equal(mirrorDisplay, listAudit["mirrors"]![0]!.GetValue<string>());
+
+        var mcpStatus = CallTool(
+            mcp,
+            "source_status",
+            new JsonObject { ["root"] = fixture.Root }
+        );
+        Assert.False(mcpStatus["isError"]!.GetValue<bool>());
+        var mcpRow = JsonNode.Parse(ToolText(mcpStatus))!.AsArray().Single()!;
+        Assert.True(mcpRow["reachable"]!.GetValue<bool>());
+        Assert.Equal(mirrorDisplay, mcpRow["selected"]!.GetValue<string>());
+        Assert.Equal(1, mcpRow["seiCount"]!.GetValue<int>());
+        Assert.True(mcpRow["catalogPresent"]!.GetValue<bool>());
+        Assert.Equal(
+            new[] { primaryDisplay, mirrorDisplay },
+            mcpRow["locations"]!.AsArray()
+                .Select(location => location!["url"]!.GetValue<string>())
+                .ToArray()
+        );
+        Assert.Equal(
+            statusProblems,
+            mcpRow["problems"]!.AsArray()
+                .Select(problem => problem!.GetValue<string>())
+                .ToArray()
+        );
+        var statusAudit = JsonNode.Parse(File.ReadAllLines(audit)[^1])!["result"]!
+            .AsArray()
+            .Single()!;
+        Assert.Equal(mirrorDisplay, statusAudit["selected"]!.GetValue<string>());
+        Assert.Equal(
+            new[] { primaryDisplay, mirrorDisplay },
+            statusAudit["locations"]!.AsArray()
+                .Select(location => location!["url"]!.GetValue<string>())
+                .ToArray()
+        );
+        Assert.Equal(
+            statusProblems,
+            statusAudit["problems"]!.AsArray()
+                .Select(problem => problem!.GetValue<string>())
+                .ToArray()
+        );
+
+        var requested = server.Requests
+            .Where(request => request.Method == "GET")
+            .Select(request => request.Path)
+            .ToList();
+        Assert.Contains(primaryRequest, requested);
+        Assert.Contains(mirrorRequest, requested);
+        Assert.Contains(mirrorCatalogRequest, requested);
+        Assert.All(requested, path => Assert.DoesNotContain("*", path));
+    }
+
     [Fact]
     public void ResolverAmbiguityWithProbeFailure_DisplaysEachHTTPAddressOnce()
     {
@@ -5367,7 +5494,7 @@ public sealed class MirrorTests
         var audited = field == "index"
             ? entry["arguments"]!["index"]!.GetValue<string>()
             : entry["arguments"]![field]![0]!.GetValue<string>();
-        Assert.Equal("https://127.0.0.1/a%20https://localhost/q", audited);
+        Assert.Equal("https://127.0.0.1/a%20https://*f690cae7c1865221@localhost/q", audited);
     }
 
     [Theory]
@@ -5386,7 +5513,7 @@ public sealed class MirrorTests
         Assert.DoesNotContain("user:PASS", auditText);
         AssertJsonNoSubstringUnless(
             entry,
-            "https://127.0.0.1/a%20https://localhost/q",
+            "https://127.0.0.1/a%20https://*f690cae7c1865221@localhost/q",
             "PASS",
             "user:PASS"
         );
@@ -5398,7 +5525,7 @@ public sealed class MirrorTests
     [Theory]
     [InlineData(
         "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
-        "https://127.0.0.1/c%20http://intranet/a"
+        "https://127.0.0.1/c%20http://*f690cae7c1865221@intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a u:PASS@intranet:8080/a",
@@ -5515,15 +5642,15 @@ public sealed class MirrorTests
     )]
     [InlineData(
         "https://127.0.0.1/a //intranet/path/http://user:PASS@localhost/a",
-        "https://127.0.0.1/a%20//intranet/path/http://localhost/a"
+        "https://127.0.0.1/a%20//intranet/path/http://*f690cae7c1865221@localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@x/http://user:p@localhost/a",
-        "https://127.0.0.1/a%20//x/http://localhost/a"
+        "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*5b917b0fe1bb3585@localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@x/http://ACCESSKEY@localhost/a",
-        "https://127.0.0.1/a%20//x/http://localhost/a"
+        "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*42112e20e80d5c7d@localhost/a"
     )]
     public void Mcp_AuditRedactsEmbeddedCredentialsInTokenHostsArgument(
         string tokenHost,
@@ -5764,15 +5891,15 @@ public sealed class MirrorTests
     )]
     [InlineData(
         "https://127.0.0.1/a //intranet/path/http://user:PASS@localhost/a",
-        "https://127.0.0.1/a%20//intranet/path/http://localhost/a"
+        "https://127.0.0.1/a%20//intranet/path/http://*f690cae7c1865221@localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@x/http://user:p@localhost/a",
-        "https://127.0.0.1/a%20//x/http://localhost/a"
+        "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*5b917b0fe1bb3585@localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@x/http://ACCESSKEY@localhost/a",
-        "https://127.0.0.1/a%20//x/http://localhost/a"
+        "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*42112e20e80d5c7d@localhost/a"
     )]
     public void Mcp_AuditRedactsDriveLikeMirrorArguments(string mirror, string expected)
     {
@@ -6036,6 +6163,54 @@ public sealed class MirrorTests
         "http://127.0.0.1/p%20http://*606d737e0ed26dae@v1.net/path",
         "http://127.0.0.1/p%20http://*933ec1c2da2de8a2@v1.net/path"
     )]
+    [InlineData(
+        "http://127.0.0.1/p%20http://pkg:v@v1.net/path",
+        "http://127.0.0.1/p%20http://pkg:x@v1.net/path",
+        "http://127.0.0.1/p%20http://*d5e0d51d40e1bfa4@v1.net/path",
+        "http://127.0.0.1/p%20http://*8e9241c0b298d93f@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p http://pkg:v@v1.net/path",
+        "http://127.0.0.1/p http://pkg:x@v1.net/path",
+        "http://127.0.0.1/p%20http://*d5e0d51d40e1bfa4@v1.net/path",
+        "http://127.0.0.1/p%20http://*8e9241c0b298d93f@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p%20http://pkg:RELEASE@v1.net/path",
+        "http://127.0.0.1/p%20http://pkg:RC@v1.net/path",
+        "http://127.0.0.1/p%20http://*2b85496915275b2b@v1.net/path",
+        "http://127.0.0.1/p%20http://*51562dd8d1725742@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p http://pkg:RELEASE@v1.net/path",
+        "http://127.0.0.1/p http://pkg:RC@v1.net/path",
+        "http://127.0.0.1/p%20http://*2b85496915275b2b@v1.net/path",
+        "http://127.0.0.1/p%20http://*51562dd8d1725742@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p%20http://pkg:版本@v1.net/path",
+        "http://127.0.0.1/p%20http://pkg:新版@v1.net/path",
+        "http://127.0.0.1/p%20http://*d86342fb76d5f91d@v1.net/path",
+        "http://127.0.0.1/p%20http://*d894df2282081dbb@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p http://pkg:版本@v1.net/path",
+        "http://127.0.0.1/p http://pkg:新版@v1.net/path",
+        "http://127.0.0.1/p%20http://*d86342fb76d5f91d@v1.net/path",
+        "http://127.0.0.1/p%20http://*d894df2282081dbb@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p%20http://pkg:rc!a@v1.net/path",
+        "http://127.0.0.1/p%20http://pkg:rc!b@v1.net/path",
+        "http://127.0.0.1/p%20http://*6ac34a2be09be216@v1.net/path",
+        "http://127.0.0.1/p%20http://*b89184fe04e35bbc@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p http://pkg:rc!a@v1.net/path",
+        "http://127.0.0.1/p http://pkg:rc!b@v1.net/path",
+        "http://127.0.0.1/p%20http://*6ac34a2be09be216@v1.net/path",
+        "http://127.0.0.1/p%20http://*b89184fe04e35bbc@v1.net/path"
+    )]
     public void SourceStatusAndList_PreserveDistinctCrossSegmentAndEncodedSpacePaths(
         string index,
         string mirror,
@@ -6289,13 +6464,13 @@ public sealed class MirrorTests
             { "u:PASS@127.0.0.1/a", "u:*2f9acb02faa121bb@127.0.0.1/a", "127.0.0.1/a" },
             {
                 "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/a%20https://127.0.0.1/b",
-                "https://127.0.0.1/a%20https://127.0.0.1/b"
+                "https://127.0.0.1/a%20https://*f690cae7c1865221@127.0.0.1/b",
+                "https://127.0.0.1/a%20https://*f690cae7c1865221@127.0.0.1/b"
             },
             {
                 "https://127.0.0.1/a https://ACCESSKEY@localhost/a",
-                "https://127.0.0.1/a%20https://localhost/a",
-                "https://127.0.0.1/a%20https://localhost/a"
+                "https://127.0.0.1/a%20https://*42112e20e80d5c7d@localhost/a",
+                "https://127.0.0.1/a%20https://*42112e20e80d5c7d@localhost/a"
             },
             {
                 "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET",
@@ -6356,8 +6531,8 @@ public sealed class MirrorTests
             },
             {
                 "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/p%20https://127.0.0.1/b",
-                "https://127.0.0.1/p%20https://127.0.0.1/b"
+                "https://127.0.0.1/p%20https://*f690cae7c1865221@127.0.0.1/b",
+                "https://127.0.0.1/p%20https://*f690cae7c1865221@127.0.0.1/b"
             },
             {
                 "https://127.0.0.1/a failed b/c?sig=SECRET",
@@ -6384,8 +6559,8 @@ public sealed class MirrorTests
             },
             {
                 "https://127.0.0.1/a failed //user:PASS@127.0.0.1",
-                "https://127.0.0.1/a%20failed%20//127.0.0.1",
-                "https://127.0.0.1/a%20failed%20//127.0.0.1"
+                "https://127.0.0.1/a%20failed%20//*f690cae7c1865221@127.0.0.1",
+                "https://127.0.0.1/a%20failed%20//*f690cae7c1865221@127.0.0.1"
             },
             {
                 "https://127.0.0.1/a failed user:PASS@127.0.0.1",
@@ -6394,8 +6569,8 @@ public sealed class MirrorTests
             },
             {
                 "https://127.0.0.1/a //ACCESSKEY@localhost/a",
-                "https://127.0.0.1/a%20//localhost/a",
-                "https://127.0.0.1/a%20//localhost/a"
+                "https://127.0.0.1/a%20//*42112e20e80d5c7d@localhost/a",
+                "https://127.0.0.1/a%20//*42112e20e80d5c7d@localhost/a"
             },
             {
                 "https://127.0.0.1/a failed u:Pass@localhost/a",
