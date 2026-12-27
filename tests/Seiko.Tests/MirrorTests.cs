@@ -5504,6 +5504,26 @@ public sealed class MirrorTests
                 "https://127.0.0.1/p@a /q:a@v/r?key=SECRET",
                 "https://127.0.0.1/p@a%20/*:*@v/r",
                 "https://127.0.0.1/p@a%20/*:*@v/r"
+            {
+                "C:log#tag,https://user:PASS@host/a",
+                "C:log#tag,https://host/a",
+                "C:log#tag,https://host/a"
+            },
+            {
+                "C:log/a@b#tag;//ACCESSKEY@x/a",
+                "C:log/a@b#tag;//x/a",
+                "C:log/a@b#tag;//x/a"
+            },
+            {
+                "C:first/a@v1#tag,https://user:PASS@host/a?key=SECRET",
+                "C:first/a@v1#tag,https://host/a",
+                "C:first/a@v1#tag,https://host/a"
+            },
+            {
+                "C:file # u:PASS@x/a",
+                "C:file # u:*2f9acb02faa121bb@x/a",
+                "C:file # u:*2f9acb02faa121bb@x/a"
+            },
             },
             {
                 "https://127.0.0.1/p q:a@v/r?key=SECRET",
@@ -8183,6 +8203,16 @@ public sealed class MirrorTests
         "C:first/a@v1/index.json //ACCESSKEY@intranet/a",
         "C:first/a@v1/index.json //intranet/a"
     )]
+    [InlineData("C:log#tag,https://user:PASS@host/a", "C:log#tag,https://host/a")]
+    [InlineData("C:log#tag;https://user:PASS@host/a", "C:log#tag;https://host/a")]
+    [InlineData("C:log#tag(https://user:PASS@host/a)", "C:log#tag(https://host/a)")]
+    [InlineData("C:log#tag\"https://user:PASS@host/a\"", "C:log#tag\"https://host/a\"")]
+    [InlineData(
+        "C:first/a@v1#tag,https://user:PASS@host/a?key=SECRET",
+        "C:first/a@v1#tag,https://host/a"
+    )]
+    [InlineData("C:log/a@b#tag;//ACCESSKEY@x/a", "C:log/a@b#tag;//x/a")]
+    [InlineData("C:file # u:PASS@x/a", "C:file # u:*2f9acb02faa121bb@x/a")]
     public void Mcp_AuditRedactsIndependentAddressesAfterDriveRelativePath(
         string id,
         string expected
@@ -8194,6 +8224,7 @@ public sealed class MirrorTests
         Assert.Equal($"source '{expected}' not found", entry["result"]!.GetValue<string>());
         Assert.DoesNotContain("PASS", auditText);
         Assert.DoesNotContain("ACCESSKEY", auditText);
+        Assert.DoesNotContain("SECRET", auditText);
 
         var (addEntry, addAuditText, _) = RunSourceAddAudit("index", id);
 

@@ -69,49 +69,22 @@ public static class Urls
             return false;
         }
 
-        var tokenStart = leading;
-        var tokenEnd = tokenStart;
-        var localEnd = trailing;
-        var hasFirstToken = false;
-        while (tokenStart < trailing)
+        var tailStart = FindIndependentAddressStart(text, leading, trailing);
+        var localEnd = tailStart >= 0 ? tailStart : trailing;
+        if (tailStart >= 0)
         {
-            while (tokenStart < trailing && char.IsWhiteSpace(text[tokenStart]))
+            while (localEnd > leading && char.IsWhiteSpace(text[localEnd - 1]))
             {
-                tokenStart++;
+                localEnd--;
             }
-
-            if (tokenStart >= trailing)
-            {
-                break;
-            }
-
-            tokenEnd = tokenStart;
-            while (tokenEnd < trailing && !char.IsWhiteSpace(text[tokenEnd]))
-            {
-                tokenEnd++;
-            }
-
-            if (
-                hasFirstToken
-                && IsEmbeddedAddressToken(text, tokenStart, tokenEnd)
-            )
-            {
-                localEnd = tokenStart;
-                while (localEnd > leading && char.IsWhiteSpace(text[localEnd - 1]))
-                {
-                    localEnd--;
-                }
-
-                break;
-            }
-
-            hasFirstToken = true;
-            tokenStart = tokenEnd;
         }
 
         var local = text[leading..localEnd];
-        var localRedacted = RedactStructuredAddressCore(local, allowLocalPath);
-        if (localEnd == trailing)
+        var localRedacted = RedactStructuredAddressCore(
+            local,
+            tailStart >= 0 || allowLocalPath
+        );
+        if (tailStart < 0)
         {
             redacted = text[..leading] + localRedacted + text[trailing..];
             return true;
@@ -121,6 +94,70 @@ public static class Urls
         redacted =
             text[..leading] + localRedacted + RedactFreeText(tail) + text[trailing..];
         return true;
+    }
+
+    private static int FindIndependentAddressStart(string text, int leading, int trailing)
+    {
+        for (var index = leading + 1; index < trailing; index++)
+        {
+            if (
+                !IsAddressStartBoundary(text[index - 1])
+                || (index == leading + 2 && text[leading + 1] == ':')
+            )
+            {
+                continue;
+            }
+
+            if (IsHttpMarkerAt(text, index))
+            {
+                return index;
+            }
+
+            if (
+                index + 1 < trailing
+                && (
+                    (text[index] == '/' && text[index + 1] == '/')
+                    || (text[index] == '\\' && text[index + 1] == '\\')
+                )
+                && ProtocolRelativeHasUserInfo(text, index + 2, trailing)
+            )
+            {
+                return index;
+            }
+
+            var tokenEnd = index;
+            while (tokenEnd < trailing && !char.IsWhiteSpace(text[tokenEnd]))
+            {
+                tokenEnd++;
+            }
+
+            if (IsEmbeddedAddressToken(text, index, tokenEnd))
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool IsAddressStartBoundary(char value) =>
+        char.IsWhiteSpace(value)
+        || value is '\'' or '"' or '(' or '[' or '{' or ',' or ';' or ':' or '<'
+            or ')' or ']' or '}' or '>' or '|';
+
+    private static bool ProtocolRelativeHasUserInfo(string text, int start, int trailing)
+    {
+        var end = start;
+        while (
+            end < trailing
+            && text[end] is not ('/' or '\\' or '?' or '#' or ' ' or '\t' or '\r' or '\n')
+        )
+        {
+            end++;
+        }
+
+        return end > start
+            && text.AsSpan(start, end - start).Contains('@');
     }
 
     private static bool IsEmbeddedAddressToken(string text, int start, int end)
@@ -167,17 +204,7 @@ public static class Urls
         }
 
         var colon = core[..at].IndexOf(':');
-        if (colon <= 0)
-        {
-            return false;
-        }
-
-        return !(
-            colon == 1
-            && char.IsAsciiLetter(core[0])
-            && core.Length > 2
-            && core[2] is not ('/' or '\\')
-        );
+        return colon > 0;
     }
 
     private static string RedactFreeText(string text)
@@ -684,7 +711,10 @@ public static class Urls
 
     private static void AppendTailQuote(StringBuilder builder, string text, int whitespaceStart)
     {
-        if (whitespaceStart <= 0)
+        if (
+            whitespaceStart <= 0
+            || builder.Length > 0 && builder[^1] == text[whitespaceStart - 1]
+        )
         {
             return;
         }
@@ -1636,17 +1666,7 @@ public static class Urls
                     var regionEnd = tokens[atToken].End;
                     var region = text[regionStart..regionEnd];
                     builder.Append(text[cursor..regionStart]);
-                    builder.Append(
-                        region.StartsWith("//", StringComparison.Ordinal)
-                        || region.StartsWith("\\\\", StringComparison.Ordinal)
-                        || StartsSchemedAuthority(region)
-                            ? StripMalformedAddress(region)
-                            : IsDrivePath(region)
-                                ? MaskLocalDrivePathIdentity(region)
-                                : preserveIdentity
-                                    ? MaskMalformedAddressIdentity(region)
-                                    : StripMalformedAddress(region)
-                    );
+                    builder.Append(RedactProseCredentialRegion(region, preserveIdentity));
                     cursor = regionEnd;
                     current = atToken + 1;
                     continue;
@@ -1691,6 +1711,67 @@ public static class Urls
 
         builder.Append(text[cursor..]);
         return builder.ToString();
+    }
+
+    private static string RedactProseCredentialRegion(string region, bool preserveIdentity)
+    {
+        if (TryUnwrapWrappedDriveRelative(region, out var lead, out var core, out var trail))
+        {
+            if (TryRedactDriveRelativeWithTail(core, allowLocalPath: true, out var coreRedacted))
+            {
+                return lead + coreRedacted + trail;
+            }
+        }
+
+        return region.StartsWith("//", StringComparison.Ordinal)
+            || region.StartsWith("\\\\", StringComparison.Ordinal)
+            || StartsSchemedAuthority(region)
+            ? StripMalformedAddress(region)
+            : IsDrivePath(region)
+                ? MaskLocalDrivePathIdentity(region)
+                : preserveIdentity
+                    ? MaskMalformedAddressIdentity(region)
+                    : StripMalformedAddress(region);
+    }
+
+    private static bool TryUnwrapWrappedDriveRelative(
+        string region,
+        out string lead,
+        out string core,
+        out string trail
+    )
+    {
+        lead = "";
+        core = region;
+        trail = "";
+        if (region.Length < 3)
+        {
+            return false;
+        }
+
+        var close = region[0] switch
+        {
+            '\'' => '\'',
+            '"' => '"',
+            '(' => ')',
+            '[' => ']',
+            _ => '\0',
+        };
+        if (close == '\0' || region[^1] != close)
+        {
+            return false;
+        }
+
+        var inner = region[1..^1];
+        if (!IsDriveRelativePath(inner))
+        {
+            return false;
+        }
+
+        lead = region[..1];
+        core = inner;
+        trail = region[^1..];
+        return true;
     }
 
     private static int SegmentIndex(string token, int index)
@@ -1792,7 +1873,8 @@ public static class Urls
         var core = token[lead..trail];
         return IsDriveRelativePath(core)
             && !LocalHasCredentialColon(core)
-            && !IsAmbiguousDriveRelativePath(core);
+            && !IsAmbiguousDriveRelativePath(core)
+            && FindIndependentAddressStart(core, 0, core.Length) < 0;
     }
 
     private static bool TryStripQuotedNetworkCredential(string token, out string replaced)

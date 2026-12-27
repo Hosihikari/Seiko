@@ -1936,6 +1936,34 @@ public sealed class UrlRedactionTests
         "C:first/a@v1/index.json //ACCESSKEY@intranet/a",
         "C:first/a@v1/index.json //intranet/a"
     )]
+    [InlineData(
+        "C:log#tag,https://user:PASS@host/a",
+        "C:log#tag,https://host/a"
+    )]
+    [InlineData(
+        "C:log#tag;https://user:PASS@host/a",
+        "C:log#tag;https://host/a"
+    )]
+    [InlineData(
+        "C:log#tag(https://user:PASS@host/a)",
+        "C:log#tag(https://host/a)"
+    )]
+    [InlineData(
+        "C:log#tag\"https://user:PASS@host/a\"",
+        "C:log#tag\"https://host/a\""
+    )]
+    [InlineData(
+        "C:first/a@v1#tag,https://user:PASS@host/a?key=SECRET",
+        "C:first/a@v1#tag,https://host/a"
+    )]
+    [InlineData(
+        "C:log/a@b#tag;//ACCESSKEY@x/a",
+        "C:log/a@b#tag;//x/a"
+    )]
+    [InlineData(
+        "C:file # u:PASS@x/a",
+        "C:file # u:*2f9acb02faa121bb@x/a"
+    )]
     public void Redaction_RedactsIndependentAddressesAfterDriveRelativePath(
         string input,
         string expected
@@ -1944,6 +1972,9 @@ public sealed class UrlRedactionTests
         Assert.Equal(expected, Urls.RedactAddress(input));
         Assert.Equal(expected, Urls.RedactValue(input));
         Assert.Equal(expected, Urls.RedactText(input));
+        Assert.DoesNotContain("PASS", expected);
+        Assert.DoesNotContain("ACCESSKEY", expected);
+        Assert.DoesNotContain("SECRET", expected);
     }
 
     [Theory]
@@ -1990,5 +2021,25 @@ public sealed class UrlRedactionTests
         );
         Assert.Equal("C:***@v1/a b#****", Urls.RedactAddress("C:pkg@v1/a b#prod"));
         Assert.Equal("C:***@v1/a b", Urls.RedactAddress("C:pkg@v1/a b"));
+    [Theory]
+    [InlineData(
+        "source 'C:first/a@v1#tag,https://user:PASS@host/a?key=SECRET' not found",
+        "source 'C:first/a@v1#tag,https://host/a' not found"
+    )]
+    [InlineData(
+        "source 'C:log/a@b#tag;//ACCESSKEY@x/a' not found",
+        "source 'C:log/a@b#tag;//x/a' not found"
+    )]
+    [InlineData(
+        "source 'C:file # u:PASS@x/a' not found",
+        "source 'C:file # u:*2f9acb02faa121bb@x/a' not found"
+    )]
+    public void RedactText_RedactsDriveRelativeAuditErrorsWithoutCorruptingQuotes(
+        string input,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Urls.RedactText(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
     }
 }
