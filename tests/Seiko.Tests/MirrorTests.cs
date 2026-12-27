@@ -3637,7 +3637,7 @@ public sealed class MirrorTests
         "https://user:PASS@127.0.0.1/a /user:SECRET@127.0.0.1/b?key=TOKEN",
         "https://127.0.0.1/a /127.0.0.1/b"
     )]
-    [InlineData("https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/*:*@v/r")]
+    [InlineData("https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/*eb6e41176731c9ae@v/r")]
     public void Mcp_AuditRedactsStructuredQueryTailsAndMixedAddresses(string index, string expected)
     {
         using var fixture = new Fixture();
@@ -3680,7 +3680,7 @@ public sealed class MirrorTests
             auditLog: audit
         );
         const string input = "https://127.0.0.1/a https://ACCESSKEY@localhost/a";
-        const string expected = "https://127.0.0.1/a%20https://*********@localhost/a";
+        const string expected = "https://127.0.0.1/a%20https://*42112e20e80d5c7d@localhost/a";
 
         CallTool(
             server,
@@ -3721,14 +3721,14 @@ public sealed class MirrorTests
         ];
         string[] expected =
         [
-            "https://127.0.0.1/a%20failed%20****:****@127.0.0.1",
-            "https://127.0.0.1/a%20//*********@localhost/a",
-            "https://127.0.0.1/a%20failed%20u:****@localhost/a",
-            "https://127.0.0.1/a%20http://*********@intranet/a",
-            "https://127.0.0.1/a%20https://*********:*@intranet/a",
-            "https://127.0.0.1/a%20*********:*@internal/a",
-            "https://127.0.0.1/a%20https://*********:@[::1]/a",
-            "https://127.0.0.1/a%20****:****@intranet/a/http://x/b",
+            "https://127.0.0.1/a%20failed%20*f690cae7c1865221@127.0.0.1",
+            "https://127.0.0.1/a%20//*42112e20e80d5c7d@localhost/a",
+            "https://127.0.0.1/a%20failed%20u:*ebdf8cc00bc4d9ce@localhost/a",
+            "https://127.0.0.1/a%20http://*42112e20e80d5c7d@intranet/a",
+            "https://127.0.0.1/a%20https://*a20d3d7464816589@intranet/a",
+            "https://127.0.0.1/a%20*a20d3d7464816589@internal/a",
+            "https://127.0.0.1/a%20https://*58303d5067a97479@[::1]/a",
+            "https://127.0.0.1/a%20*f690cae7c1865221@intranet/a/http://x/b",
         ];
         for (var index = 0; index < inputs.Length; index++)
         {
@@ -3957,62 +3957,62 @@ public sealed class MirrorTests
             { "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
             { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
             { "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
-            { "U:PASS@127.0.0.1/path", "U:****@127.0.0.1/path" },
-            { "u:PASS@intranet/a", "u:****@intranet/a" },
-            { "u:PASS@localhost//a", "u:****@localhost//a" },
-            { "c:pkg@v1/index.json", "c:***@v1/index.json" },
-            { "C:pkg@v1.2/index.json", "C:***@v1.2/index.json" },
-            { "c:pkg@foo.bar/path", "c:***@foo.bar/path" },
-            { "c:pkg@localhost/path", "c:***@localhost/path" },
-            { "c:pass@intranet/a", "c:****@intranet/a" },
+            { "U:PASS@127.0.0.1/path", "U:*2f9acb02faa121bb@127.0.0.1/path" },
+            { "u:PASS@intranet/a", "u:*2f9acb02faa121bb@intranet/a" },
+            { "u:PASS@localhost//a", "u:*2f9acb02faa121bb@localhost//a" },
+            { "c:pkg@v1/index.json", "c:*e0ce1a7f3f76d7bf@v1/index.json" },
+            { "C:pkg@v1.2/index.json", "C:*e0ce1a7f3f76d7bf@v1.2/index.json" },
+            { "c:pkg@foo.bar/path", "c:*e0ce1a7f3f76d7bf@foo.bar/path" },
+            { "c:pkg@localhost/path", "c:*e0ce1a7f3f76d7bf@localhost/path" },
+            { "c:pass@intranet/a", "c:*d74ff0ee8da3b980@intranet/a" },
             {
                 "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
                 "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
             },
-            { "u:pass@intranet/a", "u:****@intranet/a" },
-            { "u:PaSs@localhost//a", "u:****@localhost//a" },
-            { "u:abc123@localhost/a", "u:******@localhost/a" },
+            { "u:pass@intranet/a", "u:*d74ff0ee8da3b980@intranet/a" },
+            { "u:PaSs@localhost//a", "u:*7fe5c8bddc3f2042@localhost//a" },
+            { "u:abc123@localhost/a", "u:*6ca13d52ca70c883@localhost/a" },
             { "file:///user:PASS@localhost/a?sig=SECRET", "file:///localhost/a" },
-            { "c:PKG@foo.bar/index.json", "c:***@foo.bar/index.json" },
-            { "c:pkg@123/path", "c:***@123/path" },
+            { "c:PKG@foo.bar/index.json", "c:*45095df41e6342ca@foo.bar/index.json" },
+            { "c:pkg@123/path", "c:*e0ce1a7f3f76d7bf@123/path" },
             {
                 "https://127.0.0.1/a failed //user:PASS@127.0.0.1",
-                "https://127.0.0.1/a%20failed%20//****:****@127.0.0.1"
+                "https://127.0.0.1/a%20failed%20//*f690cae7c1865221@127.0.0.1"
             },
             {
                 "https://127.0.0.1/a failed user:PASS@127.0.0.1",
-                "https://127.0.0.1/a%20failed%20****:****@127.0.0.1"
+                "https://127.0.0.1/a%20failed%20*f690cae7c1865221@127.0.0.1"
             },
             {
                 "https://127.0.0.1/a //ACCESSKEY@localhost/a",
-                "https://127.0.0.1/a%20//*********@localhost/a"
+                "https://127.0.0.1/a%20//*42112e20e80d5c7d@localhost/a"
             },
             {
                 "https://127.0.0.1/a failed u:Pass@localhost/a",
-                "https://127.0.0.1/a%20failed%20u:****@localhost/a"
+                "https://127.0.0.1/a%20failed%20u:*ebdf8cc00bc4d9ce@localhost/a"
             },
             { "https://user:123 word@127.0.0.1/a", "https://127.0.0.1/a" },
             { "https://user:123 abc@localhost/a", "https://localhost/a" },
             { "https:/user:123 abc@localhost/a", "https:/localhost/a" },
             {
                 "https://127.0.0.1/a /user:PASS@intranet/a",
-                "https://127.0.0.1/a%20/****:****@intranet/a"
+                "https://127.0.0.1/a%20/*f690cae7c1865221@intranet/a"
             },
             {
                 "https://127.0.0.1/a u:PASS@intranet/a",
-                "https://127.0.0.1/a%20u:****@intranet/a"
+                "https://127.0.0.1/a%20u:*2f9acb02faa121bb@intranet/a"
             },
             {
                 "https://127.0.0.1/a //intranet/path/http://user:PASS@localhost/a",
-                "https://127.0.0.1/a%20//intranet/path/http://****:****@localhost/a"
+                "https://127.0.0.1/a%20//intranet/path/http://*f690cae7c1865221@localhost/a"
             },
             {
                 "https://127.0.0.1/a //ACCESSKEY@x/http://user:p@localhost/a",
-                "https://127.0.0.1/a%20//*********@x/http://****:*@localhost/a"
+                "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*5b917b0fe1bb3585@localhost/a"
             },
             {
                 "https://127.0.0.1/a //ACCESSKEY@x/http://ACCESSKEY@localhost/a",
-                "https://127.0.0.1/a%20//*********@x/http://*********@localhost/a"
+                "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*42112e20e80d5c7d@localhost/a"
             },
         };
 
@@ -4123,7 +4123,7 @@ public sealed class MirrorTests
             },
             {
                 "error https://127.0.0.1/a?x=abc error user:PASS@127.0.0.1",
-                "error https://127.0.0.1/a error ****:****@127.0.0.1"
+                "error https://127.0.0.1/a error *f690cae7c1865221@127.0.0.1"
             },
             {
                 "error https://127.0.0.1/a failed b/c?sig=SECRET",
@@ -4131,10 +4131,10 @@ public sealed class MirrorTests
             },
             { "error https:/user:PASS failed WORD@127.0.0.1/x", "error https:/127.0.0.1/x" },
             { "error https://127.0.0.1/p 123 a?sig=SECRET", "error https://127.0.0.1/p 123 a" },
-            { "error u:PASS@intranet/a", "error u:****@intranet/a" },
-            { "error u:PASS@localhost//a", "error u:****@localhost//a" },
-            { "error c:pass@intranet/a", "error c:****@intranet/a" },
-            { "error d:pkg@foo.bar/path", "error d:***@foo.bar/path" },
+            { "error u:PASS@intranet/a", "error u:*2f9acb02faa121bb@intranet/a" },
+            { "error u:PASS@localhost//a", "error u:*2f9acb02faa121bb@localhost//a" },
+            { "error c:pass@intranet/a", "error c:*d74ff0ee8da3b980@intranet/a" },
+            { "error d:pkg@foo.bar/path", "error d:*e0ce1a7f3f76d7bf@foo.bar/path" },
             { "error https://user:123 word@127.0.0.1/a", "error https://127.0.0.1/a" },
             { "error https://user:123/ word@127.0.0.1/a", "error https://127.0.0.1/a" },
             { "error https://user:123 abc@localhost/a", "error https://localhost/a" },
@@ -4201,15 +4201,15 @@ public sealed class MirrorTests
             },
             {
                 "error https://127.0.0.1/a failed user:PASS@127.0.0.1",
-                "error https://127.0.0.1/a failed ****:****@127.0.0.1"
+                "error https://127.0.0.1/a failed *f690cae7c1865221@127.0.0.1"
             },
             {
                 "error https://127.0.0.1/a failed /user:PASS/WORD@127.0.0.1",
-                "error https://127.0.0.1/a failed /****:****/****@127.0.0.1"
+                "error https://127.0.0.1/a failed /*9013c76775d6931c@127.0.0.1"
             },
             {
                 "error https://127.0.0.1/a failed u:Pass@localhost/a",
-                "error https://127.0.0.1/a failed u:****@localhost/a"
+                "error https://127.0.0.1/a failed u:*ebdf8cc00bc4d9ce@localhost/a"
             },
             {
                 "error https://127.0.0.1/a?token=abc https://127.0.0.1/b",
@@ -4511,107 +4511,137 @@ public sealed class MirrorTests
             {
                 "index",
                 "https://127.0.0.1/a u:PASS@x/a",
-                "https://127.0.0.1/a%20u:****@x/a"
+                "https://127.0.0.1/a%20u:*2f9acb02faa121bb@x/a"
             },
             {
                 "index",
                 "https://127.0.0.1/a u:PASS@intranet:8080/a",
-                "https://127.0.0.1/a%20u:****@intranet:8080/a"
+                "https://127.0.0.1/a%20u:*2f9acb02faa121bb@intranet:8080/a"
             },
             {
                 "index",
                 "https://127.0.0.1/a /user:PASS@intranet:8080/a",
-                "https://127.0.0.1/a%20/****:****@intranet:8080/a"
+                "https://127.0.0.1/a%20/*f690cae7c1865221@intranet:8080/a"
             },
             {
                 "index",
                 "https://127.0.0.1/a u:PASS@内部/a",
-                "https://127.0.0.1/a%20u:****@%E5%86%85%E9%83%A8/a"
+                "https://127.0.0.1/a%20u:*2f9acb02faa121bb@%E5%86%85%E9%83%A8/a"
             },
             {
                 "index",
                 "https://127.0.0.1/a /user:PASS@内部/a",
-                "https://127.0.0.1/a%20/****:****@%E5%86%85%E9%83%A8/a"
+                "https://127.0.0.1/a%20/*f690cae7c1865221@%E5%86%85%E9%83%A8/a"
             },
             {
                 "index",
                 "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
-                "https://127.0.0.1/c%20http://****:****@intranet/a"
+                "https://127.0.0.1/c%20http://*f690cae7c1865221@intranet/a"
             },
             {
                 "index",
                 "https://127.0.0.1/a\thttp://user:PASS@intranet/a",
-                "https://127.0.0.1/a%09http://****:****@intranet/a"
+                "https://127.0.0.1/a%09http://*f690cae7c1865221@intranet/a"
+            },
+            {
+                "index",
+                "https://127.0.0.1/p https://user:!--_@intranet/a",
+                "https://127.0.0.1/p%20https://*0b5ce97ed077ba96@intranet/a"
+            },
+            {
+                "index",
+                "https://127.0.0.1/p /q:!$@v/r",
+                "https://127.0.0.1/p%20/*361b60c62d02878c@v/r"
             },
             {
                 "mirrors",
                 "https://127.0.0.1/a u:PASS@x/a",
-                "https://127.0.0.1/a%20u:****@x/a"
+                "https://127.0.0.1/a%20u:*2f9acb02faa121bb@x/a"
             },
             {
                 "mirrors",
                 "https://127.0.0.1/a u:PASS@intranet:8080/a",
-                "https://127.0.0.1/a%20u:****@intranet:8080/a"
+                "https://127.0.0.1/a%20u:*2f9acb02faa121bb@intranet:8080/a"
             },
             {
                 "mirrors",
                 "https://127.0.0.1/a /user:PASS@intranet:8080/a",
-                "https://127.0.0.1/a%20/****:****@intranet:8080/a"
+                "https://127.0.0.1/a%20/*f690cae7c1865221@intranet:8080/a"
             },
             {
                 "mirrors",
                 "https://127.0.0.1/a u:PASS@内部/a",
-                "https://127.0.0.1/a%20u:****@%E5%86%85%E9%83%A8/a"
+                "https://127.0.0.1/a%20u:*2f9acb02faa121bb@%E5%86%85%E9%83%A8/a"
             },
             {
                 "mirrors",
                 "https://127.0.0.1/a /user:PASS@内部/a",
-                "https://127.0.0.1/a%20/****:****@%E5%86%85%E9%83%A8/a"
+                "https://127.0.0.1/a%20/*f690cae7c1865221@%E5%86%85%E9%83%A8/a"
             },
             {
                 "mirrors",
                 "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
-                "https://127.0.0.1/c%20http://****:****@intranet/a"
+                "https://127.0.0.1/c%20http://*f690cae7c1865221@intranet/a"
             },
             {
                 "mirrors",
                 "https://127.0.0.1/a\thttp://user:PASS@intranet/a",
-                "https://127.0.0.1/a%09http://****:****@intranet/a"
+                "https://127.0.0.1/a%09http://*f690cae7c1865221@intranet/a"
+            },
+            {
+                "mirrors",
+                "https://127.0.0.1/p https://user:!--_@intranet/a",
+                "https://127.0.0.1/p%20https://*0b5ce97ed077ba96@intranet/a"
+            },
+            {
+                "mirrors",
+                "https://127.0.0.1/p /q:!$@v/r",
+                "https://127.0.0.1/p%20/*361b60c62d02878c@v/r"
             },
             {
                 "tokenHosts",
                 "https://127.0.0.1/a u:PASS@x/a",
-                "https://127.0.0.1/a%20u:****@x/a"
+                "https://127.0.0.1/a%20u:*2f9acb02faa121bb@x/a"
             },
             {
                 "tokenHosts",
                 "https://127.0.0.1/a u:PASS@intranet:8080/a",
-                "https://127.0.0.1/a%20u:****@intranet:8080/a"
+                "https://127.0.0.1/a%20u:*2f9acb02faa121bb@intranet:8080/a"
             },
             {
                 "tokenHosts",
                 "https://127.0.0.1/a /user:PASS@intranet:8080/a",
-                "https://127.0.0.1/a%20/****:****@intranet:8080/a"
+                "https://127.0.0.1/a%20/*f690cae7c1865221@intranet:8080/a"
             },
             {
                 "tokenHosts",
                 "https://127.0.0.1/a u:PASS@内部/a",
-                "https://127.0.0.1/a%20u:****@%E5%86%85%E9%83%A8/a"
+                "https://127.0.0.1/a%20u:*2f9acb02faa121bb@%E5%86%85%E9%83%A8/a"
             },
             {
                 "tokenHosts",
                 "https://127.0.0.1/a /user:PASS@内部/a",
-                "https://127.0.0.1/a%20/****:****@%E5%86%85%E9%83%A8/a"
+                "https://127.0.0.1/a%20/*f690cae7c1865221@%E5%86%85%E9%83%A8/a"
             },
             {
                 "tokenHosts",
                 "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
-                "https://127.0.0.1/c%20http://****:****@intranet/a"
+                "https://127.0.0.1/c%20http://*f690cae7c1865221@intranet/a"
             },
             {
                 "tokenHosts",
                 "https://127.0.0.1/a\thttp://user:PASS@intranet/a",
-                "https://127.0.0.1/a%09http://****:****@intranet/a"
+                "https://127.0.0.1/a%09http://*f690cae7c1865221@intranet/a"
+            },
+            {
+                "tokenHosts",
+                "https://127.0.0.1/p https://user:!--_@intranet/a",
+                "https://127.0.0.1/p%20https://*0b5ce97ed077ba96@intranet/a"
+            },
+            {
+                "tokenHosts",
+                "https://127.0.0.1/p /q:!$@v/r",
+                "https://127.0.0.1/p%20/*361b60c62d02878c@v/r"
             },
         };
 
@@ -4656,19 +4686,27 @@ public sealed class MirrorTests
         var auditText = File.ReadAllText(audit);
         Assert.DoesNotContain("PASS", auditText);
         Assert.DoesNotContain("PASS", ToolText(result));
+        foreach (var symbolSecret in new[] { "!--_", "!$" })
+        {
+            if (!expected.Contains(symbolSecret, StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain(symbolSecret, auditText);
+                Assert.DoesNotContain(symbolSecret, ToolText(result));
+            }
+        }
     }
 
     public static IEnumerable<object[]> SingleLetterCredentialAddressFieldCases()
     {
         var cases = new (string Tail, string ExpectedTail)[]
         {
-            ("u:PASS@x/a", "u:****@x/a"),
-            ("u:p@x/a", "u:*@x/a"),
-            ("/u:PASS@x/a", "/*:****@x/a"),
-            ("/dir/u:ACCESSKEY@x/a", "/dir/*:*********@x/a"),
-            ("/u:PASS@x/a/b", "/*:****@x/a/b"),
-            ("/u:PASS@x:80/a", "/*:****@x:80/a"),
-            ("/u:PASS@xx/a", "/*:****@xx/a"),
+            ("u:PASS@x/a", "u:*2f9acb02faa121bb@x/a"),
+            ("u:p@x/a", "u:*148de9c5a7a44d19@x/a"),
+            ("/u:PASS@x/a", "/*4864f3345929d0c8@x/a"),
+            ("/dir/u:ACCESSKEY@x/a", "/dir/*92c1d6f7b11f2987@x/a"),
+            ("/u:PASS@x/a/b", "/*4864f3345929d0c8@x/a/b"),
+            ("/u:PASS@x:80/a", "/*4864f3345929d0c8@x:80/a"),
+            ("/u:PASS@xx/a", "/*4864f3345929d0c8@xx/a"),
         };
         foreach (var field in new[] { "index", "mirrors", "tokenHosts" })
         {
@@ -4770,7 +4808,7 @@ public sealed class MirrorTests
         var audited = field == "index"
             ? entry["arguments"]!["index"]!.GetValue<string>()
             : entry["arguments"]![field]![0]!.GetValue<string>();
-        Assert.Equal("https://127.0.0.1/a%20https://****:****@localhost/q", audited);
+        Assert.Equal("https://127.0.0.1/a%20https://*f690cae7c1865221@localhost/q", audited);
     }
 
     [Theory]
@@ -4789,7 +4827,7 @@ public sealed class MirrorTests
         Assert.DoesNotContain("user:PASS", auditText);
         AssertJsonNoSubstringUnless(
             entry,
-            "https://127.0.0.1/a%20https://****:****@localhost/q",
+            "https://127.0.0.1/a%20https://*f690cae7c1865221@localhost/q",
             "PASS",
             "user:PASS"
         );
@@ -4801,23 +4839,23 @@ public sealed class MirrorTests
     [Theory]
     [InlineData(
         "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
-        "https://127.0.0.1/c%20http://****:****@intranet/a"
+        "https://127.0.0.1/c%20http://*f690cae7c1865221@intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a u:PASS@intranet:8080/a",
-        "https://127.0.0.1/a%20u:****@intranet:8080/a"
+        "https://127.0.0.1/a%20u:*2f9acb02faa121bb@intranet:8080/a"
     )]
     [InlineData(
         "https://127.0.0.1/a u:PASS@内部/a",
-        "https://127.0.0.1/a%20u:****@%E5%86%85%E9%83%A8/a"
+        "https://127.0.0.1/a%20u:*2f9acb02faa121bb@%E5%86%85%E9%83%A8/a"
     )]
-    [InlineData("https://127.0.0.1/a /u:PASS@x/a", "https://127.0.0.1/a%20/*:****@x/a")]
+    [InlineData("https://127.0.0.1/a /u:PASS@x/a", "https://127.0.0.1/a%20/*4864f3345929d0c8@x/a")]
     [InlineData(
         "https://127.0.0.1/a /dir/u:ACCESSKEY@x/a",
-        "https://127.0.0.1/a%20/dir/*:*********@x/a"
+        "https://127.0.0.1/a%20/dir/*92c1d6f7b11f2987@x/a"
     )]
-    [InlineData("https://127.0.0.1/a u:p@x/a", "https://127.0.0.1/a%20u:*@x/a")]
-    [InlineData("https://127.0.0.1/a /u:PASS@x/a/b", "https://127.0.0.1/a%20/*:****@x/a/b")]
+    [InlineData("https://127.0.0.1/a u:p@x/a", "https://127.0.0.1/a%20u:*148de9c5a7a44d19@x/a")]
+    [InlineData("https://127.0.0.1/a /u:PASS@x/a/b", "https://127.0.0.1/a%20/*4864f3345929d0c8@x/a/b")]
     public void CliSourceListAndStatus_RedactEmbeddedCredentials(string configured, string expected)
     {
         using var fixture = new Fixture();
@@ -5149,23 +5187,23 @@ public sealed class MirrorTests
     [InlineData("c:pkg@123/path", "123/path")]
     [InlineData(
         "https://127.0.0.1/a /user:PASS@intranet/a",
-        "https://127.0.0.1/a%20/****:****@intranet/a"
+        "https://127.0.0.1/a%20/*f690cae7c1865221@intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a u:PASS@intranet/a",
-        "https://127.0.0.1/a%20u:****@intranet/a"
+        "https://127.0.0.1/a%20u:*2f9acb02faa121bb@intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //intranet/path/http://user:PASS@localhost/a",
-        "https://127.0.0.1/a%20//intranet/path/http://****:****@localhost/a"
+        "https://127.0.0.1/a%20//intranet/path/http://*f690cae7c1865221@localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@x/http://user:p@localhost/a",
-        "https://127.0.0.1/a%20//*********@x/http://****:*@localhost/a"
+        "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*5b917b0fe1bb3585@localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@x/http://ACCESSKEY@localhost/a",
-        "https://127.0.0.1/a%20//*********@x/http://*********@localhost/a"
+        "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*42112e20e80d5c7d@localhost/a"
     )]
     public void Mcp_AuditRedactsDriveLikeMirrorArguments(string mirror, string expected)
     {
@@ -5201,7 +5239,7 @@ public sealed class MirrorTests
     }
 
     [Theory]
-    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:****@127.0.0.1/a")]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:*2f9acb02faa121bb@127.0.0.1/a")]
     [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
     public void SourceStatus_PreservesDriveRelativePrimaryAddress(string index, string expected)
     {
@@ -5223,7 +5261,7 @@ public sealed class MirrorTests
     }
 
     [Theory]
-    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:****@127.0.0.1/a")]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:*2f9acb02faa121bb@127.0.0.1/a")]
     [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
     public void ListSources_AddressPreservesDriveRelativePrimaryAddress(
         string index,
@@ -5239,7 +5277,7 @@ public sealed class MirrorTests
     }
 
     [Theory]
-    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:****@127.0.0.1/a")]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:*2f9acb02faa121bb@127.0.0.1/a")]
     [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
     public void SourceListCli_PreservesDriveRelativePrimaryAddress(string index, string expected)
     {
@@ -5258,7 +5296,7 @@ public sealed class MirrorTests
     }
 
     [Theory]
-    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:****@127.0.0.1/a")]
+    [InlineData("c:PASS@127.0.0.1/a?sig=SEC", "c:*2f9acb02faa121bb@127.0.0.1/a")]
     [InlineData("C:/user:PASS@127.0.0.1/q?key=SEC", "C:/127.0.0.1/q")]
     public void SourceListMcp_PreservesDriveRelativePrimaryAddress(string index, string expected)
     {
@@ -5323,7 +5361,7 @@ public sealed class MirrorTests
         [
             "http://127.0.0.1/pkg/http://v1/index.json",
             "http://127.0.0.1/pkg/http://lib@v1/index.json",
-            "http://127.0.0.1/a%20p:*@v1/index.json",
+            "http://127.0.0.1/a%20p:*8e35c2cd3bf6641b@v1/index.json",
             "http://127.0.0.1/a%20v1/index.json",
         ];
         WriteSourcesConfig(fixture, [SourceBlock("src", index, mirrors)]);
@@ -5360,13 +5398,13 @@ public sealed class MirrorTests
     [InlineData(
         "http://127.0.0.1/a%20http://lib:1@v1/path",
         "http://127.0.0.1/a%20http://v1/path",
-        "http://127.0.0.1/a%20http://***:*@v1/path",
+        "http://127.0.0.1/a%20http://*995f3e6ee9fe7888@v1/path",
         "http://127.0.0.1/a%20http://v1/path"
     )]
     [InlineData(
         "http://127.0.0.1/a%20http://lib:1@v1.net/path",
         "http://127.0.0.1/a%20http://v1.net/path",
-        "http://127.0.0.1/a%20http://***:*@v1.net/path",
+        "http://127.0.0.1/a%20http://*995f3e6ee9fe7888@v1.net/path",
         "http://127.0.0.1/a%20http://v1.net/path"
     )]
     [InlineData(
@@ -5378,7 +5416,9 @@ public sealed class MirrorTests
     [InlineData(
         "http://127.0.0.1/a%20http://lib:12@v1.net/path",
         "http://127.0.0.1/a%20http://v1.net/path",
-        "http://127.0.0.1/a%20http://***:**@v1.net/path",
+        "http://127.0.0.1/a%20http://*c63ec8b2409dc67b@v1.net/path",
+        "http://127.0.0.1/a%20http://v1.net/path"
+    )]
         "http://127.0.0.1/a%20http://v1.net/path"
     )]
     [InlineData(
@@ -5502,8 +5542,14 @@ public sealed class MirrorTests
             },
             {
                 "https://127.0.0.1/p@a /q:a@v/r?key=SECRET",
-                "https://127.0.0.1/p@a%20/*:*@v/r",
-                "https://127.0.0.1/p@a%20/*:*@v/r"
+                "https://127.0.0.1/p@a%20/*eb6e41176731c9ae@v/r",
+                "https://127.0.0.1/p@a%20/*eb6e41176731c9ae@v/r"
+            },
+            {
+                "https://127.0.0.1/p https://user:!--_@intranet/a",
+                "https://127.0.0.1/p%20https://*0b5ce97ed077ba96@intranet/a",
+                "https://127.0.0.1/p%20https://*0b5ce97ed077ba96@intranet/a"
+            },
             {
                 "C:log#tag,https://user:PASS@host/a",
                 "C:log#tag,https://host/a",
@@ -5524,11 +5570,16 @@ public sealed class MirrorTests
                 "C:file # u:*2f9acb02faa121bb@x/a",
                 "C:file # u:*2f9acb02faa121bb@x/a"
             },
+            {
+                "https://127.0.0.1/p /q:!$@v/r",
+                "https://127.0.0.1/p%20/*361b60c62d02878c@v/r",
+                "https://127.0.0.1/p%20/*361b60c62d02878c@v/r"
             },
             {
                 "https://127.0.0.1/p q:a@v/r?key=SECRET",
-                "https://127.0.0.1/p%20q:*@v/r",
-                "https://127.0.0.1/p%20q:*@v/r"
+                "https://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r",
+                "https://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r"
+            },
             },
             {
                 "https://127.0.0.1/p v/r",
@@ -5537,13 +5588,13 @@ public sealed class MirrorTests
             },
             {
                 "https://127.0.0.1/p%20q:a@v/r?key=SECRET",
-                "https://127.0.0.1/p%20q:*@v/r",
-                "https://127.0.0.1/p%20q:*@v/r"
+                "https://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r",
+                "https://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r"
             },
             {
                 "https://127.0.0.1/p /q:a@v/r?key=SECRET",
-                "https://127.0.0.1/p%20/*:*@v/r",
-                "https://127.0.0.1/p%20/*:*@v/r"
+                "https://127.0.0.1/p%20/*eb6e41176731c9ae@v/r",
+                "https://127.0.0.1/p%20/*eb6e41176731c9ae@v/r"
             },
             {
                 "https://127.0.0.1/p /v/r",
@@ -5552,8 +5603,8 @@ public sealed class MirrorTests
             },
             {
                 "https://127.0.0.1/p%20/q:a@v/r?key=SECRET",
-                "https://127.0.0.1/p%20/*:*@v/r",
-                "https://127.0.0.1/p%20/*:*@v/r"
+                "https://127.0.0.1/p%20/*eb6e41176731c9ae@v/r",
+                "https://127.0.0.1/p%20/*eb6e41176731c9ae@v/r"
             },
             { "https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a", "https:/127.0.0.1/a" },
             { "user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a", "127.0.0.1/a" },
@@ -5570,16 +5621,16 @@ public sealed class MirrorTests
                 "https://127.0.0.1/a%20https://127.0.0.1/b"
             },
             { "\\\\user:PASS@127.0.0.1\\a?sig=SECRET", "\\\\127.0.0.1\\a", "\\\\127.0.0.1\\a" },
-            { "u:PASS@127.0.0.1/a", "u:****@127.0.0.1/a", "127.0.0.1/a" },
+            { "u:PASS@127.0.0.1/a", "u:*2f9acb02faa121bb@127.0.0.1/a", "127.0.0.1/a" },
             {
                 "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/a%20https://****:****@127.0.0.1/b",
-                "https://127.0.0.1/a%20https://****:****@127.0.0.1/b"
+                "https://127.0.0.1/a%20https://*f690cae7c1865221@127.0.0.1/b",
+                "https://127.0.0.1/a%20https://*f690cae7c1865221@127.0.0.1/b"
             },
             {
                 "https://127.0.0.1/a https://ACCESSKEY@localhost/a",
-                "https://127.0.0.1/a%20https://*********@localhost/a",
-                "https://127.0.0.1/a%20https://*********@localhost/a"
+                "https://127.0.0.1/a%20https://*42112e20e80d5c7d@localhost/a",
+                "https://127.0.0.1/a%20https://*42112e20e80d5c7d@localhost/a"
             },
             {
                 "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET",
@@ -5592,7 +5643,7 @@ public sealed class MirrorTests
                 "https:/127.0.0.1/a",
                 "https:/127.0.0.1/a"
             },
-            { "U:PASS@127.0.0.1/path", "U:****@127.0.0.1/path", "127.0.0.1/path" },
+            { "U:PASS@127.0.0.1/path", "U:*2f9acb02faa121bb@127.0.0.1/path", "127.0.0.1/path" },
             {
                 "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
                 "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a",
@@ -5610,8 +5661,8 @@ public sealed class MirrorTests
             },
             {
                 "https://127.0.0.1/a%20b:c@d/q",
-                "https://127.0.0.1/a%20b:*@d/q",
-                "https://127.0.0.1/a%20b:*@d/q"
+                "https://127.0.0.1/a%20b:*2e7d2c03a9507ae2@d/q",
+                "https://127.0.0.1/a%20b:*2e7d2c03a9507ae2@d/q"
             },
             {
                 "http://127.0.0.1/pkg/http://lib:1@v1/index.json",
@@ -5640,8 +5691,8 @@ public sealed class MirrorTests
             },
             {
                 "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/p%20https://****:****@127.0.0.1/b",
-                "https://127.0.0.1/p%20https://****:****@127.0.0.1/b"
+                "https://127.0.0.1/p%20https://*f690cae7c1865221@127.0.0.1/b",
+                "https://127.0.0.1/p%20https://*f690cae7c1865221@127.0.0.1/b"
             },
             {
                 "https://127.0.0.1/a failed b/c?sig=SECRET",
@@ -5658,9 +5709,9 @@ public sealed class MirrorTests
                 "https://127.0.0.1/p%20123%20a",
                 "https://127.0.0.1/p%20123%20a"
             },
-            { "u:pass@intranet/a", "u:****@intranet/a", "intranet/a" },
-            { "u:PaSs@localhost//a", "u:****@localhost//a", "localhost//a" },
-            { "u:abc123@localhost/a", "u:******@localhost/a", "localhost/a" },
+            { "u:pass@intranet/a", "u:*d74ff0ee8da3b980@intranet/a", "intranet/a" },
+            { "u:PaSs@localhost//a", "u:*7fe5c8bddc3f2042@localhost//a", "localhost//a" },
+            { "u:abc123@localhost/a", "u:*6ca13d52ca70c883@localhost/a", "localhost/a" },
             {
                 "file:///user:PASS@localhost/a?sig=SECRET",
                 "file:///localhost/a",
@@ -5668,23 +5719,23 @@ public sealed class MirrorTests
             },
             {
                 "https://127.0.0.1/a failed //user:PASS@127.0.0.1",
-                "https://127.0.0.1/a%20failed%20//****:****@127.0.0.1",
-                "https://127.0.0.1/a%20failed%20//****:****@127.0.0.1"
+                "https://127.0.0.1/a%20failed%20//*f690cae7c1865221@127.0.0.1",
+                "https://127.0.0.1/a%20failed%20//*f690cae7c1865221@127.0.0.1"
             },
             {
                 "https://127.0.0.1/a failed user:PASS@127.0.0.1",
-                "https://127.0.0.1/a%20failed%20****:****@127.0.0.1",
-                "https://127.0.0.1/a%20failed%20****:****@127.0.0.1"
+                "https://127.0.0.1/a%20failed%20*f690cae7c1865221@127.0.0.1",
+                "https://127.0.0.1/a%20failed%20*f690cae7c1865221@127.0.0.1"
             },
             {
                 "https://127.0.0.1/a //ACCESSKEY@localhost/a",
-                "https://127.0.0.1/a%20//*********@localhost/a",
-                "https://127.0.0.1/a%20//*********@localhost/a"
+                "https://127.0.0.1/a%20//*42112e20e80d5c7d@localhost/a",
+                "https://127.0.0.1/a%20//*42112e20e80d5c7d@localhost/a"
             },
             {
                 "https://127.0.0.1/a failed u:Pass@localhost/a",
-                "https://127.0.0.1/a%20failed%20u:****@localhost/a",
-                "https://127.0.0.1/a%20failed%20u:****@localhost/a"
+                "https://127.0.0.1/a%20failed%20u:*ebdf8cc00bc4d9ce@localhost/a",
+                "https://127.0.0.1/a%20failed%20u:*ebdf8cc00bc4d9ce@localhost/a"
             },
             {
                 "http://127.0.0.1/pkg:channel/v@localhost/index.json",
@@ -5693,8 +5744,9 @@ public sealed class MirrorTests
             },
             {
                 "http://127.0.0.1/a%20http://lib:12@v1.net/path",
-                "http://127.0.0.1/a%20http://***:**@v1.net/path",
-                "http://127.0.0.1/a%20http://***:**@v1.net/path"
+                "http://127.0.0.1/a%20http://*c63ec8b2409dc67b@v1.net/path",
+                "http://127.0.0.1/a%20http://*c63ec8b2409dc67b@v1.net/path"
+            },
             },
             {
                 "http://127.0.0.1/pkg/https://lib@v1/index.json",
@@ -5706,23 +5758,23 @@ public sealed class MirrorTests
     public static TheoryData<string, string, string> StructuredLocalPathCases =>
         new()
         {
-            { "c:pkg@v1/index.json", "c:***@v1/index.json", "v1/index.json" },
-            { "C:pkg@v1/index.json", "C:***@v1/index.json", "v1/index.json" },
-            { "C:pkg@v1.2/index.json", "C:***@v1.2/index.json", "v1.2/index.json" },
-            { "C:dir@localhost//a b", "C:***@localhost//a b", "localhost//a b" },
-            { "C:Dir@localhost/path", "C:***@localhost/path", "localhost/path" },
-            { "c:pkg@foo.bar/path", "c:***@foo.bar/path", "foo.bar/path" },
-            { "c:pkg@localhost/path", "c:***@localhost/path", "localhost/path" },
-            { "c:PKG@foo.bar/index.json", "c:***@foo.bar/index.json", "foo.bar/index.json" },
-            { "c:pkg@123/path", "c:***@123/path", "123/path" },
-            { "c:PKG@localhost/path", "c:***@localhost/path", "localhost/path" },
-            { "d:pkg@foo.bar/path", "d:***@foo.bar/path", "foo.bar/path" },
-            { "D:PKG@123/path", "D:***@123/path", "123/path" },
-            { "C:first@v1/index.json", "C:*****@v1/index.json", "v1/index.json" },
-            { "C:second@v1/index.json", "C:******@v1/index.json", "v1/index.json" },
+            { "c:pkg@v1/index.json", "c:*e0ce1a7f3f76d7bf@v1/index.json", "v1/index.json" },
+            { "C:pkg@v1/index.json", "C:*e0ce1a7f3f76d7bf@v1/index.json", "v1/index.json" },
+            { "C:pkg@v1.2/index.json", "C:*e0ce1a7f3f76d7bf@v1.2/index.json", "v1.2/index.json" },
+            { "C:dir@localhost//a b", "C:*2b64c6d9afd8a34e@localhost//a b", "localhost//a b" },
+            { "C:Dir@localhost/path", "C:*9c09272bdf8456ce@localhost/path", "localhost/path" },
+            { "c:pkg@foo.bar/path", "c:*e0ce1a7f3f76d7bf@foo.bar/path", "foo.bar/path" },
+            { "c:pkg@localhost/path", "c:*e0ce1a7f3f76d7bf@localhost/path", "localhost/path" },
+            { "c:PKG@foo.bar/index.json", "c:*45095df41e6342ca@foo.bar/index.json", "foo.bar/index.json" },
+            { "c:pkg@123/path", "c:*e0ce1a7f3f76d7bf@123/path", "123/path" },
+            { "c:PKG@localhost/path", "c:*45095df41e6342ca@localhost/path", "localhost/path" },
+            { "d:pkg@foo.bar/path", "d:*e0ce1a7f3f76d7bf@foo.bar/path", "foo.bar/path" },
+            { "D:PKG@123/path", "D:*45095df41e6342ca@123/path", "123/path" },
+            { "C:first@v1/index.json", "C:*a7937b64b8caa58f@v1/index.json", "v1/index.json" },
+            { "C:second@v1/index.json", "C:*16367aacb67a4a01@v1/index.json", "v1/index.json" },
             {
                 "C:pkg@v1/a b#prod/index.json",
-                "C:***@v1/a b#prod/index.json",
+                "C:*e0ce1a7f3f76d7bf@v1/a b#prod/index.json",
                 "v1/a b"
             },
             { "foo//a@v1.2/#pkg", "foo//a@v1.2/#pkg", "foo//a@v1.2/" },
@@ -7431,7 +7483,7 @@ public sealed class MirrorTests
         using var fixture = new Fixture();
         var unique = "seiko-drive-relative-" + Guid.NewGuid().ToString("N");
         var relative = $"C:pkg@v1/{unique}/index.json";
-        var expected = $"C:***@v1/{unique}/index.json";
+        var expected = $"C:*e0ce1a7f3f76d7bf@v1/{unique}/index.json";
         var resolved = Path.GetFullPath(relative);
         Directory.CreateDirectory(Path.GetDirectoryName(resolved)!);
         try
@@ -8231,6 +8283,7 @@ public sealed class MirrorTests
         Assert.Equal(expected, addEntry["arguments"]!["index"]!.GetValue<string>());
         Assert.DoesNotContain("PASS", addAuditText);
         Assert.DoesNotContain("ACCESSKEY", addAuditText);
+        Assert.DoesNotContain("SECRET", addAuditText);
     }
 
     [Theory]
@@ -8313,7 +8366,7 @@ public sealed class MirrorTests
             ),
             (
                 "https://127.0.0.1/" + path + "/../x%20http://lib:12@v1.net/path next",
-                "https://127.0.0.1/x%20http://***:**@v1.net/path%20next"
+                "https://127.0.0.1/x%20http://*c63ec8b2409dc67b@v1.net/path%20next"
             ),
         };
 

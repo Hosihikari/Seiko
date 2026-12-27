@@ -94,8 +94,8 @@ public sealed class UrlRedactionTests
             { "https://127.0.0.1/a?x=A SECRETTAIL foo:bar@baz", "https://127.0.0.1/a" },
             { "https://127.0.0.1/a?token=FIRST SECRETTAIL", "https://127.0.0.1/a" },
             { "https://127.0.0.1/a?sig=FIRST'SECRET", "https://127.0.0.1/a" },
-            { "https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:*@v/r" },
-            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p%20/*:*@v/r" },
+            { "https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r" },
+            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p%20/*eb6e41176731c9ae@v/r" },
             {
                 "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
                 "https://127.0.0.1/my%20folder/pkg@v1/index.json"
@@ -107,7 +107,7 @@ public sealed class UrlRedactionTests
             { "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
             { "https:/user:PASS/a:b/c@127.0.0.1/q", "https:/127.0.0.1/q" },
             { "https:/user:PASS/a:b/@127.0.0.1/q", "https:/127.0.0.1/q" },
-            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/*:*@v/r" },
+            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/*eb6e41176731c9ae@v/r" },
             { "https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a" },
             { "user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a" },
             { "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC", "/prefix/127.0.0.1/path" },
@@ -120,7 +120,7 @@ public sealed class UrlRedactionTests
             { "\\\\user:PASS@127.0.0.1\\a?sig=SECRET", "\\\\127.0.0.1\\a" },
             {
                 "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/a%20https://****:****@127.0.0.1/b"
+                "https://127.0.0.1/a%20https://*f690cae7c1865221@127.0.0.1/b"
             },
             { "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
             { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
@@ -147,7 +147,7 @@ public sealed class UrlRedactionTests
             },
             {
                 "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/p%20https://****:****@127.0.0.1/b"
+                "https://127.0.0.1/p%20https://*f690cae7c1865221@127.0.0.1/b"
             },
             { "https://127.0.0.1/a failed b/c?sig=SECRET", "https://127.0.0.1/a%20failed%20b/c" },
             { "https:/user:PASS failed WORD@127.0.0.1/x", "https:/127.0.0.1/x" },
@@ -164,8 +164,8 @@ public sealed class UrlRedactionTests
             { "https://127.0.0.1/a?x=A SECRETTAIL foo:bar@baz", "https://127.0.0.1/a" },
             { "https://127.0.0.1/a?token=FIRST SECRETTAIL", "https://127.0.0.1/a" },
             { "https://127.0.0.1/a?sig=FIRST'SECRET", "https://127.0.0.1/a" },
-            { "https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p q:*@v/r" },
-            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p /*:*@v/r" },
+            { "https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p q:*ca978112ca1bbdca@v/r" },
+            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p /*eb6e41176731c9ae@v/r" },
             {
                 "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
                 "https://127.0.0.1/my folder/pkg@v1/index.json"
@@ -177,18 +177,18 @@ public sealed class UrlRedactionTests
             { "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
             { "https:/user:PASS/a:b/c@127.0.0.1/q", "https:/127.0.0.1/q" },
             { "https:/user:PASS/a:b/@127.0.0.1/q", "https:/127.0.0.1/q" },
-            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a /*:*@v/r" },
+            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a /*eb6e41176731c9ae@v/r" },
             { "https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a" },
             { "user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a" },
             { "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC", "/prefix/127.0.0.1/path" },
             { "/user:PASS/WORD@127.0.0.1/a", "/127.0.0.1/a" },
-            { "C:/user:PASS/a/b@127.0.0.1/path?sig=SEC", "C:/****:****/*/*@127.0.0.1/path" },
+            { "C:/user:PASS/a/b@127.0.0.1/path?sig=SEC", "C:/*be0c5a5c56344c7d@127.0.0.1/path" },
             {
                 "https://127.0.0.1/a https://127.0.0.1/b",
                 "https://127.0.0.1/a https://127.0.0.1/b"
             },
             { "\\\\user:PASS@127.0.0.1\\a?sig=SECRET", "\\\\127.0.0.1\\a" },
-            { "u:PASS@127.0.0.1/a", "u:****@127.0.0.1/a" },
+            { "u:PASS@127.0.0.1/a", "u:*2f9acb02faa121bb@127.0.0.1/a" },
             {
                 "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
                 "https://127.0.0.1/a https://127.0.0.1/b"
@@ -196,7 +196,7 @@ public sealed class UrlRedactionTests
             { "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
             { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
             { "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
-            { "U:PASS@127.0.0.1/path", "U:****@127.0.0.1/path" },
+            { "U:PASS@127.0.0.1/path", "U:*2f9acb02faa121bb@127.0.0.1/path" },
             {
                 "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
                 "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
@@ -216,7 +216,7 @@ public sealed class UrlRedactionTests
             },
             {
                 "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/p%20https://****:****@127.0.0.1/b"
+                "https://127.0.0.1/p%20https://*f690cae7c1865221@127.0.0.1/b"
             },
             { "https://127.0.0.1/a failed b/c?sig=SECRET", "https://127.0.0.1/a failed b/c" },
             { "https:/user:PASS failed WORD@127.0.0.1/x", "https:/127.0.0.1/x" },
@@ -233,8 +233,8 @@ public sealed class UrlRedactionTests
             { "https://127.0.0.1/a?x=A SECRETTAIL foo:bar@baz", "https://127.0.0.1/a" },
             { "https://127.0.0.1/a?token=FIRST SECRETTAIL", "https://127.0.0.1/a" },
             { "https://127.0.0.1/a?sig=FIRST'SECRET", "https://127.0.0.1/a" },
-            { "https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:*@v/r" },
-            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p%20/*:*@v/r" },
+            { "https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r" },
+            { "https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p%20/*eb6e41176731c9ae@v/r" },
             {
                 "https://127.0.0.1/my folder/pkg@v1/index.json?token=FIRST SECRETTAIL",
                 "https://127.0.0.1/my%20folder/pkg@v1/index.json"
@@ -246,7 +246,7 @@ public sealed class UrlRedactionTests
             { "https:/user:PASS/PART/WORD@127.0.0.1/a?sig=SEC", "https:/127.0.0.1/a" },
             { "https:/user:PASS/a:b/c@127.0.0.1/q", "https:/127.0.0.1/q" },
             { "https:/user:PASS/a:b/@127.0.0.1/q", "https:/127.0.0.1/q" },
-            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/*:*@v/r" },
+            { "https://127.0.0.1/p@a /q:a@v/r?key=SECRET", "https://127.0.0.1/p@a%20/*eb6e41176731c9ae@v/r" },
             { "https:/user:PASS?extra@127.0.0.1/a", "https:/127.0.0.1/a" },
             { "user:PASS#WORD@127.0.0.1/a", "127.0.0.1/a" },
             { "/prefix/user:PASS/a/b@127.0.0.1/path?sig=SEC", "/prefix/127.0.0.1/path" },
@@ -257,15 +257,15 @@ public sealed class UrlRedactionTests
                 "https://127.0.0.1/a%20https://127.0.0.1/b"
             },
             { "\\\\user:PASS@127.0.0.1\\a?sig=SECRET", "\\\\127.0.0.1\\a" },
-            { "u:PASS@127.0.0.1/a", "u:****@127.0.0.1/a" },
+            { "u:PASS@127.0.0.1/a", "u:*2f9acb02faa121bb@127.0.0.1/a" },
             {
                 "https://127.0.0.1/a https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/a%20https://****:****@127.0.0.1/b"
+                "https://127.0.0.1/a%20https://*f690cae7c1865221@127.0.0.1/b"
             },
             { "https:/ACCESSKEY@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
             { "//ACCESSKEY@127.0.0.1/a", "//127.0.0.1/a" },
             { "https:/user:PASS@WORD@127.0.0.1/a?sig=SECRET", "https:/127.0.0.1/a" },
-            { "U:PASS@127.0.0.1/path", "U:****@127.0.0.1/path" },
+            { "U:PASS@127.0.0.1/path", "U:*2f9acb02faa121bb@127.0.0.1/path" },
             {
                 "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a?sig=SEC",
                 "https://127.0.0.1/pkg/https://EXAMPLE.invalid:443/pkg@v1/a"
@@ -288,7 +288,7 @@ public sealed class UrlRedactionTests
             },
             {
                 "https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b",
-                "https://127.0.0.1/p%20https://****:****@127.0.0.1/b"
+                "https://127.0.0.1/p%20https://*f690cae7c1865221@127.0.0.1/b"
             },
             { "https://127.0.0.1/a failed b/c?sig=SECRET", "https://127.0.0.1/a%20failed%20b/c" },
             { "https:/user:PASS failed WORD@127.0.0.1/x", "https:/127.0.0.1/x" },
@@ -410,7 +410,7 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "error https://127.0.0.1/a?x=abc error user:PASS@127.0.0.1",
-        "error https://127.0.0.1/a error ****:****@127.0.0.1"
+        "error https://127.0.0.1/a error *f690cae7c1865221@127.0.0.1"
     )]
     [InlineData(
         "error https://127.0.0.1/a?token=xx Failed to open",
@@ -441,8 +441,8 @@ public sealed class UrlRedactionTests
         "error https://127.0.0.1/a Failed to open"
     )]
     [InlineData("error https://127.0.0.1/a?x=abc 503", "error https://127.0.0.1/a 503")]
-    [InlineData("error C:pkg@v1.2/index.json", "error C:***@v1.2/index.json")]
-    [InlineData("error c:pkg@v1/index.json", "error c:***@v1/index.json")]
+    [InlineData("error C:pkg@v1.2/index.json", "error C:*e0ce1a7f3f76d7bf@v1.2/index.json")]
+    [InlineData("error c:pkg@v1/index.json", "error c:*e0ce1a7f3f76d7bf@v1/index.json")]
     public void RedactText_RemovesLexicalSecretsAndKeepsDiagnostics(string input, string expected)
     {
         Assert.Equal(expected, Urls.RedactText(input));
@@ -476,15 +476,15 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData("C:dir@localhost//a b", "C:***@localhost//a b")]
-    [InlineData("C:Dir@localhost/path", "C:***@localhost/path")]
-    [InlineData("c:pkg@v1/index.json", "c:***@v1/index.json")]
-    [InlineData("C:pkg@v1/index.json", "C:***@v1/index.json")]
-    [InlineData("C:pkg@v1.2/index.json", "C:***@v1.2/index.json")]
-    [InlineData("c:pkg@foo.bar/path", "c:***@foo.bar/path")]
-    [InlineData("c:pkg@localhost/path", "c:***@localhost/path")]
-    [InlineData("d:pkg@foo.bar/path", "d:***@foo.bar/path")]
-    [InlineData("D:PKG@123/path", "D:***@123/path")]
+    [InlineData("C:dir@localhost//a b", "C:*2b64c6d9afd8a34e@localhost//a b")]
+    [InlineData("C:Dir@localhost/path", "C:*9c09272bdf8456ce@localhost/path")]
+    [InlineData("c:pkg@v1/index.json", "c:*e0ce1a7f3f76d7bf@v1/index.json")]
+    [InlineData("C:pkg@v1/index.json", "C:*e0ce1a7f3f76d7bf@v1/index.json")]
+    [InlineData("C:pkg@v1.2/index.json", "C:*e0ce1a7f3f76d7bf@v1.2/index.json")]
+    [InlineData("c:pkg@foo.bar/path", "c:*e0ce1a7f3f76d7bf@foo.bar/path")]
+    [InlineData("c:pkg@localhost/path", "c:*e0ce1a7f3f76d7bf@localhost/path")]
+    [InlineData("d:pkg@foo.bar/path", "d:*e0ce1a7f3f76d7bf@foo.bar/path")]
+    [InlineData("D:PKG@123/path", "D:*45095df41e6342ca@123/path")]
     [InlineData("C:pkg@v1/a b#prod", "C:***@v1/a b#****")]
     [InlineData("foo//a@v1.2/#pkg", "foo//a@v1.2/#pkg")]
     public void RedactValueAndText_RedactDriveRelativeTokens(string path, string expected)
@@ -524,12 +524,12 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData("error u:PASS@intranet/a", "error u:****@intranet/a")]
-    [InlineData("error u:PASS@localhost//a", "error u:****@localhost//a")]
-    [InlineData("error c:pkg@foo.bar/path", "error c:***@foo.bar/path")]
-    [InlineData("error c:pkg@localhost/path", "error c:***@localhost/path")]
-    [InlineData("error d:pkg@foo.bar/path", "error d:***@foo.bar/path")]
-    [InlineData("error D:PKG@123/path", "error D:***@123/path")]
+    [InlineData("error u:PASS@intranet/a", "error u:*2f9acb02faa121bb@intranet/a")]
+    [InlineData("error u:PASS@localhost//a", "error u:*2f9acb02faa121bb@localhost//a")]
+    [InlineData("error c:pkg@foo.bar/path", "error c:*e0ce1a7f3f76d7bf@foo.bar/path")]
+    [InlineData("error c:pkg@localhost/path", "error c:*e0ce1a7f3f76d7bf@localhost/path")]
+    [InlineData("error d:pkg@foo.bar/path", "error d:*e0ce1a7f3f76d7bf@foo.bar/path")]
+    [InlineData("error D:PKG@123/path", "error D:*45095df41e6342ca@123/path")]
     public void RedactText_RedactsDriveShapeCredentialsWithoutHostHeuristics(
         string input,
         string expected
@@ -574,7 +574,7 @@ public sealed class UrlRedactionTests
             Urls.Redact(new Uri("https://127.0.0.1/pkg http://AbCd:80/a?sig=SECRET"))
         );
         Assert.Equal(
-            "https://127.0.0.1/p%20https://****:****@127.0.0.1/b",
+            "https://127.0.0.1/p%20https://*f690cae7c1865221@127.0.0.1/b",
             Urls.Redact(new Uri("https://127.0.0.1/p%20https://user:PASS@127.0.0.1/b"))
         );
     }
@@ -595,13 +595,13 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData("u:PASS@intranet/a", "u:****@intranet/a", "intranet/a")]
-    [InlineData("u:pass@intranet/a", "u:****@intranet/a", "intranet/a")]
-    [InlineData("u:PaSs@localhost//a", "u:****@localhost//a", "localhost//a")]
-    [InlineData("u:abc123@localhost/a", "u:******@localhost/a", "localhost/a")]
-    [InlineData("U:pAsS@intranet/a", "U:****@intranet/a", "intranet/a")]
-    [InlineData("u:pass@127.0.0.1/path", "u:****@127.0.0.1/path", "127.0.0.1/path")]
-    [InlineData("d:pkg@foo.bar/path", "d:***@foo.bar/path", "foo.bar/path")]
+    [InlineData("u:PASS@intranet/a", "u:*2f9acb02faa121bb@intranet/a", "intranet/a")]
+    [InlineData("u:pass@intranet/a", "u:*d74ff0ee8da3b980@intranet/a", "intranet/a")]
+    [InlineData("u:PaSs@localhost//a", "u:*7fe5c8bddc3f2042@localhost//a", "localhost//a")]
+    [InlineData("u:abc123@localhost/a", "u:*6ca13d52ca70c883@localhost/a", "localhost/a")]
+    [InlineData("U:pAsS@intranet/a", "U:*1c56ad5dfa04aa85@intranet/a", "intranet/a")]
+    [InlineData("u:pass@127.0.0.1/path", "u:*d74ff0ee8da3b980@127.0.0.1/path", "127.0.0.1/path")]
+    [InlineData("d:pkg@foo.bar/path", "d:*e0ce1a7f3f76d7bf@foo.bar/path", "foo.bar/path")]
     [InlineData(
         "file:///user:PASS@localhost/a?sig=SECRET",
         "file:///localhost/a",
@@ -629,7 +629,7 @@ public sealed class UrlRedactionTests
     [Theory]
     [InlineData(
         "error https://127.0.0.1/a failed user:PASS@127.0.0.1",
-        "error https://127.0.0.1/a failed ****:****@127.0.0.1"
+        "error https://127.0.0.1/a failed *f690cae7c1865221@127.0.0.1"
     )]
     [InlineData(
         "error https://127.0.0.1/a failed //user:PASS@127.0.0.1",
@@ -637,11 +637,11 @@ public sealed class UrlRedactionTests
     )]
     [InlineData(
         "error https://127.0.0.1/a failed /user:PASS/WORD@127.0.0.1",
-        "error https://127.0.0.1/a failed /****:****/****@127.0.0.1"
+        "error https://127.0.0.1/a failed /*9013c76775d6931c@127.0.0.1"
     )]
     [InlineData(
         "error https://127.0.0.1/a failed u:Pass@localhost/a",
-        "error https://127.0.0.1/a failed u:****@localhost/a"
+        "error https://127.0.0.1/a failed u:*ebdf8cc00bc4d9ce@localhost/a"
     )]
     public void RedactText_AndValue_RedactFollowingAddressTokensIndependently(
         string input,
@@ -657,23 +657,23 @@ public sealed class UrlRedactionTests
     [Theory]
     [InlineData(
         "https://127.0.0.1/a failed user:PASS@127.0.0.1",
-        "https://127.0.0.1/a%20failed%20****:****@127.0.0.1"
+        "https://127.0.0.1/a%20failed%20*f690cae7c1865221@127.0.0.1"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@localhost/a",
-        "https://127.0.0.1/a%20//*********@localhost/a"
+        "https://127.0.0.1/a%20//*42112e20e80d5c7d@localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a failed //user:PASS@127.0.0.1",
-        "https://127.0.0.1/a%20failed%20//****:****@127.0.0.1"
+        "https://127.0.0.1/a%20failed%20//*f690cae7c1865221@127.0.0.1"
     )]
     [InlineData(
         "https://127.0.0.1/a failed /user:PASS/WORD@127.0.0.1",
-        "https://127.0.0.1/a%20failed%20/****:****/****@127.0.0.1"
+        "https://127.0.0.1/a%20failed%20/*9013c76775d6931c@127.0.0.1"
     )]
     [InlineData(
         "https://127.0.0.1/a failed u:Pass@localhost/a",
-        "https://127.0.0.1/a%20failed%20u:****@localhost/a"
+        "https://127.0.0.1/a%20failed%20u:*ebdf8cc00bc4d9ce@localhost/a"
     )]
     public void StructuredAddress_RedactsFollowingCredentialTokens(string input, string expected)
     {
@@ -761,13 +761,13 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData("c:pass@intranet/a", "c:****@intranet/a", "intranet/a")]
-    [InlineData("C:PASS@localhost//a", "C:****@localhost//a", "localhost//a")]
-    [InlineData("c:abc123@localhost/a", "c:******@localhost/a", "localhost/a")]
-    [InlineData("d:pkg@foo.bar/path", "d:***@foo.bar/path", "foo.bar/path")]
-    [InlineData("D:PKG@123/path", "D:***@123/path", "123/path")]
+    [InlineData("c:pass@intranet/a", "c:*d74ff0ee8da3b980@intranet/a", "intranet/a")]
+    [InlineData("C:PASS@localhost//a", "C:*2f9acb02faa121bb@localhost//a", "localhost//a")]
+    [InlineData("c:abc123@localhost/a", "c:*6ca13d52ca70c883@localhost/a", "localhost/a")]
+    [InlineData("d:pkg@foo.bar/path", "d:*e0ce1a7f3f76d7bf@foo.bar/path", "foo.bar/path")]
+    [InlineData("D:PKG@123/path", "D:*45095df41e6342ca@123/path", "123/path")]
     [InlineData("C:PASS@localhost//a#SECRET", "C:****@localhost//a#******", "localhost//a")]
-    [InlineData("C:PASS@localhost//a?key=SECRET", "C:****@localhost//a", "localhost//a")]
+    [InlineData("C:PASS@localhost//a?key=SECRET", "C:*2f9acb02faa121bb@localhost//a", "localhost//a")]
     public void Redaction_SingleLetterDriveShapeRedactsCredentialsInEveryField(
         string input,
         string expected,
@@ -798,7 +798,7 @@ public sealed class UrlRedactionTests
     public void Redaction_StripsColonlessEmbeddedAddressUserInfo()
     {
         const string input = "https://127.0.0.1/a https://ACCESSKEY@localhost/a";
-        const string structured = "https://127.0.0.1/a%20https://*********@localhost/a";
+        const string structured = "https://127.0.0.1/a%20https://*42112e20e80d5c7d@localhost/a";
 
         Assert.Equal(structured, Urls.RedactAddress(input));
         Assert.Equal(structured, Urls.RedactUrlAddress(input));
@@ -810,7 +810,7 @@ public sealed class UrlRedactionTests
     [Theory]
     [InlineData("https://127.0.0.1/pkg:channel@preview/index.json", "https://127.0.0.1/pkg:channel@preview/index.json")]
     [InlineData("https://127.0.0.1/a:b@c/d", "https://127.0.0.1/a:b@c/d")]
-    [InlineData("https://127.0.0.1/a%20b:c@d/q", "https://127.0.0.1/a%20b:*@d/q")]
+    [InlineData("https://127.0.0.1/a%20b:c@d/q", "https://127.0.0.1/a%20b:*2e7d2c03a9507ae2@d/q")]
     [InlineData("http://127.0.0.1/pkg/http://lib:1@v1/index.json", "http://127.0.0.1/pkg/http://lib:1@v1/index.json")]
     [InlineData("http://127.0.0.1/pkg/http://lib@v1/index.json", "http://127.0.0.1/pkg/http://lib@v1/index.json")]
     public void Redaction_PreservesLegalHttpPathAtAndColonSegments(string input, string expected)
@@ -897,9 +897,9 @@ public sealed class UrlRedactionTests
 
     [Theory]
     [InlineData("http://127.0.0.1/pkg:channel/v@preview/index.json", "http://127.0.0.1/pkg:channel/v@preview/index.json")]
-    [InlineData("http://127.0.0.1/a%20http://lib:1@v1/path", "http://127.0.0.1/a%20http://***:*@v1/path")]
+    [InlineData("http://127.0.0.1/a%20http://lib:1@v1/path", "http://127.0.0.1/a%20http://*995f3e6ee9fe7888@v1/path")]
     [InlineData("http://127.0.0.1/pkg/http://lib:1@v1/index.json", "http://127.0.0.1/pkg/http://lib:1@v1/index.json")]
-    [InlineData("http://127.0.0.1/a%20p:q@v1/index.json", "http://127.0.0.1/a%20p:*@v1/index.json")]
+    [InlineData("http://127.0.0.1/a%20p:q@v1/index.json", "http://127.0.0.1/a%20p:*8e35c2cd3bf6641b@v1/index.json")]
     public void Redaction_PreservesLegalHttpPathsAcrossSegmentsAndEncodedSpace(string input, string expected)
     {
         Assert.Equal(expected, Urls.RedactAddress(input));
@@ -962,23 +962,23 @@ public sealed class UrlRedactionTests
     [Theory]
     [InlineData(
         "https://127.0.0.1/a https://ACCESSKEY@intranet/a",
-        "https://127.0.0.1/a%20https://*********@intranet/a"
+        "https://127.0.0.1/a%20https://*42112e20e80d5c7d@intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@intranet/a",
-        "https://127.0.0.1/a%20//*********@intranet/a"
+        "https://127.0.0.1/a%20//*42112e20e80d5c7d@intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a user:PASS@internal/a",
-        "https://127.0.0.1/a%20****:****@internal/a"
+        "https://127.0.0.1/a%20*f690cae7c1865221@internal/a"
     )]
     [InlineData(
         "https://127.0.0.1/a https://user:PASS@内部/a",
-        "https://127.0.0.1/a%20https://****:****@%E5%86%85%E9%83%A8/a"
+        "https://127.0.0.1/a%20https://*f690cae7c1865221@%E5%86%85%E9%83%A8/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@localhost/a/http://x/b",
-        "https://127.0.0.1/a%20//*********@localhost/a/http://x/b"
+        "https://127.0.0.1/a%20//*42112e20e80d5c7d@localhost/a/http://x/b"
     )]
     public void RedactAddress_StripsEmbeddedUserInfoRegardlessOfHostShape(
         string input,
@@ -992,8 +992,8 @@ public sealed class UrlRedactionTests
 
     [Theory]
     [InlineData("http://127.0.0.1/pkg:channel/v@preview.org/index.json", "http://127.0.0.1/pkg:channel/v@preview.org/index.json")]
-    [InlineData("http://127.0.0.1/a%20http://lib:1@v1.net/path", "http://127.0.0.1/a%20http://***:*@v1.net/path")]
-    [InlineData("https://127.0.0.1/a%20https://lib:1@v1.net/path", "https://127.0.0.1/a%20https://***:*@v1.net/path")]
+    [InlineData("http://127.0.0.1/a%20http://lib:1@v1.net/path", "http://127.0.0.1/a%20http://*995f3e6ee9fe7888@v1.net/path")]
+    [InlineData("https://127.0.0.1/a%20https://lib:1@v1.net/path", "https://127.0.0.1/a%20https://*995f3e6ee9fe7888@v1.net/path")]
     [InlineData("http://127.0.0.1/pkg/http://lib:1@v1.net/index.json", "http://127.0.0.1/pkg/http://lib:1@v1.net/index.json")]
     public void Redaction_PreservesHostLikePathDataAfterAtSign(string input, string expected)
     {
@@ -1114,28 +1114,28 @@ public sealed class UrlRedactionTests
     [Theory]
     [InlineData(
         "https://127.0.0.1/a http://ACCESSKEY@intranet/a",
-        "https://127.0.0.1/a%20http://*********@intranet/a",
+        "https://127.0.0.1/a%20http://*42112e20e80d5c7d@intranet/a",
         "https://127.0.0.1/a http://intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a https://ACCESSKEY:p@intranet/a",
-        "https://127.0.0.1/a%20https://*********:*@intranet/a",
+        "https://127.0.0.1/a%20https://*a20d3d7464816589@intranet/a",
         "https://127.0.0.1/a https://intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a ACCESSKEY:p@internal/a",
-        "https://127.0.0.1/a%20*********:*@internal/a",
-        "https://127.0.0.1/a *********:*@internal/a"
+        "https://127.0.0.1/a%20*a20d3d7464816589@internal/a",
+        "https://127.0.0.1/a *a20d3d7464816589@internal/a"
     )]
     [InlineData(
         "https://127.0.0.1/a https://ACCESSKEY:@[::1]/a",
-        "https://127.0.0.1/a%20https://*********:@[::1]/a",
+        "https://127.0.0.1/a%20https://*58303d5067a97479@[::1]/a",
         "https://127.0.0.1/a https://[::1]/a"
     )]
     [InlineData(
         "https://127.0.0.1/a user:PASS@intranet/a/http://x/b",
-        "https://127.0.0.1/a%20****:****@intranet/a/http://x/b",
-        "https://127.0.0.1/a ****:****@intranet/a/http://x/b"
+        "https://127.0.0.1/a%20*f690cae7c1865221@intranet/a/http://x/b",
+        "https://127.0.0.1/a *f690cae7c1865221@intranet/a/http://x/b"
     )]
     public void Redaction_StripsEmbeddedAuthorityUserInfoRegardlessOfSchemeOrPassword(
         string input,
@@ -1165,7 +1165,7 @@ public sealed class UrlRedactionTests
     public void Redaction_PreservesDistinctLegalPathData(string first, string second)
     {
         var firstRedacted = first.Contains("%20", StringComparison.Ordinal)
-            ? "http://127.0.0.1/a%20http://***:**@v1.net/path"
+            ? "http://127.0.0.1/a%20http://*c63ec8b2409dc67b@v1.net/path"
             : first;
         Assert.Equal(firstRedacted, Urls.RedactAddress(first));
         Assert.Equal(firstRedacted, Urls.RedactUrlAddress(first));
@@ -1442,97 +1442,97 @@ public sealed class UrlRedactionTests
     [Theory]
     [InlineData(
         "https://127.0.0.1/a /user:PASS@intranet/a",
-        "https://127.0.0.1/a%20/****:****@intranet/a",
-        "https://127.0.0.1/a /****:****@intranet/a"
+        "https://127.0.0.1/a%20/*f690cae7c1865221@intranet/a",
+        "https://127.0.0.1/a /*f690cae7c1865221@intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a u:PASS@intranet/a",
-        "https://127.0.0.1/a%20u:****@intranet/a",
-        "https://127.0.0.1/a u:****@intranet/a"
+        "https://127.0.0.1/a%20u:*2f9acb02faa121bb@intranet/a",
+        "https://127.0.0.1/a u:*2f9acb02faa121bb@intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //intranet/path/http://user:PASS@localhost/a",
-        "https://127.0.0.1/a%20//intranet/path/http://****:****@localhost/a",
+        "https://127.0.0.1/a%20//intranet/path/http://*f690cae7c1865221@localhost/a",
         "https://127.0.0.1/a //intranet/path/http://localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@x/http://user:p@localhost/a",
-        "https://127.0.0.1/a%20//*********@x/http://****:*@localhost/a",
+        "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*5b917b0fe1bb3585@localhost/a",
         "https://127.0.0.1/a //x/http://localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@x/http://ACCESSKEY@localhost/a",
-        "https://127.0.0.1/a%20//*********@x/http://*********@localhost/a",
+        "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*42112e20e80d5c7d@localhost/a",
         "https://127.0.0.1/a //x/http://localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a u:PASS@x/a",
-        "https://127.0.0.1/a%20u:****@x/a",
-        "https://127.0.0.1/a u:****@x/a"
+        "https://127.0.0.1/a%20u:*2f9acb02faa121bb@x/a",
+        "https://127.0.0.1/a u:*2f9acb02faa121bb@x/a"
     )]
     [InlineData(
         "https://127.0.0.1/a u:PASS@intranet:8080/a",
-        "https://127.0.0.1/a%20u:****@intranet:8080/a",
-        "https://127.0.0.1/a u:****@intranet:8080/a"
+        "https://127.0.0.1/a%20u:*2f9acb02faa121bb@intranet:8080/a",
+        "https://127.0.0.1/a u:*2f9acb02faa121bb@intranet:8080/a"
     )]
     [InlineData(
         "https://127.0.0.1/a /user:PASS@x/a",
-        "https://127.0.0.1/a%20/****:****@x/a",
-        "https://127.0.0.1/a /****:****@x/a"
+        "https://127.0.0.1/a%20/*f690cae7c1865221@x/a",
+        "https://127.0.0.1/a /*f690cae7c1865221@x/a"
     )]
     [InlineData(
         "https://127.0.0.1/a /u:PASS@x/a",
-        "https://127.0.0.1/a%20/*:****@x/a",
-        "https://127.0.0.1/a /*:****@x/a"
+        "https://127.0.0.1/a%20/*4864f3345929d0c8@x/a",
+        "https://127.0.0.1/a /*4864f3345929d0c8@x/a"
     )]
     [InlineData(
         "https://127.0.0.1/a /dir/u:ACCESSKEY@x/a",
-        "https://127.0.0.1/a%20/dir/*:*********@x/a",
-        "https://127.0.0.1/a /dir/*:*********@x/a"
+        "https://127.0.0.1/a%20/dir/*92c1d6f7b11f2987@x/a",
+        "https://127.0.0.1/a /dir/*92c1d6f7b11f2987@x/a"
     )]
     [InlineData(
         "https://127.0.0.1/a u:p@x/a",
-        "https://127.0.0.1/a%20u:*@x/a",
-        "https://127.0.0.1/a u:*@x/a"
+        "https://127.0.0.1/a%20u:*148de9c5a7a44d19@x/a",
+        "https://127.0.0.1/a u:*148de9c5a7a44d19@x/a"
     )]
     [InlineData(
         "https://127.0.0.1/a /u:PASS@x/a/b",
-        "https://127.0.0.1/a%20/*:****@x/a/b",
-        "https://127.0.0.1/a /*:****@x/a/b"
+        "https://127.0.0.1/a%20/*4864f3345929d0c8@x/a/b",
+        "https://127.0.0.1/a /*4864f3345929d0c8@x/a/b"
     )]
     [InlineData(
         "https://127.0.0.1/a /u:PASS@x:80/a",
-        "https://127.0.0.1/a%20/*:****@x:80/a",
-        "https://127.0.0.1/a /*:****@x:80/a"
+        "https://127.0.0.1/a%20/*4864f3345929d0c8@x:80/a",
+        "https://127.0.0.1/a /*4864f3345929d0c8@x:80/a"
     )]
     [InlineData(
         "https://127.0.0.1/a /u:PASS@xx/a",
-        "https://127.0.0.1/a%20/*:****@xx/a",
-        "https://127.0.0.1/a /*:****@xx/a"
+        "https://127.0.0.1/a%20/*4864f3345929d0c8@xx/a",
+        "https://127.0.0.1/a /*4864f3345929d0c8@xx/a"
     )]
     [InlineData(
         "https://127.0.0.1/a /user:PASS@intranet:8080/a",
-        "https://127.0.0.1/a%20/****:****@intranet:8080/a",
-        "https://127.0.0.1/a /****:****@intranet:8080/a"
+        "https://127.0.0.1/a%20/*f690cae7c1865221@intranet:8080/a",
+        "https://127.0.0.1/a /*f690cae7c1865221@intranet:8080/a"
     )]
     [InlineData(
         "https://127.0.0.1/a u:PASS@内部/a",
-        "https://127.0.0.1/a%20u:****@%E5%86%85%E9%83%A8/a",
-        "https://127.0.0.1/a u:****@内部/a"
+        "https://127.0.0.1/a%20u:*2f9acb02faa121bb@%E5%86%85%E9%83%A8/a",
+        "https://127.0.0.1/a u:*2f9acb02faa121bb@内部/a"
     )]
     [InlineData(
         "https://127.0.0.1/a /user:PASS@内部/a",
-        "https://127.0.0.1/a%20/****:****@%E5%86%85%E9%83%A8/a",
-        "https://127.0.0.1/a /****:****@内部/a"
+        "https://127.0.0.1/a%20/*f690cae7c1865221@%E5%86%85%E9%83%A8/a",
+        "https://127.0.0.1/a /*f690cae7c1865221@内部/a"
     )]
     [InlineData(
         "https://127.0.0.1/a%20b/../c http://user:PASS@intranet/a",
-        "https://127.0.0.1/c%20http://****:****@intranet/a",
+        "https://127.0.0.1/c%20http://*f690cae7c1865221@intranet/a",
         "https://127.0.0.1/c http://intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a\thttp://user:PASS@intranet/a",
-        "https://127.0.0.1/a%09http://****:****@intranet/a",
+        "https://127.0.0.1/a%09http://*f690cae7c1865221@intranet/a",
         "https://127.0.0.1/a\thttp://intranet/a"
     )]
     public void Redaction_StripsEmbeddedCredentialsAcrossPathBranches(
@@ -1700,12 +1700,12 @@ public sealed class UrlRedactionTests
         const string plainLabel = "https://127.0.0.1/a b/../c%20http://v1/path";
 
         Assert.Equal(
-            "https://127.0.0.1/c%20http://***:**@v1.net/path",
+            "https://127.0.0.1/c%20http://*c63ec8b2409dc67b@v1.net/path",
             Urls.RedactAddress(withAt)
         );
         Assert.Equal("https://127.0.0.1/c%20http://v1.net/path", Urls.RedactAddress(plain));
         Assert.Equal(
-            "https://127.0.0.1/c%20http://***@v1/path",
+            "https://127.0.0.1/c%20http://*76b5a357391276b2@v1/path",
             Urls.RedactAddress(withAtLabel)
         );
         Assert.Equal("https://127.0.0.1/c%20http://v1/path", Urls.RedactAddress(plainLabel));
@@ -1723,9 +1723,9 @@ public sealed class UrlRedactionTests
     [Theory]
     [InlineData("/pkg:channel/v@localhost/index.json a", "/pkg:channel/v@localhost/index.json%20a")]
     [InlineData("/localhost/index.json a", "/localhost/index.json%20a")]
-    [InlineData("/a%20http://lib:12@v1.net/path a", "/a%20http://***:**@v1.net/path%20a")]
+    [InlineData("/a%20http://lib:12@v1.net/path a", "/a%20http://*c63ec8b2409dc67b@v1.net/path%20a")]
     [InlineData("/a%20http://v1.net/path a", "/a%20http://v1.net/path%20a")]
-    [InlineData("/a%20//lib@v1/a", "/a%20//***@v1/a")]
+    [InlineData("/a%20//lib@v1/a", "/a%20//*76b5a357391276b2@v1/a")]
     [InlineData("/a%20//v1/a", "/a%20//v1/a")]
     public void Redaction_PreservesPathTokensRegardlessOfWhitespaceElsewhere(string path, string expected)
     {
@@ -1755,7 +1755,7 @@ public sealed class UrlRedactionTests
             Urls.RedactAddress(plainProtocolRelative)
         );
         Assert.Equal(
-            "http://127.0.0.1/a%20//***@v1/a",
+            "http://127.0.0.1/a%20//*76b5a357391276b2@v1/a",
             Urls.RedactAddress(protocolRelative)
         );
     }
@@ -1777,7 +1777,7 @@ public sealed class UrlRedactionTests
     {
         var suffix = Guid.NewGuid().ToString("N");
         var relative = $"C:pass@intranet/{suffix}/index.json";
-        var expected = $"C:****@intranet/{suffix}/index.json";
+        var expected = $"C:*d74ff0ee8da3b980@intranet/{suffix}/index.json";
         var urlExpected = $"intranet/{suffix}/index.json";
         var resolved = Path.GetFullPath(relative);
         Directory.CreateDirectory(Path.GetDirectoryName(resolved)!);
@@ -1796,7 +1796,7 @@ public sealed class UrlRedactionTests
 
         Assert.Equal(expected, Urls.RedactAddress(relative));
         Assert.Equal("C:****@localhost//a#******", Urls.RedactAddress("C:PASS@localhost//a#SECRET"));
-        Assert.Equal("C:****@localhost//a", Urls.RedactAddress("C:PASS@localhost//a?key=SECRET"));
+        Assert.Equal("C:*2f9acb02faa121bb@localhost//a", Urls.RedactAddress("C:PASS@localhost//a?key=SECRET"));
         Assert.Equal("localhost//a", Urls.RedactUrlAddress("C:PASS@localhost//a#SECRET"));
         Assert.Equal("C:****@localhost//a#******", Urls.RedactValue("C:PASS@localhost//a#SECRET"));
         Assert.Equal("C:****@localhost//a#******", Urls.RedactText("C:PASS@localhost//a#SECRET"));
@@ -1811,7 +1811,7 @@ public sealed class UrlRedactionTests
     {
         var pad = string.Concat(Enumerable.Range(0xE000, 0x1900).Select(i => (char)i));
         var input = "https://127.0.0.1/a https://user:PASS@localhost/q?pad=" + pad;
-        const string expected = "https://127.0.0.1/a%20https://****:****@localhost/q";
+        const string expected = "https://127.0.0.1/a%20https://*f690cae7c1865221@localhost/q";
 
         Assert.Equal(expected, Urls.RedactAddress(input));
         Assert.Equal(expected, Urls.RedactUrlAddress(input));
@@ -1828,7 +1828,7 @@ public sealed class UrlRedactionTests
         var structured = Urls.RedactUrlAddress(input);
 
         Assert.DoesNotContain("PASS", structured);
-        Assert.Contains("https://****:****@localhost/q", structured);
+        Assert.Contains("https://*f690cae7c1865221@localhost/q", structured);
         Assert.DoesNotContain("PASS", Urls.RedactValue(input));
         Assert.DoesNotContain("PASS", Urls.RedactText(input));
     }
@@ -1861,7 +1861,7 @@ public sealed class UrlRedactionTests
             ),
             (
                 baseUrl + path + "/../x%20http://lib:12@v1.net/path next",
-                baseUrl + "x%20http://***:**@v1.net/path%20next"
+                baseUrl + "x%20http://*c63ec8b2409dc67b@v1.net/path%20next"
             ),
             (
                 baseUrl + path + "/../lib@v1/index.json\tnext",
@@ -1970,6 +1970,7 @@ public sealed class UrlRedactionTests
     )
     {
         Assert.Equal(expected, Urls.RedactAddress(input));
+        Assert.Equal(expected, Urls.RedactUrlAddress(input));
         Assert.Equal(expected, Urls.RedactValue(input));
         Assert.Equal(expected, Urls.RedactText(input));
         Assert.DoesNotContain("PASS", expected);
@@ -1978,12 +1979,12 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
-    [InlineData("https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:*@v/r")]
+    [InlineData("https://127.0.0.1/p q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r")]
     [InlineData("https://127.0.0.1/p v/r", "https://127.0.0.1/p%20v/r")]
-    [InlineData("https://127.0.0.1/p%20q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:*@v/r")]
-    [InlineData("https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p%20/*:*@v/r")]
+    [InlineData("https://127.0.0.1/p%20q:a@v/r?key=SECRET", "https://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r")]
+    [InlineData("https://127.0.0.1/p /q:a@v/r?key=SECRET", "https://127.0.0.1/p%20/*eb6e41176731c9ae@v/r")]
     [InlineData("https://127.0.0.1/p /v/r", "https://127.0.0.1/p%20/v/r")]
-    [InlineData("https://127.0.0.1/p%20/q:a@v/r?key=SECRET", "https://127.0.0.1/p%20/*:*@v/r")]
+    [InlineData("https://127.0.0.1/p%20/q:a@v/r?key=SECRET", "https://127.0.0.1/p%20/*eb6e41176731c9ae@v/r")]
     public void Redaction_PreservesDistinctQaPathDisplaysAndRawEncodedParity(
         string input,
         string expected
@@ -2000,8 +2001,8 @@ public sealed class UrlRedactionTests
     {
         const string first = "C:first@v1/index.json";
         const string second = "C:second@v1/index.json";
-        const string firstRedacted = "C:*****@v1/index.json";
-        const string secondRedacted = "C:******@v1/index.json";
+        const string firstRedacted = "C:*a7937b64b8caa58f@v1/index.json";
+        const string secondRedacted = "C:*16367aacb67a4a01@v1/index.json";
 
         Assert.Equal(firstRedacted, Urls.RedactAddress(first));
         Assert.Equal(secondRedacted, Urls.RedactAddress(second));
@@ -2013,14 +2014,46 @@ public sealed class UrlRedactionTests
 
         const string hashDirectory = "C:pkg@v1/a b#prod/index.json";
         const string plainDirectory = "C:pkg@v1/a b/index.json";
-        Assert.Equal("C:***@v1/a b#prod/index.json", Urls.RedactAddress(hashDirectory));
-        Assert.Equal("C:***@v1/a b/index.json", Urls.RedactAddress(plainDirectory));
+        Assert.Equal("C:*e0ce1a7f3f76d7bf@v1/a b#prod/index.json", Urls.RedactAddress(hashDirectory));
+        Assert.Equal("C:*e0ce1a7f3f76d7bf@v1/a b/index.json", Urls.RedactAddress(plainDirectory));
         Assert.NotEqual(
             Urls.RedactAddress(hashDirectory),
             Urls.RedactAddress(plainDirectory)
         );
         Assert.Equal("C:***@v1/a b#****", Urls.RedactAddress("C:pkg@v1/a b#prod"));
-        Assert.Equal("C:***@v1/a b", Urls.RedactAddress("C:pkg@v1/a b"));
+        Assert.Equal("C:*e0ce1a7f3f76d7bf@v1/a b", Urls.RedactAddress("C:pkg@v1/a b"));
+    }
+
+    [Theory]
+    [InlineData(
+        "https://127.0.0.1/p https://user:!--_@intranet/a",
+        "https://127.0.0.1/p%20https://*0b5ce97ed077ba96@intranet/a"
+    )]
+    [InlineData(
+        "https://127.0.0.1/p /q:!$@v/r",
+        "https://127.0.0.1/p%20/*361b60c62d02878c@v/r"
+    )]
+    public void Redaction_SymbolPasswordsAreFullyMaskedAcrossModes(string input, string expected)
+    {
+        Assert.Equal(expected, Urls.RedactAddress(input));
+        Assert.Equal(expected, Urls.RedactUrlAddress(input));
+        Assert.Equal(expected, Urls.RedactValue(input));
+        Assert.DoesNotContain("!--_", expected);
+        Assert.DoesNotContain("!$", expected);
+        Assert.DoesNotContain("PASS", expected);
+
+        var text = Urls.RedactText(input);
+        Assert.DoesNotContain("!--_", text);
+        Assert.DoesNotContain("!$", text);
+        Assert.DoesNotContain("PASS", text);
+    }
+
+
+
+
+
+
+
     [Theory]
     [InlineData(
         "source 'C:first/a@v1#tag,https://user:PASS@host/a?key=SECRET' not found",

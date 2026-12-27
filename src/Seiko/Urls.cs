@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Seiko;
@@ -1942,27 +1943,54 @@ public static class Urls
 
     private static string MaskCredentialSpanIdentity(string candidate)
     {
-        if (!TryFindCredentialSpan(candidate, out var start, out var end))
+        if (!TryFindCredentialSpan(candidate, out var start, out var end) || end <= start)
         {
             return candidate;
         }
 
-        var builder = new StringBuilder(candidate.Length);
-        builder.Append(candidate, 0, start);
-        var keepDriveLetter = start == 0 && IsDrivePath(candidate) && candidate[1] == ':';
-        for (var index = start; index < end; index++)
+        var drivePrefix = start == 0 && IsDrivePath(candidate) && candidate[1] == ':';
+        var contentStart = drivePrefix ? 2 : start;
+        var at = end - 1;
+        if (at < contentStart || candidate[at] != '@')
         {
-            var current = candidate[index];
-            builder.Append(
-                keepDriveLetter && index == 0
-                    ? current
-                    : char.IsLetterOrDigit(current) ? '*'
-                    : current
-            );
+            return candidate;
         }
 
+        var builder = new StringBuilder(candidate.Length + 20);
+        builder.Append(candidate, 0, contentStart);
+        builder.Append(FingerprintCredentialContent(candidate[contentStart..at]));
+        builder.Append('@');
         builder.Append(candidate, end, candidate.Length - end);
         return builder.ToString();
+    }
+
+    private static string FingerprintCredentialContent(string content)
+    {
+        if (IsFingerprintContent(content))
+        {
+            return content;
+        }
+
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(content));
+        return "*" + Convert.ToHexString(hash.AsSpan(0, 8)).ToLowerInvariant();
+    }
+
+    private static bool IsFingerprintContent(string content)
+    {
+        if (content.Length != 17 || content[0] != '*')
+        {
+            return false;
+        }
+
+        foreach (var character in content.AsSpan(1))
+        {
+            if (!char.IsAsciiHexDigitLower(character) && !char.IsAsciiDigit(character))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static string MaskLocalDrivePathIdentity(string value)
@@ -2844,12 +2872,7 @@ public static class Urls
                 builder.Append(token, cursor, authorityStart - cursor);
                 if (preserveIdentity)
                 {
-                    for (var index = authorityStart; index < at; index++)
-                    {
-                        var current = token[index];
-                        builder.Append(char.IsLetterOrDigit(current) ? '*' : current);
-                    }
-
+                    builder.Append(FingerprintCredentialContent(token[authorityStart..at]));
                     cursor = at;
                     scan = at;
                     continue;
