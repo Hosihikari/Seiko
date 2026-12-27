@@ -2401,16 +2401,37 @@ public static class Urls
 
     private static string EncodePathDataIdentity(string candidate)
     {
-        var masked = EncodePathDataSpan(candidate);
+        var masked = EncodePathDataSpan(
+            candidate,
+            out var fingerprintStart,
+            out var fingerprintEnd
+        );
         var cut = masked.IndexOfAny(['?', '#']);
         var stripped = cut < 0 ? masked : masked[..cut];
-        return FindNextHttp(stripped, 0) >= 0
-            ? RedactEmbeddedHttpMarkers(stripped, preservePathIdentity: true)
-            : stripped;
+        if (FindNextHttp(stripped, 0) < 0)
+        {
+            return stripped;
+        }
+
+        (int Start, int End)? fingerprint =
+            fingerprintStart >= 0 && fingerprintEnd <= stripped.Length
+                ? (fingerprintStart, fingerprintEnd)
+                : null;
+        return RedactEmbeddedHttpMarkers(
+            stripped,
+            preservePathIdentity: true,
+            fingerprint
+        );
     }
 
-    private static string EncodePathDataSpan(string candidate)
+    private static string EncodePathDataSpan(
+        string candidate,
+        out int fingerprintStart,
+        out int fingerprintEnd
+    )
     {
+        fingerprintStart = -1;
+        fingerprintEnd = -1;
         if (!TryFindCredentialSpan(candidate, out var start, out var end) || end <= start)
         {
             return candidate;
@@ -2426,7 +2447,9 @@ public static class Urls
 
         var builder = new StringBuilder(candidate.Length + 20);
         builder.Append(candidate, 0, contentStart);
+        fingerprintStart = builder.Length;
         builder.Append(FingerprintPathData(candidate[contentStart..at]));
+        fingerprintEnd = builder.Length;
         builder.Append('@');
         builder.Append(candidate, end, candidate.Length - end);
         return builder.ToString();
@@ -2435,38 +2458,19 @@ public static class Urls
     // Location identity for ambiguous path data (drive-relative prefixes,
     // bare local hash tails, and credential-shaped path tokens). Userinfo in
     // a definite URL authority is stripped instead of fingerprinted.
+    // Display identity is a pure function of the raw path data. A raw path
+    // that happens to equal another path's displayed fingerprint is still a
+    // distinct location and must hash to a distinct display; callers must
+    // not feed an already-redacted display back through this function.
     private static string FingerprintPathData(string content)
     {
-        if (IsFingerprintContent(content))
-        {
-            return content;
-        }
-
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(content));
         return "*" + Convert.ToHexString(hash.AsSpan(0, 8)).ToLowerInvariant();
     }
 
-    private static bool IsFingerprintContent(string content)
-    {
-        if (content.Length != 17 || content[0] != '*')
-        {
-            return false;
-        }
-
-        foreach (var character in content.AsSpan(1))
-        {
-            if (!char.IsAsciiHexDigitLower(character) && !char.IsAsciiDigit(character))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     private static string EncodeDrivePathIdentity(string value)
     {
-        var masked = EncodePathDataSpan(value);
+        var masked = EncodePathDataSpan(value, out _, out _);
         // `?` cannot occur in a Windows file name, while `#` is an ordinary
         // path character: keep its directory suffix, and identify a bare
         // trailing fragment so it still locates the same path.
@@ -3386,7 +3390,8 @@ public static class Urls
 
     private static string RedactEmbeddedHttpMarkers(
         string token,
-        bool preservePathIdentity = false
+        bool preservePathIdentity = false,
+        (int Start, int End)? existingFingerprint = null
     )
     {
         StringBuilder? builder = null;
@@ -3416,6 +3421,17 @@ public static class Urls
             var at = LastIndexOfChar(token, '@', authorityEnd - 1, authorityStart);
             if (at >= authorityStart)
             {
+                if (
+                    preservePathIdentity
+                    && existingFingerprint is { } fingerprint
+                    && authorityStart == fingerprint.Start
+                    && at == fingerprint.End
+                )
+                {
+                    scan = at + 1;
+                    continue;
+                }
+
                 builder ??= new StringBuilder(token.Length);
                 builder.Append(token, cursor, authorityStart - cursor);
                 if (preservePathIdentity)

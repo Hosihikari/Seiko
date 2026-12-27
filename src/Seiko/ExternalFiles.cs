@@ -62,7 +62,10 @@ internal static class ExternalFiles
                     throw new SeikoException(
                         $"{name}: repeated external file '{SafeUrl(file.Url)}' must keep the same digest and size",
                         code
-                    );
+                    )
+                    {
+                        MessageRedacted = true,
+                    };
                 }
             }
             else
@@ -104,7 +107,10 @@ internal static class ExternalFiles
                     throw new SeikoException(
                         $"{name}: repeated external archive '{SafeUrl(archive.Url)}' must keep the same digest, format, and size",
                         code
-                    );
+                    )
+                    {
+                        MessageRedacted = true,
+                    };
                 }
             }
             else

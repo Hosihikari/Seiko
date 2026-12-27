@@ -289,8 +289,11 @@ internal static class SourceUrls
     private static SeikoException Fail(SourceConfig source, string? context, string detail) =>
         new(
             string.IsNullOrEmpty(context)
-                ? $"source '{source.Id}': {detail}"
-                : $"{context}: source '{source.Id}': {detail}",
+                ? $"source '{Urls.RedactValue(source.Id)}': {detail}"
+                : $"{context}: source '{Urls.RedactValue(source.Id)}': {detail}",
             "config"
-        );
+        )
+        {
+            MessageRedacted = true,
+        };
 }

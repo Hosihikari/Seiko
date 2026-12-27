@@ -484,7 +484,10 @@ internal static class ExternalMaterializer
             throw new SeikoException(
                 $"{name}: external payload '{label}' is {length} bytes; the limit is {maxBytes}",
                 "checksum"
-            );
+            )
+            {
+                MessageRedacted = true,
+            };
         }
 
         if (size > 0 && length != size)
@@ -492,7 +495,10 @@ internal static class ExternalMaterializer
             throw new SeikoException(
                 $"{name}: external size mismatch for {label}: expected {size}, got {length}",
                 "checksum"
-            );
+            )
+            {
+                MessageRedacted = true,
+            };
         }
 
         var actual = Hashing.Sha256File(path);

@@ -22,7 +22,10 @@ public sealed class LocalSource : ISeiSource
             throw new SeikoException(
                 $"source '{config.Id}': index not found: {DisplayPath(config.Index, IndexPath)}",
                 "source"
-            );
+            )
+            {
+                MessageRedacted = true,
+            };
         }
 
         Index = JsonSerializer.Deserialize(

@@ -4813,6 +4813,81 @@ public sealed class MirrorTests
         Assert.DoesNotContain("*", ToolText(mcpList));
     }
 
+    [Fact]
+    public void CliAndMcp_KeepDisplayedPathDataDistinctFromSameTextRawLocation()
+    {
+        using var fixture = new Fixture();
+        const string primary = "http://127.0.0.1/p%20q:a@v/r";
+        const string mirror = "http://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r";
+        const string primaryDisplay = "http://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r";
+        WriteSourcesConfig(fixture, [SourceBlock("src", primary, [mirror])]);
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+
+        var loaded = Assert.Single(new SeikoClient().ListSources(fixture.Root));
+        Assert.Equal(primary, loaded.Index);
+        Assert.Equal(new[] { mirror }, loaded.Mirrors);
+
+        var cliList = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
+        Assert.Equal(0, cliList.ExitCode);
+        var listed = JsonNode.Parse(cliList.Stdout)!["data"]![0]!;
+        var indexDisplay = listed["index"]!.GetValue<string>();
+        var mirrorDisplay = listed["mirrors"]![0]!.GetValue<string>();
+        Assert.Equal(primaryDisplay, indexDisplay);
+        Assert.NotEqual(primaryDisplay, mirrorDisplay);
+        Assert.NotEqual(mirror, mirrorDisplay);
+
+        var status = Cli.Run(
+            ["source", "status", "--root", fixture.Root, "--offline", "--json"],
+            env
+        );
+        var row = JsonNode.Parse(status.Stdout)!["data"]![0]!;
+        var locations = row["locations"]!.AsArray();
+        Assert.Equal(2, locations.Count);
+        var urls = locations.Select(location => location!["url"]!.GetValue<string>()).ToArray();
+        Assert.Equal(new[] { primaryDisplay, mirrorDisplay }, urls);
+        var problems = string.Join(
+            "\n",
+            row["problems"]!.AsArray().Select(problem => problem!.GetValue<string>())
+        );
+        Assert.Contains(primaryDisplay, problems);
+        Assert.Contains(mirrorDisplay, problems);
+
+        var audit = Path.Combine(fixture.Root, "audit.jsonl");
+        var server = new Seiko.McpServer.SeikoMcpServer(
+            fixture.Root,
+            allowMutations: false,
+            defaultStore: fixture.StoreDirectory,
+            auditLog: audit
+        );
+        var mcpList = CallTool(server, "source_list", new JsonObject { ["root"] = fixture.Root });
+        Assert.False(mcpList["isError"]!.GetValue<bool>());
+        var mcpItem = JsonNode.Parse(ToolText(mcpList))!.AsArray().Single()!;
+        Assert.Equal(primaryDisplay, mcpItem["index"]!.GetValue<string>());
+        Assert.Equal(mirrorDisplay, mcpItem["mirrors"]![0]!.GetValue<string>());
+        var auditEntry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        var audited = auditEntry["result"]!.AsArray().Single()!;
+        Assert.Equal(primaryDisplay, audited["index"]!.GetValue<string>());
+        Assert.Equal(mirrorDisplay, audited["mirrors"]![0]!.GetValue<string>());
+
+        var mcpStatus = CallTool(
+            server,
+            "source_status",
+            new JsonObject { ["root"] = fixture.Root, ["offline"] = true }
+        );
+        Assert.False(mcpStatus["isError"]!.GetValue<bool>());
+        var mcpStatusRow = JsonNode.Parse(ToolText(mcpStatus))!.AsArray().Single()!;
+        var mcpStatusUrls = mcpStatusRow["locations"]!.AsArray()
+            .Select(location => location!["url"]!.GetValue<string>())
+            .ToArray();
+        Assert.Equal(new[] { primaryDisplay, mirrorDisplay }, mcpStatusUrls);
+        var statusAuditEntry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
+        var statusAudited = statusAuditEntry["result"]!.AsArray().Single()!;
+        var auditedStatusUrls = statusAudited["locations"]!.AsArray()
+            .Select(location => location!["url"]!.GetValue<string>())
+            .ToArray();
+        Assert.Equal(new[] { primaryDisplay, mirrorDisplay }, auditedStatusUrls);
+    }
+
     public static IEnumerable<object[]> SingleLetterCredentialAddressFieldCases()
     {
         var cases = new (string Tail, string ExpectedTail)[]

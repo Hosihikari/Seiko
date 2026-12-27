@@ -2290,17 +2290,45 @@ public sealed class UrlRedactionTests
     [InlineData("https://127.0.0.1/p q:a@v/r")]
     [InlineData("C:foo@v1/index.json")]
     [InlineData("C:pkg@v1/a b#prod")]
-    public void Redact_FingerprintedIdentityMasksRemainStableWhenRedactedAgain(string input)
+    public void Redact_RepeatedDisplayOfSameRawInputRemainsStable(string input)
     {
         var address = Urls.RedactAddress(input);
         var urlAddress = Urls.RedactUrlAddress(input);
         var value = Urls.RedactValue(input);
         var text = Urls.RedactText(input);
 
-        Assert.Equal(address, Urls.RedactAddress(address));
-        Assert.Equal(urlAddress, Urls.RedactUrlAddress(urlAddress));
-        Assert.Equal(value, Urls.RedactValue(value));
-        Assert.Equal(text, Urls.RedactText(text));
+        Assert.Equal(address, Urls.RedactAddress(input));
+        Assert.Equal(urlAddress, Urls.RedactUrlAddress(input));
+        Assert.Equal(value, Urls.RedactValue(input));
+        Assert.Equal(text, Urls.RedactText(input));
+    }
+
+    [Fact]
+    public void Redact_DisplayedPathDataIsDistinctWhenUsedAsRawLocation()
+    {
+        const string primary = "http://127.0.0.1/p%20q:a@v/r";
+        const string mirror = "http://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r";
+        const string primaryDisplay = "http://127.0.0.1/p%20q:*ca978112ca1bbdca@v/r";
+        Assert.Equal(primaryDisplay, Urls.RedactAddress(primary));
+        Assert.Equal(primaryDisplay, Urls.RedactUrlAddress(primary));
+        Assert.Equal(primaryDisplay, Urls.RedactValue(primary));
+
+        var mirrorDisplay = Urls.RedactAddress(mirror);
+        Assert.NotEqual(primaryDisplay, mirrorDisplay);
+        Assert.NotEqual(mirror, mirrorDisplay);
+        Assert.NotEqual(primaryDisplay, Urls.RedactUrlAddress(mirror));
+        Assert.NotEqual(primaryDisplay, Urls.RedactValue(mirror));
+
+        const string driveDisplay = "C:*a7937b64b8caa58f@v1/index.json";
+        Assert.Equal(driveDisplay, Urls.RedactAddress("C:first@v1/index.json"));
+        Assert.NotEqual(driveDisplay, Urls.RedactAddress(driveDisplay));
+
+        const string localDisplay = "C:*e0ce1a7f3f76d7bf@v1/a b#*6754af9632a2745e";
+        Assert.Equal(localDisplay, Urls.RedactAddress("C:pkg@v1/a b#prod"));
+        Assert.NotEqual(localDisplay, Urls.RedactAddress(localDisplay));
+
+        var pathDisplay = Urls.RedactAddress("https://127.0.0.1/p /q:!$@v/r");
+        Assert.NotEqual(pathDisplay, Urls.RedactAddress(pathDisplay));
     }
 
     [Theory]

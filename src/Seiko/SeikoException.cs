@@ -11,6 +11,11 @@ public sealed class SeikoException : Exception
 
     public string? HintKey { get; init; }
 
+    // Set when Message was already redacted at the throw site, so a display
+    // boundary such as the MCP tool result must not run it through redaction
+    // a second time.
+    public bool MessageRedacted { get; init; }
+
     // Set when the HTTP request retry loop already spent its attempts, so an
     // enclosing download retry does not multiply them into a second 4x burst.
     internal bool RequestRetriesExhausted { get; init; }

@@ -278,25 +278,39 @@ public sealed class SeikoMcpServer
                 "init" => RequireMutations(() => Init(arguments)),
                 _ => throw new SeikoException($"unknown tool '{name}'"),
             };
-            AuditText("ok", name, arguments, text);
+            AuditText("ok", name, arguments, text, alreadyRedacted: IsRedactedToolOutput(name));
             return ToolResult(text);
         }
         catch (SeikoException ex)
         {
-            AuditText("error", name, arguments, ex.Message);
-            return ToolError(ex.Message);
+            var message = ex.MessageRedacted ? ex.Message : Urls.RedactValue(ex.Message);
+            AuditText("error", name, arguments, message, alreadyRedacted: true);
+            return ToolError(message);
         }
         catch (Exception ex)
         {
-            AuditText("error", name, arguments, ex.Message);
-            return ToolError(ex.Message);
+            var message = Urls.RedactValue(ex.Message);
+            AuditText("error", name, arguments, message, alreadyRedacted: true);
+            return ToolError(message);
         }
     }
+
+    // These tools build their own display values from raw source data. Their
+    // output is redacted exactly once inside the tool, so the same text and
+    // tree must be reused for the result and audit without a second pass.
+    private static bool IsRedactedToolOutput(string tool) =>
+        tool is "source_list" or "source_status" or "source_add" or "source_remove";
 
     // Tool results are JSON: redact them as a tree, so a URL is seen as one
     // string instead of being escaped by a later serialization step. Error
     // messages are plain text and take the text path.
-    private void AuditText(string outcome, string tool, JsonObject arguments, string text)
+    private void AuditText(
+        string outcome,
+        string tool,
+        JsonObject arguments,
+        string text,
+        bool alreadyRedacted
+    )
     {
         // The length cap applies after redaction: truncating the raw JSON
         // first would cut a URL in half and save its secret tail as text.
@@ -312,11 +326,23 @@ public sealed class SeikoMcpServer
 
         if (parsed is null)
         {
-            Audit(outcome, tool, arguments, null, Truncate(Urls.RedactValue(text)));
+            Audit(
+                outcome,
+                tool,
+                arguments,
+                null,
+                Truncate(alreadyRedacted ? text : Urls.RedactValue(text))
+            );
             return;
         }
 
-        Audit(outcome, tool, arguments, RedactUrls(parsed), null);
+        Audit(
+            outcome,
+            tool,
+            arguments,
+            alreadyRedacted ? parsed : RedactUrls(parsed),
+            null
+        );
     }
 
     private static string Truncate(string text) =>

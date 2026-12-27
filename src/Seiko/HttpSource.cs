@@ -226,7 +226,10 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 throw new SeikoException(
                     $"source '{Id}': HTTP {(int)status} for {SafeUri(uri)}",
                     "source"
-                );
+                )
+                {
+                    MessageRedacted = true,
+                };
             }
 
             SeiIndex? sei;
@@ -414,7 +417,10 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 throw new SeikoException(
                     $"artifact not found: {SafeUri(new Uri(uri))}",
                     "download"
-                );
+                )
+                {
+                    MessageRedacted = true,
+                };
             }
 
             if (!response.IsSuccessStatusCode)
@@ -539,6 +545,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
                                 )
                                 {
                                     RequestRetriesExhausted = true,
+                                    MessageRedacted = true,
                                 };
                             }
 
@@ -559,7 +566,10 @@ public sealed class HttpSource : ISeiSource, IDisposable
                                 throw new SeikoException(
                                     $"server did not honor Range for {SafeUri(new Uri(uri))} (HTTP {(int)response.StatusCode})",
                                     "download"
-                                );
+                                )
+                                {
+                                    MessageRedacted = true,
+                                };
                             }
 
                             await AppendBodyAsync(
@@ -580,7 +590,10 @@ public sealed class HttpSource : ISeiSource, IDisposable
                                 throw new SeikoException(
                                     $"short segment for {SafeUri(new Uri(uri))}",
                                     "download"
-                                );
+                                )
+                                {
+                                    MessageRedacted = true,
+                                };
                             }
 
                             return Array.Empty<byte>();
@@ -1244,7 +1257,10 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 throw new SeikoException(
                     $"source '{Id}': HTTP {(int)status} for {SafeUri(uri)}",
                     "source"
-                );
+                )
+                {
+                    MessageRedacted = true,
+                };
             }
 
             return body;

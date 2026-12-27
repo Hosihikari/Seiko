@@ -2275,6 +2275,7 @@ public sealed class SeikoClient
                 {
                     Hint = "pass the index file or the directory that holds it",
                     HintKey = "hint.source-path",
+                    MessageRedacted = true,
                 };
             }
         }
