@@ -1057,7 +1057,9 @@ public static class Urls
         var first = CleanDiagnosticWord(words[0]);
         if (count == 1)
         {
-            return IsSingleDiagnosticWord(first) || IsUnsegmentedDiagnosticWord(words[0]);
+            return IsSingleDiagnosticWord(first)
+                || IsUnsegmentedDiagnosticWord(words[0])
+                || IsProtocolDiagnosticToken(words[0]);
         }
 
         var second = CleanDiagnosticWord(words[1]);
@@ -1082,7 +1084,8 @@ public static class Urls
     // Ordinary words are allowed when the phrase has a diagnostic anchor, so
     // unseen combinations such as "disk full" or "request entity too large"
     // survive without extending a phrase table. Prefix markers keep their
-    // stricter old behavior so "error secret" still hides.
+    // stricter old behavior so "error secret" still hides. Protocol/version
+    // tokens and numeric error codes count as structured diagnostic evidence.
     private static bool IsCompositionalDiagnosticPhrase(string[] words, int count)
     {
         if (count < 2)
@@ -1094,6 +1097,8 @@ public static class Urls
         var unknownCount = 0;
         var firstKnown = false;
         var hasUnsegmented = false;
+        var hasAllCapsUnknown = false;
+        var hasCode = false;
         for (var index = 0; index < count; index++)
         {
             var token = words[index];
@@ -1105,13 +1110,39 @@ public static class Urls
                 continue;
             }
 
-            if (!IsOrdinaryDiagnosticWord(token))
+            var isCode = IsDiagnosticCodeWord(token);
+            if (IsProtocolDiagnosticToken(token) || isCode)
+            {
+                knownCount++;
+                firstKnown |= index == 0;
+                hasCode |= isCode;
+                continue;
+            }
+
+            if (!IsOrdinaryDiagnosticWord(token) && !IsUnsegmentedDiagnosticWord(token))
             {
                 return false;
             }
 
+            hasAllCapsUnknown |= IsAllUppercaseAsciiWord(TrimDiagnosticWord(token));
             hasUnsegmented |= ContainsNonAsciiLetter(token);
             unknownCount++;
+        }
+
+        if (hasAllCapsUnknown)
+        {
+            // All-caps ordinary words are accepted only as part of a fully
+            // uppercase phrase (not a two-word pair such as "dns SECRET"),
+            // without a numeric code or mixed-case words.
+            if (
+                count < 3
+                || hasCode
+                || !AllWordsAreUppercaseAscii(words, count)
+                || CleanDiagnosticWord(words[0]) is "status:" or "status="
+            )
+            {
+                return false;
+            }
         }
 
         if (hasUnsegmented)
@@ -1137,6 +1168,129 @@ public static class Urls
         return count >= 3 || firstKnown;
     }
 
+    private static bool IsAllUppercaseAsciiWord(string word)
+    {
+        var hasLetter = false;
+        foreach (var character in word)
+        {
+            if (char.IsAsciiLetterLower(character))
+            {
+                return false;
+            }
+
+            hasLetter |= char.IsAsciiLetterUpper(character);
+        }
+
+        return hasLetter;
+    }
+
+    private static bool AllWordsAreUppercaseAscii(string[] words, int count)
+    {
+        for (var index = 0; index < count; index++)
+        {
+            foreach (var character in TrimDiagnosticWord(words[index]))
+            {
+                if (char.IsAsciiLetterLower(character))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsProtocolDiagnosticToken(string token)
+    {
+        var word = TrimDiagnosticWord(token);
+        var split = 0;
+        while (
+            split < word.Length
+            && char.IsAsciiLetter(word[split])
+            && !(split >= 2 && word[split] is 'v' or 'V')
+        )
+        {
+            split++;
+        }
+
+        if (split < 2 || split >= word.Length)
+        {
+            return false;
+        }
+
+        var name = word[..split].ToLowerInvariant();
+        if (
+            name
+                is not (
+                    "http"
+                    or "https"
+                    or "tls"
+                    or "ssl"
+                    or "ftp"
+                    or "sftp"
+                    or "smtp"
+                    or "imap"
+                    or "pop3"
+                    or "spdy"
+                    or "quic"
+                    or "tcp"
+                    or "udp"
+                )
+        )
+        {
+            return false;
+        }
+
+        var version = word[split..];
+        if (version[0] is '/' or 'v' or 'V')
+        {
+            version = version[1..];
+        }
+
+        if (version.Length == 0)
+        {
+            return false;
+        }
+
+        var hasDigit = false;
+        foreach (var character in version)
+        {
+            if (char.IsAsciiDigit(character))
+            {
+                hasDigit = true;
+                continue;
+            }
+
+            if (character != '.')
+            {
+                return false;
+            }
+        }
+
+        return hasDigit;
+    }
+
+    private static bool IsDiagnosticCodeWord(string token)
+    {
+        var start = 0;
+        var end = token.Length;
+        while (start < end && IsDiagnosticCodePunctuation(token[start]))
+        {
+            start++;
+        }
+
+        while (end > start && IsDiagnosticCodePunctuation(token[end - 1]))
+        {
+            end--;
+        }
+
+        var core = token.AsSpan(start, end - start);
+        return core.Length is >= 1 and <= 8 && IsAllAsciiDigits(core);
+    }
+
+    private static bool IsDiagnosticCodePunctuation(char character) =>
+        char.IsPunctuation(character) || char.IsSymbol(character);
+
     private static bool IsOrdinaryDiagnosticWord(string token)
     {
         var word = TrimDiagnosticWord(token);
@@ -1147,8 +1301,10 @@ public static class Urls
 
         var letters = 0;
         var allLower = true;
+        var allUpper = true;
         var titleCase = true;
         var sentenceCase = true;
+        var asciiOnly = true;
         var seenLetter = false;
         var segmentStart = true;
         for (var index = 0; index < word.Length; index++)
@@ -1173,6 +1329,7 @@ public static class Urls
             letters++;
             if (!char.IsAscii(current))
             {
+                asciiOnly = false;
                 seenLetter = true;
                 segmentStart = false;
                 continue;
@@ -1180,6 +1337,7 @@ public static class Urls
 
             var lower = char.IsAsciiLetterLower(current);
             allLower &= lower;
+            allUpper &= !lower;
             titleCase &= segmentStart ? !lower : lower;
             sentenceCase &= seenLetter ? lower : !lower;
             seenLetter = true;
@@ -1191,7 +1349,7 @@ public static class Urls
             return false;
         }
 
-        return allLower || titleCase || sentenceCase;
+        return allLower || (allUpper && asciiOnly) || titleCase || sentenceCase;
     }
 
     private static bool IsUnsegmentedDiagnosticWord(string token)
@@ -1217,16 +1375,27 @@ public static class Urls
                 continue;
             }
 
-            if (
-                !char.IsLetter(current)
-                || (char.IsAscii(current) && !char.IsAsciiLetterLower(current))
-            )
+            if (char.IsLetter(current))
+            {
+                if (char.IsAscii(current) && !char.IsAsciiLetterLower(current))
+                {
+                    return false;
+                }
+
+                letters++;
+                segmentStart = false;
+                continue;
+            }
+
+            if (!char.IsPunctuation(current) && !char.IsSymbol(current))
             {
                 return false;
             }
 
-            letters++;
-            segmentStart = false;
+            if (segmentStart)
+            {
+                return false;
+            }
         }
 
         return letters >= 2 && !segmentStart;
@@ -1455,6 +1624,7 @@ public static class Urls
         "encode",
         "encoding",
         "end",
+        "entity",
         "eof",
         "econnaborted",
         "econnrefused",
@@ -1477,6 +1647,7 @@ public static class Urls
         "finished",
         "forbidden",
         "found",
+        "full",
         "gateway",
         "handshake",
         "handshaking",
@@ -1492,6 +1663,9 @@ public static class Urls
         "insecure",
         "interrupted",
         "invalid",
+        "io",
+        "i/o",
+        "large",
         "length",
         "limit",
         "load",
@@ -1553,6 +1727,7 @@ public static class Urls
         "sending",
         "server",
         "servfail",
+        "service",
         "signature",
         "size",
         "slow",
@@ -1562,6 +1737,7 @@ public static class Urls
         "start",
         "started",
         "status",
+        "space",
         "stop",
         "stopped",
         "stream",
@@ -1573,6 +1749,9 @@ public static class Urls
         "timeout",
         "timeouts",
         "timed",
+        "temporarily",
+        "left",
+        "device",
         "tls",
         "truncated",
         "unable",
