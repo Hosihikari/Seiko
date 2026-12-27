@@ -2273,6 +2273,11 @@ public sealed class UrlRedactionTests
     [InlineData("operation canceled")]
     [InlineData("too many redirects")]
     [InlineData("malformed response")]
+    [InlineData("disk full")]
+    [InlineData("request entity too large")]
+    [InlineData("read-only file system")]
+    [InlineData("service temporarily unavailable")]
+    [InlineData("no space left on device")]
     public void RedactText_QueryAndFragmentTailPreserveCompositionalDiagnostics(string tail)
     {
         foreach (var marker in new[] { "?x=abc ", "#x=abc " })

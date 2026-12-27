@@ -1075,7 +1075,96 @@ public static class Urls
             return true;
         }
 
-        return AllWordsAreDiagnosticTerms(words, 0, count);
+        return AllWordsAreDiagnosticTerms(words, 0, count)
+            || IsCompositionalDiagnosticPhrase(words, count);
+    }
+
+    // Ordinary lowercase words are allowed when the phrase has a diagnostic
+    // anchor, so unseen combinations such as "disk full" or "request entity
+    // too large" survive without extending a phrase table. Prefix markers
+    // keep their stricter old behavior so "error secret" still hides.
+    private static bool IsCompositionalDiagnosticPhrase(string[] words, int count)
+    {
+        if (count < 2)
+        {
+            return false;
+        }
+
+        var knownCount = 0;
+        var unknownCount = 0;
+        var firstKnown = false;
+        for (var index = 0; index < count; index++)
+        {
+            var token = words[index];
+            var clean = CleanDiagnosticWord(token);
+            if (IsDiagnosticTerm(clean) || IsStructuredDiagnosticSuffixWord(token))
+            {
+                knownCount++;
+                firstKnown |= index == 0;
+                continue;
+            }
+
+            if (!IsOrdinaryLowercaseDiagnosticWord(token))
+            {
+                return false;
+            }
+
+            unknownCount++;
+        }
+
+        if (knownCount == 0)
+        {
+            return false;
+        }
+
+        if (unknownCount == 0)
+        {
+            return true;
+        }
+
+        if (IsSingleDiagnosticWord(CleanDiagnosticWord(words[0])))
+        {
+            return false;
+        }
+
+        return count >= 3 || firstKnown;
+    }
+
+    private static bool IsOrdinaryLowercaseDiagnosticWord(string token)
+    {
+        var word = TrimDiagnosticWord(token);
+        if (word.Length < 2)
+        {
+            return false;
+        }
+
+        var letters = 0;
+        for (var index = 0; index < word.Length; index++)
+        {
+            var current = word[index];
+            if (current == '-')
+            {
+                if (
+                    index == 0
+                    || index == word.Length - 1
+                    || word[index - 1] == '-'
+                )
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (!char.IsAsciiLetterLower(current))
+            {
+                return false;
+            }
+
+            letters++;
+        }
+
+        return letters >= 2;
     }
 
     // Phrases are compositional rather than a fixed phrase table: every word
@@ -1111,7 +1200,41 @@ public static class Urls
     private static bool IsDiagnosticTerm(string word) =>
         s_diagnosticTerms.Contains(word)
         || s_diagnosticConnectors.Contains(word)
-        || IsDiagnosticInflection(word);
+        || IsDiagnosticInflection(word)
+        || IsDiagnosticHyphenTerm(word);
+
+    private static bool IsDiagnosticHyphenTerm(string word)
+    {
+        if (!word.Contains('-', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var parts = word.Split('-');
+        if (parts.Length < 2)
+        {
+            return false;
+        }
+
+        foreach (var part in parts)
+        {
+            if (part.Length == 0)
+            {
+                return false;
+            }
+
+            if (
+                !s_diagnosticTerms.Contains(part)
+                && !s_diagnosticConnectors.Contains(part)
+                && !IsDiagnosticInflection(part)
+            )
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool IsDiagnosticInflection(string word)
     {

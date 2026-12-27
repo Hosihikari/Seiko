@@ -4421,6 +4421,14 @@ public sealed class MirrorTests
 
     private static (JsonNode Entry, string AuditText) RunSourceRemoveAudit(string id)
     {
+        var (entry, auditText, _) = RunSourceRemoveAuditWithResult(id);
+        return (entry, auditText);
+    }
+
+    private static (JsonNode Entry, string AuditText, string ToolText) RunSourceRemoveAuditWithResult(
+        string id
+    )
+    {
         using var fixture = new Fixture();
         WriteSourcesConfig(fixture, [SourceBlock("src", "http://127.0.0.1/a")]);
         var audit = Path.Combine(fixture.Root, "audit.jsonl");
@@ -4431,9 +4439,17 @@ public sealed class MirrorTests
             auditLog: audit
         );
 
-        CallTool(server, "source_remove", new JsonObject { ["root"] = fixture.Root, ["id"] = id });
+        var result = CallTool(
+            server,
+            "source_remove",
+            new JsonObject { ["root"] = fixture.Root, ["id"] = id }
+        );
 
-        return (JsonNode.Parse(File.ReadAllLines(audit)[^1])!, File.ReadAllText(audit));
+        return (
+            JsonNode.Parse(File.ReadAllLines(audit)[^1])!,
+            File.ReadAllText(audit),
+            ToolText(result)
+        );
     }
 
     [Fact]
@@ -8576,12 +8592,17 @@ public sealed class MirrorTests
     [InlineData("too many redirects")]
     [InlineData("malformed response")]
     [InlineData("operation canceled")]
+    [InlineData("disk full")]
+    [InlineData("request entity too large")]
+    [InlineData("read-only file system")]
+    [InlineData("service temporarily unavailable")]
+    [InlineData("no space left on device")]
     public void Mcp_AuditPreservesReportedDiagnosticsInSourceRemove(string tail)
     {
         var expected = $"error https://127.0.0.1/a {tail}";
         foreach (var marker in new[] { "?x=abc ", "#x=abc " })
         {
-            var (entry, auditText) = RunSourceRemoveAudit(
+            var (entry, auditText, toolText) = RunSourceRemoveAuditWithResult(
                 $"error https://127.0.0.1/a{marker}{tail}"
             );
 
@@ -8590,7 +8611,9 @@ public sealed class MirrorTests
                 $"source '{expected}' not found",
                 entry["result"]!.GetValue<string>()
             );
+            Assert.Equal($"source '{expected}' not found", toolText);
             Assert.DoesNotContain("x=abc", auditText);
+            Assert.DoesNotContain("x=abc", toolText);
         }
     }
 
