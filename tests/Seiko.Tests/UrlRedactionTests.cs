@@ -1969,13 +1969,18 @@ public sealed class UrlRedactionTests
         string expected
     )
     {
-        Assert.Equal(expected, Urls.RedactAddress(input));
-        Assert.Equal(expected, Urls.RedactUrlAddress(input));
-        Assert.Equal(expected, Urls.RedactValue(input));
-        Assert.Equal(expected, Urls.RedactText(input));
-        Assert.DoesNotContain("PASS", expected);
-        Assert.DoesNotContain("ACCESSKEY", expected);
-        Assert.DoesNotContain("SECRET", expected);
+        var address = Urls.RedactAddress(input);
+        var urlAddress = Urls.RedactUrlAddress(input);
+        var value = Urls.RedactValue(input);
+        var text = Urls.RedactText(input);
+        Assert.Equal(expected, address);
+        Assert.Equal(expected, urlAddress);
+        Assert.Equal(expected, value);
+        Assert.Equal(expected, text);
+        var outputs = string.Join("\n", address, urlAddress, value, text);
+        Assert.DoesNotContain("PASS", outputs);
+        Assert.DoesNotContain("ACCESSKEY", outputs);
+        Assert.DoesNotContain("SECRET", outputs);
     }
 
     [Fact]
@@ -2009,10 +2014,16 @@ public sealed class UrlRedactionTests
         string expected
     )
     {
-        Assert.Equal(expected, Urls.RedactAddress(input));
-        Assert.Equal(expected, Urls.RedactUrlAddress(input));
-        Assert.Equal(expected, Urls.RedactValue(input));
-        Assert.DoesNotContain("PASS", expected);
+        var address = Urls.RedactAddress(input);
+        var urlAddress = Urls.RedactUrlAddress(input);
+        var value = Urls.RedactValue(input);
+        Assert.Equal(expected, address);
+        Assert.Equal(expected, urlAddress);
+        Assert.Equal(expected, value);
+        Assert.DoesNotContain(
+            "SECRET",
+            string.Join("\n", address, urlAddress, value)
+        );
     }
 
     [Fact]
@@ -2074,17 +2085,17 @@ public sealed class UrlRedactionTests
     )]
     public void Redaction_SymbolPasswordsAreFullyMaskedAcrossModes(string input, string expected)
     {
-        Assert.Equal(expected, Urls.RedactAddress(input));
-        Assert.Equal(expected, Urls.RedactUrlAddress(input));
-        Assert.Equal(expected, Urls.RedactValue(input));
-        Assert.DoesNotContain("!--_", expected);
-        Assert.DoesNotContain("!$", expected);
-        Assert.DoesNotContain("PASS", expected);
-
+        var address = Urls.RedactAddress(input);
+        var urlAddress = Urls.RedactUrlAddress(input);
+        var value = Urls.RedactValue(input);
         var text = Urls.RedactText(input);
-        Assert.DoesNotContain("!--_", text);
-        Assert.DoesNotContain("!$", text);
-        Assert.DoesNotContain("PASS", text);
+        Assert.Equal(expected, address);
+        Assert.Equal(expected, urlAddress);
+        Assert.Equal(expected, value);
+        var outputs = string.Join("\n", address, urlAddress, value, text);
+        Assert.DoesNotContain("!--_", outputs);
+        Assert.DoesNotContain("!$", outputs);
+        Assert.DoesNotContain("PASS", outputs);
     }
 
     [Theory]

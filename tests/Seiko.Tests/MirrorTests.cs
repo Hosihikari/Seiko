@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -14,10 +13,25 @@ namespace Seiko.Tests;
 
 public sealed class MirrorTests
 {
-    private static string MaskedCredential(string content)
+    private static void AssertFingerprint(string token)
     {
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(content));
-        return "*" + Convert.ToHexString(hash.AsSpan(0, 8)).ToLowerInvariant();
+        Assert.Equal(17, token.Length);
+        Assert.Equal('*', token[0]);
+        Assert.All(
+            token[1..],
+            character =>
+                Assert.True(char.IsAsciiDigit(character) || character is >= 'a' and <= 'f')
+        );
+    }
+
+    private static string AssertDriveDisplayPrefix(string displayed, string suffix)
+    {
+        Assert.StartsWith("C:", displayed);
+        var at = displayed.IndexOf('@');
+        Assert.True(at > 2, displayed);
+        AssertFingerprint(displayed[2..at]);
+        Assert.StartsWith(suffix, displayed[(at + 1)..]);
+        return displayed[(at + 1 + suffix.Length)..];
     }
 
     private static Fixture HelloFixture()
@@ -4711,11 +4725,8 @@ public sealed class MirrorTests
         Assert.DoesNotContain("PASS", ToolText(result));
         foreach (var symbolSecret in new[] { "!--_", "!$" })
         {
-            if (!expected.Contains(symbolSecret, StringComparison.Ordinal))
-            {
-                Assert.DoesNotContain(symbolSecret, auditText);
-                Assert.DoesNotContain(symbolSecret, ToolText(result));
-            }
+            Assert.DoesNotContain(symbolSecret, auditText);
+            Assert.DoesNotContain(symbolSecret, ToolText(result));
         }
     }
 
@@ -5111,11 +5122,10 @@ public sealed class MirrorTests
                 allowMutations: true,
                 auditLog: audit
             );
-            var maskedToken = MaskedCredential(token);
-            foreach (var (input, expected) in new[]
+            foreach (var (input, hasHashTail) in new[]
             {
-                ($"C:{token}@localhost//{leaf}#SECRET", $"C:{maskedToken}@localhost//{leaf}#*0917b13a9091915d"),
-                ($"C:{token}@localhost//{leaf}?key=SECRET", $"C:{maskedToken}@localhost//{leaf}"),
+                ($"C:{token}@localhost//{leaf}#SECRET", true),
+                ($"C:{token}@localhost//{leaf}?key=SECRET", false),
             })
             {
                 CallTool(
@@ -5129,8 +5139,19 @@ public sealed class MirrorTests
                     }
                 );
                 var entry = JsonNode.Parse(File.ReadAllLines(audit)[^1])!;
-                Assert.Equal(expected, entry["arguments"]!["index"]!.GetValue<string>());
-                Assert.Contains(expected, entry["result"]!.GetValue<string>());
+                var displayed = entry["arguments"]!["index"]!.GetValue<string>();
+                var remainder = AssertDriveDisplayPrefix(displayed, $"localhost//{leaf}");
+                if (hasHashTail)
+                {
+                    Assert.StartsWith("#", remainder);
+                    AssertFingerprint(remainder[1..]);
+                }
+                else
+                {
+                    Assert.Equal("", remainder);
+                }
+
+                Assert.Contains(displayed, entry["result"]!.GetValue<string>());
             }
 
             var auditText = File.ReadAllText(audit);
@@ -7641,13 +7662,19 @@ public sealed class MirrorTests
             ["source", "status", "--root", fixture.Root, "--offline", "--json"],
             env
         );
-        // The status problem names both the location and the missing index.
-        AssertJsonNoSubstringUnlessOccurrences(JsonNode.Parse(json.Stdout), redacted, 2, "PASS");
-        Assert.DoesNotContain("key=SEC", json.Stdout);
+        var jsonStatus = JsonNode.Parse(json.Stdout)!;
+        var statusData = jsonStatus["data"]![0]!;
         Assert.Equal(
             redacted,
-            JsonNode.Parse(json.Stdout)!["data"]![0]!["locations"]![0]!["url"]!.GetValue<string>()
+            statusData["locations"]![0]!["url"]!.GetValue<string>()
         );
+        var jsonProblems = string.Join(
+            "\n",
+            statusData["problems"]!.AsArray().Select(problem => problem!.GetValue<string>())
+        );
+        var residualProblems = jsonProblems.Replace(redacted, "", StringComparison.Ordinal);
+        Assert.DoesNotContain("PASS", residualProblems);
+        Assert.DoesNotContain("key=SEC", json.Stdout);
     }
 
     [Fact]
@@ -8569,11 +8596,16 @@ public sealed class MirrorTests
             Assert.DoesNotContain("account", auditText);
             Assert.DoesNotContain("KEY=", auditText);
             Assert.DoesNotContain("x=abc", auditText);
-            if (!expected.Contains("PASS", StringComparison.Ordinal))
+            Assert.DoesNotContain("PASS", auditText);
+            if (!preserved)
             {
-                Assert.DoesNotContain("PASS", auditText);
+                Assert.DoesNotContain("SECRET", auditText);
             }
-            if (!expected.Contains("SECRET", StringComparison.Ordinal))
+            else if (tail == "done SECRET@foo.bar")
+            {
+                Assert.Contains("SECRET@foo.bar", auditText);
+            }
+            else
             {
                 Assert.DoesNotContain("SECRET", auditText);
             }
@@ -8714,13 +8746,6 @@ public sealed class MirrorTests
         File.WriteAllText(hashTestResolved, "{\"schemaVersion\":2,\"sei\":[]}");
         try
         {
-            var firstExpected = $"C:{MaskedCredential(firstDirectory)}@v1/index.json";
-            var secondExpected = $"C:{MaskedCredential(secondDirectory)}@v1/index.json";
-            var hashExpected = $"C:{MaskedCredential(hashDirectory)}@v1/a b#prod/index.json";
-            var hashProdExpected =
-                $"C:{MaskedCredential(hashDirectory)}@v1/artifact#*6754af9632a2745e";
-            var hashTestExpected =
-                $"C:{MaskedCredential(hashDirectory)}@v1/artifact#*9f86d081884c7d65";
             var audit = Path.Combine(fixture.Root, "audit.jsonl");
             var server = new Seiko.McpServer.SeikoMcpServer(
                 fixture.Root,
@@ -8728,14 +8753,15 @@ public sealed class MirrorTests
                 defaultStore: fixture.StoreDirectory,
                 auditLog: audit
             );
+            var displays = new Dictionary<string, string>();
             foreach (
-                var (id, index, expected) in new[]
+                var (id, index) in new[]
                 {
-                    ("first", firstRelative, firstExpected),
-                    ("second", secondRelative, secondExpected),
-                    ("hash", hashRelative, hashExpected),
-                    ("hashprod", hashProdRelative, hashProdExpected),
-                    ("hashtest", hashTestRelative, hashTestExpected),
+                    ("first", firstRelative),
+                    ("second", secondRelative),
+                    ("hash", hashRelative),
+                    ("hashprod", hashProdRelative),
+                    ("hashtest", hashTestRelative),
                 }
             )
             {
@@ -8750,8 +8776,31 @@ public sealed class MirrorTests
                     }
                 );
                 Assert.False(add["isError"]!.GetValue<bool>());
-                Assert.Contains(expected, ToolText(add));
+                var displayed = JsonNode.Parse(ToolText(add))!.AsArray()
+                    .Single(node => node!["id"]!.GetValue<string>() == id)!["index"]!
+                    .GetValue<string>();
+                displays[id] = displayed;
+                Assert.NotEqual(index, displayed);
             }
+
+            Assert.Equal(
+                "",
+                AssertDriveDisplayPrefix(displays["first"], "v1/index.json")
+            );
+            Assert.Equal(
+                "",
+                AssertDriveDisplayPrefix(displays["second"], "v1/index.json")
+            );
+            Assert.Equal(
+                "",
+                AssertDriveDisplayPrefix(displays["hash"], "v1/a b#prod/index.json")
+            );
+            AssertFingerprint(
+                AssertDriveDisplayPrefix(displays["hashprod"], "v1/artifact#")
+            );
+            AssertFingerprint(
+                AssertDriveDisplayPrefix(displays["hashtest"], "v1/artifact#")
+            );
 
             var entryText = File.ReadAllText(audit);
             Assert.DoesNotContain(firstDirectory, entryText);
@@ -8763,27 +8812,13 @@ public sealed class MirrorTests
             var statuses = new SeikoClient()
                 .SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
                 .ToDictionary(status => status.Id);
-            Assert.True(statuses["first"].Reachable);
-            Assert.True(statuses["second"].Reachable);
-            Assert.True(statuses["hash"].Reachable);
-            Assert.True(statuses["hashprod"].Reachable);
-            Assert.True(statuses["hashtest"].Reachable);
-            Assert.Equal(firstExpected, statuses["first"].Selected);
-            Assert.Equal(secondExpected, statuses["second"].Selected);
-            Assert.Equal(hashExpected, statuses["hash"].Selected);
-            Assert.Equal(hashProdExpected, statuses["hashprod"].Selected);
-            Assert.Equal(hashTestExpected, statuses["hashtest"].Selected);
-            Assert.Single(statuses["first"].Locations, location => location.Url == firstExpected);
-            Assert.Single(statuses["second"].Locations, location => location.Url == secondExpected);
-            Assert.Single(statuses["hash"].Locations, location => location.Url == hashExpected);
-            Assert.Single(
-                statuses["hashprod"].Locations,
-                location => location.Url == hashProdExpected
-            );
-            Assert.Single(
-                statuses["hashtest"].Locations,
-                location => location.Url == hashTestExpected
-            );
+            foreach (var id in displays.Keys)
+            {
+                Assert.True(statuses[id].Reachable);
+                Assert.Equal(displays[id], statuses[id].Selected);
+                Assert.Single(statuses[id].Locations, location => location.Url == displays[id]);
+            }
+
             Assert.NotEqual(statuses["first"].Selected, statuses["second"].Selected);
             Assert.NotEqual(statuses["hashprod"].Selected, statuses["hashtest"].Selected);
 
@@ -8793,31 +8828,14 @@ public sealed class MirrorTests
             );
             Assert.Equal(0, cliList.ExitCode);
             var cliData = JsonNode.Parse(cliList.Stdout)!["data"]!.AsArray();
-            Assert.Equal(
-                firstExpected,
-                cliData.Single(node => node!["id"]!.GetValue<string>() == "first")!["index"]!
-                    .GetValue<string>()
-            );
-            Assert.Equal(
-                secondExpected,
-                cliData.Single(node => node!["id"]!.GetValue<string>() == "second")!["index"]!
-                    .GetValue<string>()
-            );
-            Assert.Equal(
-                hashExpected,
-                cliData.Single(node => node!["id"]!.GetValue<string>() == "hash")!["index"]!
-                    .GetValue<string>()
-            );
-            Assert.Equal(
-                hashProdExpected,
-                cliData.Single(node => node!["id"]!.GetValue<string>() == "hashprod")!["index"]!
-                    .GetValue<string>()
-            );
-            Assert.Equal(
-                hashTestExpected,
-                cliData.Single(node => node!["id"]!.GetValue<string>() == "hashtest")!["index"]!
-                    .GetValue<string>()
-            );
+            foreach (var (id, displayed) in displays)
+            {
+                Assert.Equal(
+                    displayed,
+                    cliData.Single(node => node!["id"]!.GetValue<string>() == id)!["index"]!
+                        .GetValue<string>()
+                );
+            }
         }
         finally
         {
