@@ -2217,17 +2217,15 @@ public static class Urls
         }
 
         var hash = masked.IndexOf('#');
-        if (hash >= 0 && masked.IndexOf('/', hash + 1) < 0)
+        if (
+            hash >= 0
+            && hash + 1 < masked.Length
+            && masked.IndexOf('/', hash + 1) < 0
+        )
         {
-            var builder = new StringBuilder(masked.Length);
-            builder.Append(masked, 0, hash + 1);
-            for (var index = hash + 1; index < masked.Length; index++)
-            {
-                var current = masked[index];
-                builder.Append(char.IsLetterOrDigit(current) ? '*' : current);
-            }
-
-            masked = builder.ToString();
+            masked =
+                masked[..(hash + 1)]
+                + FingerprintCredentialContent(masked[(hash + 1)..]);
         }
 
         return masked;

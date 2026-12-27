@@ -485,7 +485,7 @@ public sealed class UrlRedactionTests
     [InlineData("c:pkg@localhost/path", "c:*e0ce1a7f3f76d7bf@localhost/path")]
     [InlineData("d:pkg@foo.bar/path", "d:*e0ce1a7f3f76d7bf@foo.bar/path")]
     [InlineData("D:PKG@123/path", "D:*45095df41e6342ca@123/path")]
-    [InlineData("C:pkg@v1/a b#prod", "C:***@v1/a b#****")]
+    [InlineData("C:pkg@v1/a b#prod", "C:*e0ce1a7f3f76d7bf@v1/a b#*6754af9632a2745e")]
     [InlineData("foo//a@v1.2/#pkg", "foo//a@v1.2/#pkg")]
     public void RedactValueAndText_RedactDriveRelativeTokens(string path, string expected)
     {
@@ -766,7 +766,7 @@ public sealed class UrlRedactionTests
     [InlineData("c:abc123@localhost/a", "c:*6ca13d52ca70c883@localhost/a", "localhost/a")]
     [InlineData("d:pkg@foo.bar/path", "d:*e0ce1a7f3f76d7bf@foo.bar/path", "foo.bar/path")]
     [InlineData("D:PKG@123/path", "D:*45095df41e6342ca@123/path", "123/path")]
-    [InlineData("C:PASS@localhost//a#SECRET", "C:****@localhost//a#******", "localhost//a")]
+    [InlineData("C:PASS@localhost//a#SECRET", "C:*2f9acb02faa121bb@localhost//a#*0917b13a9091915d", "localhost//a")]
     [InlineData("C:PASS@localhost//a?key=SECRET", "C:*2f9acb02faa121bb@localhost//a", "localhost//a")]
     public void Redaction_SingleLetterDriveShapeRedactsCredentialsInEveryField(
         string input,
@@ -1795,11 +1795,11 @@ public sealed class UrlRedactionTests
         }
 
         Assert.Equal(expected, Urls.RedactAddress(relative));
-        Assert.Equal("C:****@localhost//a#******", Urls.RedactAddress("C:PASS@localhost//a#SECRET"));
+        Assert.Equal("C:*2f9acb02faa121bb@localhost//a#*0917b13a9091915d", Urls.RedactAddress("C:PASS@localhost//a#SECRET"));
         Assert.Equal("C:*2f9acb02faa121bb@localhost//a", Urls.RedactAddress("C:PASS@localhost//a?key=SECRET"));
         Assert.Equal("localhost//a", Urls.RedactUrlAddress("C:PASS@localhost//a#SECRET"));
-        Assert.Equal("C:****@localhost//a#******", Urls.RedactValue("C:PASS@localhost//a#SECRET"));
-        Assert.Equal("C:****@localhost//a#******", Urls.RedactText("C:PASS@localhost//a#SECRET"));
+        Assert.Equal("C:*2f9acb02faa121bb@localhost//a#*0917b13a9091915d", Urls.RedactValue("C:PASS@localhost//a#SECRET"));
+        Assert.Equal("C:*2f9acb02faa121bb@localhost//a#*0917b13a9091915d", Urls.RedactText("C:PASS@localhost//a#SECRET"));
         Assert.Equal(
             "C:/127.0.0.1/q",
             Urls.RedactAddress("C:/user:PASS@127.0.0.1/q?key=SECRET")
@@ -2020,7 +2020,7 @@ public sealed class UrlRedactionTests
             Urls.RedactAddress(hashDirectory),
             Urls.RedactAddress(plainDirectory)
         );
-        Assert.Equal("C:***@v1/a b#****", Urls.RedactAddress("C:pkg@v1/a b#prod"));
+        Assert.Equal("C:*e0ce1a7f3f76d7bf@v1/a b#*6754af9632a2745e", Urls.RedactAddress("C:pkg@v1/a b#prod"));
         Assert.Equal("C:*e0ce1a7f3f76d7bf@v1/a b", Urls.RedactAddress("C:pkg@v1/a b"));
     }
 
@@ -2127,6 +2127,27 @@ public sealed class UrlRedactionTests
         );
     }
 
+    [Fact]
+    public void Redaction_EqualLengthDriveRelativeDirectoriesAndHashFragmentsStayDistinct()
+    {
+        const string foo = "C:foo@v1/index.json";
+        const string bar = "C:bar@v1/index.json";
+        const string fooExpected = "C:*2c26b46b68ffc68f@v1/index.json";
+        const string barExpected = "C:*fcde2b2edba56bf4@v1/index.json";
+        Assert.Equal(fooExpected, Urls.RedactAddress(foo));
+        Assert.Equal(barExpected, Urls.RedactAddress(bar));
+        Assert.Equal(fooExpected, Urls.RedactValue(foo));
+        Assert.Equal(barExpected, Urls.RedactValue(bar));
+        Assert.Equal(fooExpected, Urls.RedactText(foo));
+        Assert.Equal(barExpected, Urls.RedactText(bar));
+        Assert.NotEqual(Urls.RedactAddress(foo), Urls.RedactAddress(bar));
+
+        const string prod = "C:*e0ce1a7f3f76d7bf@v1/a b#*6754af9632a2745e";
+        const string test = "C:*e0ce1a7f3f76d7bf@v1/a b#*9f86d081884c7d65";
+        Assert.Equal(prod, Urls.RedactAddress("C:pkg@v1/a b#prod"));
+        Assert.Equal(test, Urls.RedactAddress("C:pkg@v1/a b#test"));
+        Assert.NotEqual(Urls.RedactAddress("C:pkg@v1/a b#prod"), Urls.RedactAddress("C:pkg@v1/a b#test"));
+    }
 
     [Fact]
     public void Redaction_ExhaustedSingleScalarPoolAvoidsMixedEncodedMarkerCollisions()

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -13,6 +14,12 @@ namespace Seiko.Tests;
 
 public sealed class MirrorTests
 {
+    private static string MaskedCredential(string content)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(content));
+        return "*" + Convert.ToHexString(hash.AsSpan(0, 8)).ToLowerInvariant();
+    }
+
     private static Fixture HelloFixture()
     {
         var fixture = new Fixture();
@@ -4903,10 +4910,10 @@ public sealed class MirrorTests
                 allowMutations: true,
                 auditLog: audit
             );
-            var maskedToken = new string('*', token.Length);
+            var maskedToken = MaskedCredential(token);
             foreach (var (input, expected) in new[]
             {
-                ($"C:{token}@localhost//{leaf}#SECRET", $"C:{maskedToken}@localhost//{leaf}#******"),
+                ($"C:{token}@localhost//{leaf}#SECRET", $"C:{maskedToken}@localhost//{leaf}#*0917b13a9091915d"),
                 ($"C:{token}@localhost//{leaf}?key=SECRET", $"C:{maskedToken}@localhost//{leaf}"),
             })
             {
@@ -4938,23 +4945,23 @@ public sealed class MirrorTests
     [Theory]
     [InlineData(
         "https://127.0.0.1/a /user:PASS@intranet/a",
-        "https://127.0.0.1/a%20/****:****@intranet/a"
+        "https://127.0.0.1/a%20/*f690cae7c1865221@intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a u:PASS@intranet/a",
-        "https://127.0.0.1/a%20u:****@intranet/a"
+        "https://127.0.0.1/a%20u:*2f9acb02faa121bb@intranet/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //intranet/path/http://user:PASS@localhost/a",
-        "https://127.0.0.1/a%20//intranet/path/http://****:****@localhost/a"
+        "https://127.0.0.1/a%20//intranet/path/http://*f690cae7c1865221@localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@x/http://user:p@localhost/a",
-        "https://127.0.0.1/a%20//*********@x/http://****:*@localhost/a"
+        "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*5b917b0fe1bb3585@localhost/a"
     )]
     [InlineData(
         "https://127.0.0.1/a //ACCESSKEY@x/http://ACCESSKEY@localhost/a",
-        "https://127.0.0.1/a%20//*********@x/http://*********@localhost/a"
+        "https://127.0.0.1/a%20//*42112e20e80d5c7d@x/http://*42112e20e80d5c7d@localhost/a"
     )]
     public void Mcp_AuditRedactsEmbeddedCredentialsInTokenHostsArgument(
         string tokenHost,
@@ -5799,6 +5806,18 @@ public sealed class MirrorTests
             { "D:PKG@123/path", "D:*45095df41e6342ca@123/path", "123/path" },
             { "C:first@v1/index.json", "C:*a7937b64b8caa58f@v1/index.json", "v1/index.json" },
             { "C:second@v1/index.json", "C:*16367aacb67a4a01@v1/index.json", "v1/index.json" },
+            { "C:foo@v1/index.json", "C:*2c26b46b68ffc68f@v1/index.json", "v1/index.json" },
+            { "C:bar@v1/index.json", "C:*fcde2b2edba56bf4@v1/index.json", "v1/index.json" },
+            {
+                "C:pkg@v1/a b#prod",
+                "C:*e0ce1a7f3f76d7bf@v1/a b#*6754af9632a2745e",
+                "v1/a b"
+            },
+            {
+                "C:pkg@v1/a b#test",
+                "C:*e0ce1a7f3f76d7bf@v1/a b#*9f86d081884c7d65",
+                "v1/a b"
+            },
             {
                 "C:pkg@v1/a b#prod/index.json",
                 "C:*e0ce1a7f3f76d7bf@v1/a b#prod/index.json",
@@ -8458,26 +8477,36 @@ public sealed class MirrorTests
         using var fixture = new Fixture();
         fixture.WriteConfig("win-x64");
         var tag = Guid.NewGuid().ToString("N")[..12];
-        var firstDirectory = $"first{tag}";
-        var secondDirectory = $"second{tag}";
+        var firstDirectory = $"foo{tag}";
+        var secondDirectory = $"bar{tag}";
         var hashDirectory = $"pkg{tag}";
         var firstRelative = $"C:{firstDirectory}@v1/index.json";
         var secondRelative = $"C:{secondDirectory}@v1/index.json";
         var hashRelative = $"C:{hashDirectory}@v1/a b#prod/index.json";
+        var hashProdRelative = $"C:{hashDirectory}@v1/artifact#prod";
+        var hashTestRelative = $"C:{hashDirectory}@v1/artifact#test";
         var firstResolved = Path.GetFullPath(firstRelative);
         var secondResolved = Path.GetFullPath(secondRelative);
         var hashResolved = Path.GetFullPath(hashRelative);
+        var hashProdResolved = Path.GetFullPath(hashProdRelative);
+        var hashTestResolved = Path.GetFullPath(hashTestRelative);
         Directory.CreateDirectory(Path.GetDirectoryName(firstResolved)!);
         Directory.CreateDirectory(Path.GetDirectoryName(secondResolved)!);
         Directory.CreateDirectory(Path.GetDirectoryName(hashResolved)!);
         File.WriteAllText(firstResolved, "{\"schemaVersion\":2,\"sei\":[]}");
         File.WriteAllText(secondResolved, "{\"schemaVersion\":2,\"sei\":[]}");
         File.WriteAllText(hashResolved, "{\"schemaVersion\":2,\"sei\":[]}");
+        File.WriteAllText(hashProdResolved, "{\"schemaVersion\":2,\"sei\":[]}");
+        File.WriteAllText(hashTestResolved, "{\"schemaVersion\":2,\"sei\":[]}");
         try
         {
-            var firstExpected = $"C:{new string('*', firstDirectory.Length)}@v1/index.json";
-            var secondExpected = $"C:{new string('*', secondDirectory.Length)}@v1/index.json";
-            var hashExpected = $"C:{new string('*', hashDirectory.Length)}@v1/a b#prod/index.json";
+            var firstExpected = $"C:{MaskedCredential(firstDirectory)}@v1/index.json";
+            var secondExpected = $"C:{MaskedCredential(secondDirectory)}@v1/index.json";
+            var hashExpected = $"C:{MaskedCredential(hashDirectory)}@v1/a b#prod/index.json";
+            var hashProdExpected =
+                $"C:{MaskedCredential(hashDirectory)}@v1/artifact#*6754af9632a2745e";
+            var hashTestExpected =
+                $"C:{MaskedCredential(hashDirectory)}@v1/artifact#*9f86d081884c7d65";
             var audit = Path.Combine(fixture.Root, "audit.jsonl");
             var server = new Seiko.McpServer.SeikoMcpServer(
                 fixture.Root,
@@ -8485,12 +8514,16 @@ public sealed class MirrorTests
                 defaultStore: fixture.StoreDirectory,
                 auditLog: audit
             );
-            foreach (var (id, index, expected) in new[]
-            {
-                ("first", firstRelative, firstExpected),
-                ("second", secondRelative, secondExpected),
-                ("hash", hashRelative, hashExpected),
-            })
+            foreach (
+                var (id, index, expected) in new[]
+                {
+                    ("first", firstRelative, firstExpected),
+                    ("second", secondRelative, secondExpected),
+                    ("hash", hashRelative, hashExpected),
+                    ("hashprod", hashProdRelative, hashProdExpected),
+                    ("hashtest", hashTestRelative, hashTestExpected),
+                }
+            )
             {
                 var add = CallTool(
                     server,
@@ -8507,9 +8540,11 @@ public sealed class MirrorTests
             }
 
             var entryText = File.ReadAllText(audit);
-            Assert.DoesNotContain("first" + tag, entryText);
-            Assert.DoesNotContain("second" + tag, entryText);
-            Assert.DoesNotContain("pkg" + tag, entryText);
+            Assert.DoesNotContain(firstDirectory, entryText);
+            Assert.DoesNotContain(secondDirectory, entryText);
+            Assert.DoesNotContain(hashDirectory, entryText);
+            Assert.DoesNotContain("artifact#prod", entryText);
+            Assert.DoesNotContain("artifact#test", entryText);
 
             var statuses = new SeikoClient()
                 .SourceStatus(fixture.Root, storeRoot: fixture.StoreDirectory)
@@ -8517,13 +8552,26 @@ public sealed class MirrorTests
             Assert.True(statuses["first"].Reachable);
             Assert.True(statuses["second"].Reachable);
             Assert.True(statuses["hash"].Reachable);
+            Assert.True(statuses["hashprod"].Reachable);
+            Assert.True(statuses["hashtest"].Reachable);
             Assert.Equal(firstExpected, statuses["first"].Selected);
             Assert.Equal(secondExpected, statuses["second"].Selected);
             Assert.Equal(hashExpected, statuses["hash"].Selected);
+            Assert.Equal(hashProdExpected, statuses["hashprod"].Selected);
+            Assert.Equal(hashTestExpected, statuses["hashtest"].Selected);
             Assert.Single(statuses["first"].Locations, location => location.Url == firstExpected);
             Assert.Single(statuses["second"].Locations, location => location.Url == secondExpected);
             Assert.Single(statuses["hash"].Locations, location => location.Url == hashExpected);
+            Assert.Single(
+                statuses["hashprod"].Locations,
+                location => location.Url == hashProdExpected
+            );
+            Assert.Single(
+                statuses["hashtest"].Locations,
+                location => location.Url == hashTestExpected
+            );
             Assert.NotEqual(statuses["first"].Selected, statuses["second"].Selected);
+            Assert.NotEqual(statuses["hashprod"].Selected, statuses["hashtest"].Selected);
 
             var cliList = Cli.Run(
                 ["source", "list", "--root", fixture.Root, "--json"],
@@ -8544,6 +8592,16 @@ public sealed class MirrorTests
             Assert.Equal(
                 hashExpected,
                 cliData.Single(node => node!["id"]!.GetValue<string>() == "hash")!["index"]!
+                    .GetValue<string>()
+            );
+            Assert.Equal(
+                hashProdExpected,
+                cliData.Single(node => node!["id"]!.GetValue<string>() == "hashprod")!["index"]!
+                    .GetValue<string>()
+            );
+            Assert.Equal(
+                hashTestExpected,
+                cliData.Single(node => node!["id"]!.GetValue<string>() == "hashtest")!["index"]!
                     .GetValue<string>()
             );
         }
