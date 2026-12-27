@@ -1989,4 +1989,56 @@ public sealed class SourceExpressionRegressionTests
             reloaded.Single(source => source.Id == "z").Mirrors
         );
     }
+
+    [Fact]
+    public void SourceAdd_RejectsEscapedSingleSegmentKeySharingDependencyCache()
+    {
+        using var fixture = new Fixture();
+        var path = WriteConfig(
+            fixture,
+            """
+            schemaVersion = 2
+
+            a.b = ${?future} {
+              a = { id=x, index=x }
+            }
+
+            "a\u001eb" = {
+              a = { id=x, index=x }
+            }
+
+            sources = ${"a\u001eb"} ${a.b}
+            """
+        );
+        var before = File.ReadAllBytes(path);
+        var client = new SeikoClient();
+        Assert.Equal(["x"], client.ListSources(fixture.Root).Select(source => source.Id));
+
+        AssertRejectedAtomically(
+            fixture,
+            path,
+            before,
+            () => client.SourceAdd(fixture.Root, "prod", "http://127.0.0.1/y")
+        );
+
+        File.AppendAllText(
+            path,
+            """
+
+            future = {
+              prod = {
+                id = z
+                index = "http://127.0.0.1/z"
+                mirrors = ["https://127.0.0.1/m"]
+              }
+            }
+            """
+        );
+        var reloaded = client.ListSources(fixture.Root);
+        Assert.Equal(["x", "z"], reloaded.Select(source => source.Id));
+        Assert.Equal(
+            ["https://127.0.0.1/m"],
+            reloaded.Single(source => source.Id == "z").Mirrors
+        );
+    }
 }

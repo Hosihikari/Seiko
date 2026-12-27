@@ -1208,9 +1208,48 @@ internal static class HoconSourceText
 
     private sealed class OptionalDependencyState
     {
-        public HashSet<string> Active { get; } = new(StringComparer.Ordinal);
-        public Dictionary<string, (bool Found, bool DependsOnOptional)> Completed { get; } =
-            new(StringComparer.Ordinal);
+        public HashSet<DependencyPathKey> Active { get; } = [];
+        public Dictionary<DependencyPathKey, (bool Found, bool DependsOnOptional)> Completed { get; } = [];
+    }
+
+    private sealed class DependencyPathKey : IEquatable<DependencyPathKey>
+    {
+        private readonly string[] _segments;
+        private readonly int _hashCode;
+
+        public DependencyPathKey(IReadOnlyList<string> segments)
+        {
+            _segments = [.. segments];
+            var hash = new HashCode();
+            foreach (var segment in _segments)
+            {
+                hash.Add(segment, StringComparer.Ordinal);
+            }
+
+            _hashCode = hash.ToHashCode();
+        }
+
+        public bool Equals(DependencyPathKey? other)
+        {
+            if (other is null || _segments.Length != other._segments.Length)
+            {
+                return false;
+            }
+
+            for (var index = 0; index < _segments.Length; index++)
+            {
+                if (!string.Equals(_segments[index], other._segments[index], StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        public override bool Equals(object? obj) => obj is DependencyPathKey other && Equals(other);
+
+        public override int GetHashCode() => _hashCode;
     }
 
     private static bool DependsOnTopLevelOptional(
@@ -1273,7 +1312,7 @@ internal static class HoconSourceText
             return (false, false);
         }
 
-        var key = string.Join('\u001e', path);
+        var key = new DependencyPathKey(path);
         if (state.Active.Contains(key))
         {
             return (true, true);
