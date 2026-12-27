@@ -7817,16 +7817,10 @@ public sealed class MirrorTests
         var location = Assert.Single(status.Locations);
         Assert.Equal(redacted, location.Url);
         Assert.True(status.Selected is null || status.Selected == redacted);
-        var problems = status.Problems.Concat(location.Problems).ToArray();
-        Assert.Contains("index not found", string.Join("\n", problems));
-        foreach (var problem in problems)
-        {
-            var message = problem.StartsWith(redacted + ": ", StringComparison.Ordinal)
-                ? problem[(redacted.Length + 2)..]
-                : problem;
-            AssertNoSubstringUnless(message, redacted, "PASS");
-            Assert.DoesNotContain("key=SEC", message);
-        }
+        var expectedLocationProblem = $"source 'src': index not found: {redacted}";
+        var expectedProblem = $"{redacted}: {expectedLocationProblem}";
+        Assert.Equal([expectedLocationProblem], location.Problems);
+        Assert.Equal([expectedProblem], status.Problems);
         var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
         var json = Cli.Run(
             ["source", "status", "--root", fixture.Root, "--offline", "--json"],
@@ -7838,12 +7832,14 @@ public sealed class MirrorTests
             redacted,
             statusData["locations"]![0]!["url"]!.GetValue<string>()
         );
-        var jsonProblems = string.Join(
-            "\n",
-            statusData["problems"]!.AsArray().Select(problem => problem!.GetValue<string>())
-        );
-        var residualProblems = jsonProblems.Replace(redacted, "", StringComparison.Ordinal);
-        Assert.DoesNotContain("PASS", residualProblems);
+        var jsonProblems = statusData["problems"]!.AsArray()
+            .Select(problem => problem!.GetValue<string>())
+            .ToArray();
+        Assert.Equal([expectedProblem], jsonProblems);
+        var jsonLocationProblems = statusData["locations"]![0]!["problems"]!.AsArray()
+            .Select(problem => problem!.GetValue<string>())
+            .ToArray();
+        Assert.Equal([expectedLocationProblem], jsonLocationProblems);
         Assert.DoesNotContain("key=SEC", json.Stdout);
     }
 
