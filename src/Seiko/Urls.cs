@@ -1119,6 +1119,11 @@ public static class Urls
                 continue;
             }
 
+            if (IsDiagnosticSeparatorToken(token))
+            {
+                continue;
+            }
+
             var isCode = IsDiagnosticCodeWord(token);
             if (IsProtocolDiagnosticToken(token) || isCode)
             {
@@ -1302,7 +1307,18 @@ public static class Urls
     private static bool IsDiagnosticCodeWord(string token)
     {
         var core = TrimDiagnosticWord(token);
-        if (core.Length is >= 1 and <= 8 && IsAllAsciiDigits(core))
+        if (IsDiagnosticScalarCode(core))
+        {
+            return true;
+        }
+
+        return IsAssignmentDiagnosticToken(core)
+            || IsSymbolicErrorCode(core);
+    }
+
+    private static bool IsDiagnosticScalarCode(string core)
+    {
+        if (core.Length is >= 1 and <= 10 && IsAllAsciiDigits(core))
         {
             return true;
         }
@@ -1316,12 +1332,83 @@ public static class Urls
             return true;
         }
 
-        if (IsErrnoDiagnosticToken(core))
+        return IsVersionDiagnosticToken(core) || IsErrnoDiagnosticToken(core);
+    }
+
+    private static bool IsVersionDiagnosticToken(string core)
+    {
+        if (core.Length is < 3 or > 32)
         {
-            return true;
+            return false;
         }
 
-        return IsSymbolicErrorCode(core);
+        var start = core[0] is 'v' or 'V' ? 1 : 0;
+        var hasDigit = false;
+        var hasDot = false;
+        for (var index = start; index < core.Length; index++)
+        {
+            var character = core[index];
+            if (char.IsAsciiDigit(character))
+            {
+                hasDigit = true;
+                continue;
+            }
+
+            if (character == '.')
+            {
+                hasDot = true;
+                continue;
+            }
+
+            return false;
+        }
+
+        return hasDigit && hasDot;
+    }
+
+    private static bool IsAssignmentDiagnosticToken(string core)
+    {
+        var separator = core.IndexOfAny(['=', ':']);
+        if (separator <= 0 || separator >= core.Length - 1)
+        {
+            return false;
+        }
+
+        var key = TrimDiagnosticWord(core[..separator].ToString());
+        var value = TrimDiagnosticWord(core[(separator + 1)..].ToString());
+        if (key.Length == 0 || value.Length == 0 || !IsDiagnosticFieldName(key))
+        {
+            return false;
+        }
+
+        return IsDiagnosticScalarCode(value)
+            || IsProtocolDiagnosticToken(value)
+            || IsSymbolicErrorCode(value);
+    }
+
+    private static bool IsDiagnosticFieldName(string key) =>
+        IsDiagnosticTerm(CleanDiagnosticWord(key))
+        || IsErrorDomainIdentifier(key)
+        || IsOrdinaryDiagnosticWord(key);
+
+    private static bool IsDiagnosticSeparatorToken(string token)
+    {
+        var hasSeparator = false;
+        foreach (var character in token)
+        {
+            if (character is '=' or ':')
+            {
+                hasSeparator = true;
+                continue;
+            }
+
+            if (!IsDiagnosticCodePunctuation(character))
+            {
+                return false;
+            }
+        }
+
+        return hasSeparator;
     }
 
     private static bool IsErrnoDiagnosticToken(string token)
@@ -1336,7 +1423,7 @@ public static class Urls
         }
 
         var value = token[6..];
-        if (value.Length is >= 1 and <= 8 && IsAllAsciiDigits(value))
+        if (value.Length is >= 1 and <= 10 && IsAllAsciiDigits(value))
         {
             return true;
         }
@@ -1384,7 +1471,7 @@ public static class Urls
         }
 
         var digitCount = index - digitsStart;
-        if (digitCount is < 1 or > 8)
+        if (digitCount is < 1 or > 10)
         {
             return false;
         }
@@ -1411,20 +1498,30 @@ public static class Urls
 
         var upper = 0;
         var lower = 0;
+        var previousUpper = false;
+        var hasConsecutiveUpper = false;
         foreach (var character in word)
         {
             if (char.IsAsciiLetterUpper(character))
             {
+                if (previousUpper)
+                {
+                    hasConsecutiveUpper = true;
+                }
+
                 upper++;
+                previousUpper = true;
                 continue;
             }
 
             if (char.IsAsciiLetterLower(character))
             {
                 lower++;
+                previousUpper = false;
                 continue;
             }
 
+            previousUpper = false;
             if (!char.IsAsciiDigit(character) && character != '_')
             {
                 return false;
@@ -1445,7 +1542,8 @@ public static class Urls
 
         return upper >= 2
             && (
-                word.Contains("Error", StringComparison.Ordinal)
+                hasConsecutiveUpper
+                || word.Contains("Error", StringComparison.Ordinal)
                 || word.EndsWith("Domain", StringComparison.Ordinal)
                 || word.EndsWith("Status", StringComparison.Ordinal)
                 || word.EndsWith("Result", StringComparison.Ordinal)
@@ -1793,6 +1891,7 @@ public static class Urls
         "client",
         "close",
         "closed",
+        "code",
         "complete",
         "completed",
         "conflict",
@@ -1989,6 +2088,7 @@ public static class Urls
         "verifying",
         "wait",
         "waiting",
+        "win32",
         "write",
         "writing",
     };
