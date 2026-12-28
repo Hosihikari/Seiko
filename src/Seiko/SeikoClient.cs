@@ -2239,7 +2239,10 @@ public sealed class SeikoClient
             .Where(host => host.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var mirrorList = mirrors is null
+        // An omitted array option arrives as an empty collection. Normalize it
+        // before validation so local sources treat it like an omitted mirrors
+        // list instead of rejecting a declared-but-empty list.
+        var mirrorList = mirrors is null || mirrors.Count == 0
             ? null
             : mirrors.Select(mirror => mirror.Trim()).ToList();
         var added = new SourceConfig
@@ -2250,10 +2253,6 @@ public sealed class SeikoClient
             TokenHosts = hosts.Count > 0 ? hosts : null,
         };
         SourceUrls.Validate(added);
-        if (added.Mirrors is { Count: 0 })
-        {
-            added.Mirrors = null;
-        }
 
         // A local index that does not exist would only fail at the next load,
         // after the config was rewritten. Check it now; an http(s) index is

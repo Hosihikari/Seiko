@@ -178,16 +178,21 @@ public sealed class MirrorTests
         Assert.Equal("config", localMirrors.Code);
         Assert.Equal(before, File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf")));
 
-        var localEmptyMirrors = Assert.Throws<SeikoException>(() =>
-            client.SourceAdd(
-                fixture.Root,
-                "bad-local-empty",
-                Path.Combine(fixture.SourceDirectory, "index.json"),
-                mirrors: []
-            )
+        client.SourceAdd(
+            fixture.Root,
+            "local-empty",
+            Path.Combine(fixture.SourceDirectory, "index.json"),
+            mirrors: []
         );
-        Assert.Equal("config", localEmptyMirrors.Code);
-        Assert.Equal(before, File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf")));
+        var localEmptyMirrors = Assert.Single(
+            client.ListSources(fixture.Root),
+            item => item.Id == "local-empty"
+        );
+        Assert.Null(localEmptyMirrors.Mirrors);
+        Assert.DoesNotContain(
+            "mirrors = []",
+            File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf"))
+        );
     }
 
     [Theory]
