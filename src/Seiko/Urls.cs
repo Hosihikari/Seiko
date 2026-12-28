@@ -1112,6 +1112,13 @@ public static class Urls
                 continue;
             }
 
+            if (IsErrorDomainIdentifier(token))
+            {
+                knownCount++;
+                firstKnown |= index == 0;
+                continue;
+            }
+
             var isCode = IsDiagnosticCodeWord(token);
             if (IsProtocolDiagnosticToken(token) || isCode)
             {
@@ -1347,10 +1354,103 @@ public static class Urls
         var core = TrimDiagnosticWord(token);
         if (IsAllAsciiDigits(core))
         {
-            return core.Length == 3;
+            return core.Length == 3 || IsSignedDiagnosticNumericToken(token);
         }
 
         return IsDiagnosticCodeWord(token);
+    }
+
+    private static bool IsSignedDiagnosticNumericToken(string token)
+    {
+        var index = 0;
+        while (
+            index < token.Length
+            && IsDiagnosticCodePunctuation(token[index])
+            && token[index] is not ('-' or '+')
+        )
+        {
+            index++;
+        }
+
+        if (index >= token.Length || token[index] is not ('-' or '+'))
+        {
+            return false;
+        }
+
+        var digitsStart = ++index;
+        while (index < token.Length && char.IsAsciiDigit(token[index]))
+        {
+            index++;
+        }
+
+        var digitCount = index - digitsStart;
+        if (digitCount is < 1 or > 8)
+        {
+            return false;
+        }
+
+        while (index < token.Length && IsDiagnosticCodePunctuation(token[index]))
+        {
+            index++;
+        }
+
+        return index == token.Length;
+    }
+
+    // Platform and protocol error domains are identifiers beside a numeric
+    // error code, such as HRESULT, WinError and NSURLErrorDomain. Requiring a
+    // domain/status spelling and identifier casing keeps ordinary mixed-case
+    // words such as "SeCrEt" in the ordinary-word path.
+    private static bool IsErrorDomainIdentifier(string token)
+    {
+        var word = TrimDiagnosticWord(token);
+        if (word.Length is < 3 or > 64 || !char.IsAsciiLetter(word[0]))
+        {
+            return false;
+        }
+
+        var upper = 0;
+        var lower = 0;
+        foreach (var character in word)
+        {
+            if (char.IsAsciiLetterUpper(character))
+            {
+                upper++;
+                continue;
+            }
+
+            if (char.IsAsciiLetterLower(character))
+            {
+                lower++;
+                continue;
+            }
+
+            if (!char.IsAsciiDigit(character) && character != '_')
+            {
+                return false;
+            }
+        }
+
+        if (lower == 0)
+        {
+            return word.Equals("HRESULT", StringComparison.OrdinalIgnoreCase)
+                || word.Equals("NTSTATUS", StringComparison.OrdinalIgnoreCase)
+                || word.Equals("SQLSTATE", StringComparison.OrdinalIgnoreCase)
+                || word.Equals("OSSTATUS", StringComparison.OrdinalIgnoreCase)
+                || word.EndsWith("ERROR", StringComparison.Ordinal)
+                || word.EndsWith("STATUS", StringComparison.Ordinal)
+                || word.EndsWith("RESULT", StringComparison.Ordinal)
+                || word.EndsWith("STATE", StringComparison.Ordinal);
+        }
+
+        return upper >= 2
+            && (
+                word.Contains("Error", StringComparison.Ordinal)
+                || word.EndsWith("Domain", StringComparison.Ordinal)
+                || word.EndsWith("Status", StringComparison.Ordinal)
+                || word.EndsWith("Result", StringComparison.Ordinal)
+                || word.EndsWith("Exception", StringComparison.Ordinal)
+            );
     }
 
     private static bool IsSymbolicErrorCode(string word)
