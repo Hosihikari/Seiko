@@ -2966,6 +2966,11 @@ public static class Urls
             return false;
         }
 
+        if (IsRepeatedPunctuationLabel(password))
+        {
+            return true;
+        }
+
         var hasDigit = false;
         var hasLower = false;
         foreach (var rune in password.EnumerateRunes())
@@ -3039,6 +3044,30 @@ public static class Urls
         }
 
         return hasDigit || hasLower;
+    }
+
+    private static bool IsRepeatedPunctuationLabel(ReadOnlySpan<char> value)
+    {
+        if (value.IsEmpty)
+        {
+            return false;
+        }
+
+        var first = value[0];
+        if (!char.IsPunctuation(first) && !char.IsSymbol(first))
+        {
+            return false;
+        }
+
+        foreach (var character in value)
+        {
+            if (character != first)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool IsPathLabelCharacter(char character) =>

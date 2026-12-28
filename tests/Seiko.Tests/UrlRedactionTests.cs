@@ -2293,6 +2293,9 @@ public sealed class UrlRedactionTests
     [InlineData("pkg:RELEASE", "pkg:RC", "*2b85496915275b2b", "*51562dd8d1725742")]
     [InlineData("pkg:版本", "pkg:新版", "*d86342fb76d5f91d", "*d894df2282081dbb")]
     [InlineData("pkg:rc!a", "pkg:rc!b", "*6ac34a2be09be216", "*b89184fe04e35bbc")]
+    [InlineData("pkg:++", "pkg:--", "*3ed64ee2a2a01981", "*ff5dac012bf14d26")]
+    [InlineData("pkg:!", "pkg:~", "*731f575bdabc9c5e", "*b639b908b30dfac7")]
+    [InlineData("pkg:...", "pkg:___", "*9d0186e146b0f507", "*201a4e6fdaed2fe0")]
     public void Redaction_VersionLabelClassesPreserveDistinctPathIdentity(
         string firstLabel,
         string secondLabel,

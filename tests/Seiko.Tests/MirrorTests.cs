@@ -5147,27 +5147,37 @@ public sealed class MirrorTests
     }
 
     [Theory]
-    [InlineData("%20")]
-    [InlineData(" ")]
+    [InlineData("%20", "pkg:v", "pkg:x", "*d5e0d51d40e1bfa4", "*8e9241c0b298d93f")]
+    [InlineData(" ", "pkg:v", "pkg:x", "*d5e0d51d40e1bfa4", "*8e9241c0b298d93f")]
+    [InlineData("%20", "pkg:++", "pkg:--", "*3ed64ee2a2a01981", "*ff5dac012bf14d26")]
+    [InlineData(" ", "pkg:++", "pkg:--", "*3ed64ee2a2a01981", "*ff5dac012bf14d26")]
+    [InlineData("%20", "pkg:!", "pkg:~", "*731f575bdabc9c5e", "*b639b908b30dfac7")]
+    [InlineData(" ", "pkg:!", "pkg:~", "*731f575bdabc9c5e", "*b639b908b30dfac7")]
+    [InlineData("%20", "pkg:...", "pkg:___", "*9d0186e146b0f507", "*201a4e6fdaed2fe0")]
+    [InlineData(" ", "pkg:...", "pkg:___", "*9d0186e146b0f507", "*201a4e6fdaed2fe0")]
     public void OnlineHttpStatus_PreservesVersionPathIdentityWhenPrimaryFailsAndMirrorSucceeds(
-        string boundary
+        string boundary,
+        string primaryLabel,
+        string mirrorLabel,
+        string primaryHash,
+        string mirrorHash
     )
     {
         using var fixture = HelloFixture();
         using var server = new TestHttpServer(fixture.SourceDirectory);
-        const string primaryRequest = "/p%20http://pkg:v@v1.net/index.json";
-        const string mirrorRequest = "/p%20http://pkg:x@v1.net/index.json";
-        const string mirrorCatalogRequest = "/p%20http://pkg:x@v1.net/catalog.json";
-        server.AddPathPrefix("/p%20http://pkg:x@v1.net/");
+        var primaryRequest = $"/p%20http://{primaryLabel}@v1.net/index.json";
+        var mirrorRequest = $"/p%20http://{mirrorLabel}@v1.net/index.json";
+        var mirrorCatalogRequest = $"/p%20http://{mirrorLabel}@v1.net/catalog.json";
+        server.AddPathPrefix($"/p%20http://{mirrorLabel}@v1.net/");
         server.OverrideStatus(primaryRequest, 404, "Not Found");
         var primaryRaw =
-            server.BaseUrl + "p" + boundary + "http://pkg:v@v1.net/index.json";
+            server.BaseUrl + "p" + boundary + $"http://{primaryLabel}@v1.net/index.json";
         var mirrorRaw =
-            server.BaseUrl + "p" + boundary + "http://pkg:x@v1.net/index.json";
+            server.BaseUrl + "p" + boundary + $"http://{mirrorLabel}@v1.net/index.json";
         var primaryDisplay =
-            server.BaseUrl + "p%20http://*d5e0d51d40e1bfa4@v1.net/index.json";
+            server.BaseUrl + $"p%20http://{primaryHash}@v1.net/index.json";
         var mirrorDisplay =
-            server.BaseUrl + "p%20http://*8e9241c0b298d93f@v1.net/index.json";
+            server.BaseUrl + $"p%20http://{mirrorHash}@v1.net/index.json";
         WriteSourcesConfig(fixture, [SourceBlock("first", primaryRaw, [mirrorRaw])]);
         var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
 
@@ -6209,6 +6219,42 @@ public sealed class MirrorTests
         "http://127.0.0.1/p http://pkg:rc!b@v1.net/path",
         "http://127.0.0.1/p%20http://*6ac34a2be09be216@v1.net/path",
         "http://127.0.0.1/p%20http://*b89184fe04e35bbc@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p%20http://pkg:++@v1.net/path",
+        "http://127.0.0.1/p%20http://pkg:--@v1.net/path",
+        "http://127.0.0.1/p%20http://*3ed64ee2a2a01981@v1.net/path",
+        "http://127.0.0.1/p%20http://*ff5dac012bf14d26@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p http://pkg:++@v1.net/path",
+        "http://127.0.0.1/p http://pkg:--@v1.net/path",
+        "http://127.0.0.1/p%20http://*3ed64ee2a2a01981@v1.net/path",
+        "http://127.0.0.1/p%20http://*ff5dac012bf14d26@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p%20http://pkg:!@v1.net/path",
+        "http://127.0.0.1/p%20http://pkg:~@v1.net/path",
+        "http://127.0.0.1/p%20http://*731f575bdabc9c5e@v1.net/path",
+        "http://127.0.0.1/p%20http://*b639b908b30dfac7@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p http://pkg:!@v1.net/path",
+        "http://127.0.0.1/p http://pkg:~@v1.net/path",
+        "http://127.0.0.1/p%20http://*731f575bdabc9c5e@v1.net/path",
+        "http://127.0.0.1/p%20http://*b639b908b30dfac7@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p%20http://pkg:...@v1.net/path",
+        "http://127.0.0.1/p%20http://pkg:___@v1.net/path",
+        "http://127.0.0.1/p%20http://*9d0186e146b0f507@v1.net/path",
+        "http://127.0.0.1/p%20http://*201a4e6fdaed2fe0@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p http://pkg:...@v1.net/path",
+        "http://127.0.0.1/p http://pkg:___@v1.net/path",
+        "http://127.0.0.1/p%20http://*9d0186e146b0f507@v1.net/path",
+        "http://127.0.0.1/p%20http://*201a4e6fdaed2fe0@v1.net/path"
     )]
     public void SourceStatusAndList_PreserveDistinctCrossSegmentAndEncodedSpacePaths(
         string index,
