@@ -146,7 +146,6 @@ public sealed class SeikoClient
             );
         }
 
-        var config = ConfigLoader.Load(root);
         using var downloadCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var ownSession = preloaded?.Session is null
             ? new DownloadSession(jobs, downloadCts.Token)
@@ -162,7 +161,6 @@ public sealed class SeikoClient
         {
             return SyncLockedScoped(
                 scope = new SourceScope([], ownSession),
-                config,
                 session,
                 downloadCts,
                 root,
@@ -197,7 +195,6 @@ public sealed class SeikoClient
 
     private SyncResult SyncLockedScoped(
         SourceScope scope,
-        SeikoConfig config,
         DownloadSession session,
         CancellationTokenSource downloadCts,
         string root,
@@ -242,6 +239,9 @@ public sealed class SeikoClient
             }
         }
 
+        // Recovery may restore or rewrite seiko.conf. Load the declaration
+        // afterwards so this run resolves, locks and deploys what is on disk.
+        var config = ConfigLoader.Load(root);
         var rid = string.IsNullOrWhiteSpace(config.Rid) ? DefaultRid() : config.Rid;
         var lockPath = Path.Combine(root, "seiko.lock.json");
         var existingLock = LockFile.Read(lockPath);
