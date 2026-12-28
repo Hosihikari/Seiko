@@ -58,6 +58,10 @@ internal static partial class Loc
             [
                 "rebuild under a new version, or run `sk remove` and add the file again",
             ],
+            ["hint.origin-reserved"] =
+            [
+                "rename the source id; `origin` is reserved for local .sei files",
+            ],
             ["hint.source-path"] = ["pass the index file or the directory that holds it"],
             ["hint.resolve"] =
             [
@@ -117,6 +121,7 @@ internal static partial class Loc
             ["hint.root-busy"] = ["等另一个进程结束，再运行 `sk doctor`"],
             ["hint.source"] = ["检查名字，运行 `sk source status`，或用 --pre 允许预发布"],
             ["hint.origin-changed"] = ["用新的版本号重新打包，或先 `sk remove` 再重新 add 该文件"],
+            ["hint.origin-reserved"] = ["给这个源换个名字；`origin` 保留给本地 .sei 文件"],
             ["hint.source-path"] = ["给出索引文件，或放有索引文件的目录"],
             ["hint.resolve"] = ["放宽版本范围，或添加带可用版本的源"],
             ["cache.artifacts"] = ["构件：{0}"],
@@ -184,6 +189,10 @@ internal static partial class Loc
             ["hint.origin-changed"] =
             [
                 "reconstruisez avec une nouvelle version, ou lancez `sk remove` puis ajoutez le fichier",
+            ],
+            ["hint.origin-reserved"] =
+            [
+                "renommez la source ; `origin` est réservé aux fichiers .sei locaux",
             ],
             ["hint.source-path"] = ["indiquez le fichier d'index ou le dossier qui le contient"],
             ["hint.resolve"] = ["élargissez la plage de versions, ou ajoutez une source"],
@@ -253,6 +262,10 @@ internal static partial class Loc
             [
                 "пересоберите с новой версией или выполните `sk remove` и добавьте файл заново",
             ],
+            ["hint.origin-reserved"] =
+            [
+                "переименуйте источник; `origin` зарезервирован для локальных файлов .sei",
+            ],
             ["hint.source-path"] = ["укажите файл индекса или каталог с ним"],
             ["hint.resolve"] = ["ослабьте диапазон версий или добавьте источник"],
             ["cache.artifacts"] = ["артефактов: {0}"],
@@ -318,6 +331,10 @@ internal static partial class Loc
             [
                 "recompile con una versión nueva, o ejecute `sk remove` y vuelva a añadir el archivo",
             ],
+            ["hint.origin-reserved"] =
+            [
+                "cambie el nombre de la fuente; `origin` está reservado para archivos .sei locales",
+            ],
             ["hint.source-path"] = ["indique el archivo de índice o el directorio que lo contiene"],
             ["hint.resolve"] = ["amplíe el rango de versiones o añada una fuente"],
             ["cache.artifacts"] = ["artefactos: {0}"],
@@ -379,6 +396,10 @@ internal static partial class Loc
             ["hint.origin-changed"] =
             [
                 "أعد البناء بإصدار جديد أو شغّل `sk remove` ثم أضف الملف من جديد",
+            ],
+            ["hint.origin-reserved"] =
+            [
+                "غيّر اسم المصدر؛ `origin` محجوز لملفات .sei المحلية",
             ],
             ["hint.source-path"] = ["مرّر ملف الفهرس أو المجلد الذي يحتويه"],
             ["hint.resolve"] = ["وسّع نطاق الإصدارات أو أضف مصدرًا"],

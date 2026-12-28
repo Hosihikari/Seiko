@@ -374,7 +374,10 @@ public sealed class OriginTests
 
         var error = Assert.Throws<SeikoException>(() => ConfigLoader.Load(fixture.Root));
 
-        Assert.Equal("config", error.Code);
+        Assert.Equal("source", error.Code);
+        Assert.Contains("reserved for local files", error.Message);
+        Assert.Contains("rename", error.Hint!, StringComparison.Ordinal);
+        Assert.Equal("hint.origin-reserved", error.HintKey);
     }
 
     [Fact]

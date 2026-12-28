@@ -2219,6 +2219,8 @@ public sealed class SeikoClient
             throw new SeikoException("source add requires id and index", "usage");
         }
 
+        OriginPaths.EnsureNotReservedSourceId(id);
+
         using var rootLock = dryRun
             ? null
             : ProcessLock.Acquire(
