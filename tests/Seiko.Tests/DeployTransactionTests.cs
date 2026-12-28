@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Xunit;
 
@@ -1389,5 +1390,179 @@ public sealed class DeployTransactionTests
         Assert.Equal("old", File.ReadAllText(file));
         Assert.False(File.Exists(Path.Combine(stateDirectory, "transaction.json")));
         Assert.False(Directory.Exists(Path.Combine(stateDirectory, "transaction")));
+    }
+
+    [Fact]
+    public void RollbackAfterFailure_RestoresOwnedTrashWithCanonicalPaths()
+    {
+        using var fixture = new Fixture();
+        var root = fixture.Root;
+        var stateDirectory = Path.Combine(root, ".seiko");
+        var config = Path.Combine(root, "config", "seiko", "hello.conf");
+        var data = Path.Combine(root, "data", "seiko", "hello", "state.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(config)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(data)!);
+        File.WriteAllText(config, "fixture config");
+        File.WriteAllText(data, "fixture data");
+
+        var transaction = DeploymentTransaction.Begin(root, stateDirectory);
+        transaction.WriteJournal();
+        transaction.MoveToTrash("config/seiko/hello.conf");
+        transaction.MoveToTrash("data/seiko/hello");
+        var journalPath = Path.Combine(stateDirectory, "transaction.json");
+        var journal = JsonSerializer.Deserialize(
+            File.ReadAllBytes(journalPath),
+            SeikoJsonContext.Default.DeploymentJournal
+        )!;
+        Assert.NotNull(journal.TrashPaths);
+        Assert.All(journal.TrashPaths!, path => Assert.DoesNotContain('\\', path));
+        Assert.False(File.Exists(config));
+        Assert.False(Directory.Exists(Path.Combine(root, "data", "seiko", "hello")));
+
+        transaction.RollbackAfterFailure(new IOException("forced"));
+
+        Assert.Equal("fixture config", File.ReadAllText(config));
+        Assert.Equal("fixture data", File.ReadAllText(data));
+        Assert.False(File.Exists(journalPath));
+        Assert.False(Directory.Exists(Path.Combine(stateDirectory, "transaction")));
+    }
+
+    [Fact]
+    public void Recover_RestoresOwnedTrashWithCanonicalPaths()
+    {
+        using var fixture = new Fixture();
+        var root = fixture.Root;
+        var stateDirectory = Path.Combine(root, ".seiko");
+        var config = Path.Combine(root, "config", "seiko", "hello.conf");
+        var data = Path.Combine(root, "data", "seiko", "hello", "state.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(config)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(data)!);
+        File.WriteAllText(config, "fixture config");
+        File.WriteAllText(data, "fixture data");
+
+        var transaction = DeploymentTransaction.Begin(root, stateDirectory);
+        transaction.WriteJournal();
+        transaction.MoveToTrash("config/seiko/hello.conf");
+        transaction.MoveToTrash("data/seiko/hello");
+
+        DeploymentTransaction.Recover(root, stateDirectory);
+
+        Assert.Equal("fixture config", File.ReadAllText(config));
+        Assert.Equal("fixture data", File.ReadAllText(data));
+        Assert.False(File.Exists(Path.Combine(stateDirectory, "transaction.json")));
+        Assert.False(Directory.Exists(Path.Combine(stateDirectory, "transaction")));
+    }
+
+    [Fact]
+    public void Recover_RejectsTrashWithoutOwnershipMarker()
+    {
+        using var fixture = new Fixture();
+        var root = fixture.Root;
+        var stateDirectory = Path.Combine(root, ".seiko");
+        var relative = ".seiko/transaction/trash/config/seiko/hello.conf";
+        var trashed = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(trashed)!);
+        File.WriteAllText(trashed, "trash");
+        var journal = new DeploymentJournal
+        {
+            TrashPaths = [".seiko\\transaction\\trash\\config\\seiko\\hello.conf"],
+        };
+        File.WriteAllBytes(
+            Path.Combine(stateDirectory, "transaction.json"),
+            JsonSerializer.SerializeToUtf8Bytes(journal, SeikoJsonContext.Default.DeploymentJournal)
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            DeploymentTransaction.Recover(root, stateDirectory)
+        );
+
+        Assert.Equal("deploy", error.Code);
+        Assert.Contains("not owned", error.Message);
+        Assert.Equal("trash", File.ReadAllText(trashed));
+        Assert.False(File.Exists(Path.Combine(root, "config", "seiko", "hello.conf")));
+    }
+
+    [Fact]
+    public void Recover_RejectsTrashOutsideTrashPrefix()
+    {
+        using var fixture = new Fixture();
+        var root = fixture.Root;
+        var stateDirectory = Path.Combine(root, ".seiko");
+        Directory.CreateDirectory(stateDirectory);
+        var file = Path.Combine(root, "config", "seiko", "hello.conf");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, "keep");
+        var journal = new DeploymentJournal { TrashPaths = ["config/seiko/hello.conf"] };
+        File.WriteAllBytes(
+            Path.Combine(stateDirectory, "transaction.json"),
+            JsonSerializer.SerializeToUtf8Bytes(journal, SeikoJsonContext.Default.DeploymentJournal)
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            DeploymentTransaction.Recover(root, stateDirectory)
+        );
+
+        Assert.Equal("deploy", error.Code);
+        Assert.Contains("trash", error.Message);
+        Assert.Equal("keep", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void Recover_RejectsTrashMarkerFromAnotherOrigin()
+    {
+        using var fixture = new Fixture();
+        var root = fixture.Root;
+        var stateDirectory = Path.Combine(root, ".seiko");
+        var relative = ".seiko/transaction/trash/config/seiko/hello.conf";
+        var trashed = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(trashed)!);
+        File.WriteAllText(trashed, "trash");
+        var ownership = Path.Combine(stateDirectory, "transaction.created");
+        Directory.CreateDirectory(ownership);
+        var marker = Path.Combine(
+            ownership,
+            Hashing.Sha256Bytes(Encoding.UTF8.GetBytes($"trash\n{relative}")) + ".created"
+        );
+        File.WriteAllText(marker, "trash\n.seiko/transaction/trash/config/seiko/other.conf\n\n");
+        var journal = new DeploymentJournal { TrashPaths = [relative] };
+        File.WriteAllBytes(
+            Path.Combine(stateDirectory, "transaction.json"),
+            JsonSerializer.SerializeToUtf8Bytes(journal, SeikoJsonContext.Default.DeploymentJournal)
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            DeploymentTransaction.Recover(root, stateDirectory)
+        );
+
+        Assert.Equal("deploy", error.Code);
+        Assert.Contains("not owned", error.Message);
+        Assert.Equal("trash", File.ReadAllText(trashed));
+    }
+
+    [Fact]
+    public void Recover_RejectsTrashPathTraversal()
+    {
+        using var fixture = new Fixture();
+        var root = fixture.Root;
+        var stateDirectory = Path.Combine(root, ".seiko");
+        Directory.CreateDirectory(stateDirectory);
+        var victim = Path.Combine(root, "victim.txt");
+        File.WriteAllText(victim, "keep");
+        var journal = new DeploymentJournal
+        {
+            TrashPaths = [".seiko\\transaction\\trash\\..\\..\\victim.txt"],
+        };
+        File.WriteAllBytes(
+            Path.Combine(stateDirectory, "transaction.json"),
+            JsonSerializer.SerializeToUtf8Bytes(journal, SeikoJsonContext.Default.DeploymentJournal)
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            DeploymentTransaction.Recover(root, stateDirectory)
+        );
+
+        Assert.Equal("deploy", error.Code);
+        Assert.Contains("invalid path", error.Message);
+        Assert.Equal("keep", File.ReadAllText(victim));
     }
 }

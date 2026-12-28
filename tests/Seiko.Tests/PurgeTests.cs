@@ -57,6 +57,54 @@ public sealed class PurgeTests
     }
 
     [Fact]
+    public void Remove_PurgeFailureAfterTrashMove_RestoresFilesAndNextSyncSucceeds()
+    {
+        using var fixture = new Fixture();
+        Seed(fixture);
+        var artifact = Assert.Single(
+            Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts"), "other-*")
+        );
+        var original = File.ReadAllBytes(artifact);
+        using (var stream = new FileStream(artifact, FileMode.Append))
+        {
+            stream.WriteByte(0);
+        }
+
+        // An empty store forces the sync after the trash move to read the
+        // local archive, where its digest no longer matches the index.
+        var freshStore = Path.Combine(fixture.Root, "fresh-store");
+        Directory.CreateDirectory(freshStore);
+        var client = new SeikoClient();
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Remove(fixture.Root, "hello", storeRoot: freshStore, purge: true)
+        );
+
+        Assert.Equal("checksum", error.Code);
+        Assert.Equal("kept", File.ReadAllText(ConfigFile(fixture)));
+        Assert.Equal("data", File.ReadAllText(DataFile(fixture)));
+        Assert.Equal(2, ConfigLoader.Load(fixture.Root).Sei.Count);
+        var journal = Path.Combine(fixture.Root, ".seiko", "transaction.json");
+        Assert.False(File.Exists(journal));
+        Assert.False(Directory.Exists(Path.Combine(fixture.Root, ".seiko", "transaction")));
+
+        File.WriteAllBytes(artifact, original);
+        var sync = client.Sync(fixture.Root, fixture.StoreDirectory);
+        Assert.Equal(2, sync.SeiInstalled);
+
+        client.Remove(
+            fixture.Root,
+            "hello",
+            storeRoot: fixture.StoreDirectory,
+            purge: true
+        );
+
+        Assert.False(File.Exists(ConfigFile(fixture)));
+        Assert.False(File.Exists(DataFile(fixture)));
+        Assert.False(File.Exists(journal));
+    }
+
+    [Fact]
     public void Remove_PurgeWithoutFilesStillSucceeds()
     {
         using var fixture = new Fixture();

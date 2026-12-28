@@ -190,11 +190,10 @@ internal sealed class DeploymentTransaction
         PathSafety.EnsureNoLinks(_root, normalized);
         var trash = Resolve(Path.Combine(_backupDirectory, TrashName), normalized);
         Directory.CreateDirectory(Path.GetDirectoryName(trash)!);
-        var trashRelative = Path.Join(
-            Normalize(Path.GetRelativePath(_root, _backupDirectory)),
-            TrashName,
-            normalized
-        );
+        // The journal and ownership marker use the same slash-separated stored
+        // path shape as every other transaction entry. Path.Join would mix
+        // separators on Windows and make the marker lookup miss on recovery.
+        var trashRelative = TrashPrefix(_backupDirectory, _root) + normalized;
         WriteCreatedMarker(_ownershipDirectory, "trash", trashRelative, null);
         _journal.TrashPaths ??= [];
         _journal.TrashPaths.Add(trashRelative);
@@ -511,7 +510,9 @@ internal sealed class DeploymentTransaction
 
     private static string TrashPrefix(string backupFull, string rootFull)
     {
-        var relative = Path.GetRelativePath(rootFull, backupFull).Replace('\\', '/');
+        var relative = Path
+            .GetRelativePath(Path.GetFullPath(rootFull), Path.GetFullPath(backupFull))
+            .Replace('\\', '/');
         return relative + "/" + TrashName + "/";
     }
 
