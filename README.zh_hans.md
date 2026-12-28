@@ -8,19 +8,33 @@ Seiko 是星光旗下的通用包管理器：任何项目都可以用它分发 s
 
 ## 安装
 
-Linux 和 macOS：
+Linux 和 macOS（`install.sh`）：
 
 ```bash
 curl -fsSL https://github.com/Hosihikari/Seiko/releases/latest/download/install.sh | sh
 ```
 
-Windows PowerShell：
+`install.sh` 的选项写在 `sh -s --` 之后，例如：
+
+```bash
+curl -fsSL https://github.com/Hosihikari/Seiko/releases/latest/download/install.sh \
+  | sh -s -- --version vX.Y.Z --dir /path/to/bin --modify-path --dry-run
+```
+
+Windows PowerShell（`install.ps1`）：
 
 ```powershell
 irm https://github.com/Hosihikari/Seiko/releases/latest/download/install.ps1 | iex
 ```
 
-安装器选择最新稳定版，用 `SHA256SUMS` 校验，把 `sk` 与 `seiko-mcp` 装到 `~/.local/bin`（Unix）或 `%LOCALAPPDATA%\Seiko\bin`（Windows）。默认不改 `PATH`；传 `--modify-path`（PowerShell 为 `-ModifyPath`）才会追加。`--version vX.Y.Z` 钉版本，`--dir <path>` 换目录，`--dry-run` 只打印计划。
+`install.ps1` 使用 PowerShell 参数：`-Version vX.Y.Z`、`-Dir <path>`、`-ModifyPath` 与 `-DryRun`。需要传参时，把脚本作为 script block 调用：
+
+```powershell
+$installer = irm https://github.com/Hosihikari/Seiko/releases/latest/download/install.ps1
+& ([scriptblock]::Create($installer)) -Version vX.Y.Z -Dir C:\Tools\Seiko\bin -ModifyPath -DryRun
+```
+
+安装器选择最新稳定版，用 `SHA256SUMS` 校验，把 `sk` 与 `seiko-mcp` 装到 `~/.local/bin`（Unix）或 `%LOCALAPPDATA%\Seiko\bin`（Windows）。默认不改 `PATH`；Unix 传 `--modify-path`、PowerShell 传 `-ModifyPath` 才会追加。`--version <tag>` / `-Version <tag>` 钉版本，`--dir <path>` / `-Dir <path>` 换目录，`--dry-run` / `-DryRun` 只解析并打印版本、目标路径与校验和，不下载归档也不安装。两个脚本还支持 `--base-url <url>` / `-BaseUrl <url>`（高级用法，必须同时指定版本）。
 
 支持的目标：`win-x64`、`win-arm64`、`win-x86`、`linux-x64`、`linux-arm64`、`linux-arm`、`linux-musl-x64`、`linux-musl-arm64`、`osx-x64`、`osx-arm64`。其中 `win-x86`、`linux-arm` 与 `osx-x64` 为尽力构建目标：对应构建失败时，发布可能不包含该 RID 的资产。glibc 版本要求 Ubuntu 22.04 及以上；musl 版本提供 x64 与 arm64。二进制未做代码签名，浏览器手动下载可能触发 Gatekeeper 或 SmartScreen 警告；安装脚本直接使用 Release 资产。
 
