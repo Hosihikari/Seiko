@@ -1580,9 +1580,13 @@ public sealed class SeikoClient
     // A replay must read the locked bytes, not whatever the file holds now, so
     // the path and digest come from the lock and a missing file falls back to
     // the snapshot with that digest. Frozen and rollback both go through here
-    // (ADR-0044).
-    internal static void BindLockedOrigins(IReadOnlyList<ISeiSource> sources, SeikoLock lockFile) =>
-        LockReplay.Bind(sources, lockFile);
+    // (ADR-0044); only rollback opts into snapshot-on-mismatch because it
+    // restores an authorized old generation whose path may now be newer.
+    internal static void BindLockedOrigins(
+        IReadOnlyList<ISeiSource> sources,
+        SeikoLock lockFile,
+        bool snapshotOnMismatch = false
+    ) => LockReplay.Bind(sources, lockFile, snapshotOnMismatch);
 
     // Records the bytes a run actually resolved, so a later replay or rollback
     // still has them after the original is deleted or rebuilt. Only origin
@@ -3096,7 +3100,7 @@ public sealed class SeikoClient
                 .Sei.Where(item => item.Direct)
                 .Select(item => new SeiSpec { Name = item.Name, Version = $"[{item.Version}]" })
                 .ToList();
-            BindLockedOrigins(sources, snapshotLock);
+            BindLockedOrigins(sources, snapshotLock, snapshotOnMismatch: true);
             var resolved = LockReplay.Resolve(sources, snapshotLock, specs);
             if (offline)
             {
