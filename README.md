@@ -8,19 +8,33 @@ Seiko is a general-purpose package manager under Hosihikari: any project can use
 
 ## Install
 
-Linux and macOS:
+Linux and macOS (`install.sh`):
 
 ```bash
 curl -fsSL https://github.com/Hosihikari/Seiko/releases/latest/download/install.sh | sh
 ```
 
-Windows PowerShell:
+Pass `install.sh` options after `sh -s --`, for example:
+
+```bash
+curl -fsSL https://github.com/Hosihikari/Seiko/releases/latest/download/install.sh \
+  | sh -s -- --version vX.Y.Z --dir /path/to/bin --modify-path --dry-run
+```
+
+Windows PowerShell (`install.ps1`):
 
 ```powershell
 irm https://github.com/Hosihikari/Seiko/releases/latest/download/install.ps1 | iex
 ```
 
-The installer selects the latest stable release, verifies it against `SHA256SUMS`, and installs `sk` and `seiko-mcp` to `~/.local/bin` on Unix or `%LOCALAPPDATA%\Seiko\bin` on Windows. It does not modify `PATH` unless `--modify-path` (or `-ModifyPath`) is passed. Use `--version vX.Y.Z` to pin a release, `--dir <path>` for another directory, and `--dry-run` to inspect the plan.
+`install.ps1` uses PowerShell parameters: `-Version vX.Y.Z`, `-Dir <path>`, `-ModifyPath`, and `-DryRun`. To pass them, invoke the script as a script block:
+
+```powershell
+$installer = irm https://github.com/Hosihikari/Seiko/releases/latest/download/install.ps1
+& ([scriptblock]::Create($installer)) -Version vX.Y.Z -Dir C:\Tools\Seiko\bin -ModifyPath -DryRun
+```
+
+The installer selects the latest stable release, verifies it against `SHA256SUMS`, and installs `sk` and `seiko-mcp` to `~/.local/bin` on Unix or `%LOCALAPPDATA%\Seiko\bin` on Windows. It does not modify `PATH` unless `--modify-path` (Unix) or `-ModifyPath` (PowerShell) is passed. `--version <tag>` / `-Version <tag>` pins a release, `--dir <path>` / `-Dir <path>` chooses another directory, and `--dry-run` / `-DryRun` prints the resolved release, target paths, and checksum without downloading the archive or installing. Both scripts also accept `--base-url <url>` / `-BaseUrl <url>` (advanced; requires a pinned version).
 
 Supported targets are `win-x64`, `win-arm64`, `win-x86`, `linux-x64`, `linux-arm64`, `linux-arm`, `linux-musl-x64`, `linux-musl-arm64`, `osx-x64`, and `osx-arm64`. The `win-x86`, `linux-arm`, and `osx-x64` builds are best-effort: a release may omit them if those build jobs fail. The glibc builds require Ubuntu 22.04 or newer; musl builds are published for x64 and arm64. The binaries are not code-signed, so a browser download may trigger Gatekeeper or SmartScreen warnings; the installer uses the release assets directly.
 
