@@ -1006,7 +1006,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
 
     // Existing offline replay could proceed from a known lock without a
     // cached root. Keep that fallback for the primary location; a cached root
-    // with an unsupported schema is still an explicit source error.
+    // with a missing or unsupported schema is still an explicit source error.
     private IndexRoot ReadOfflineFallbackRoot(Uri uri)
     {
         if (_metadataRoot is null)
@@ -1025,7 +1025,11 @@ public sealed class HttpSource : ISeiSource, IDisposable
             return cached;
         }
 
-        if (failure == IndexParseFailure.UnsupportedSchemaVersion)
+        if (
+            failure
+            is IndexParseFailure.MissingSchemaVersion
+                or IndexParseFailure.UnsupportedSchemaVersion
+        )
         {
             throw new SeikoException($"source '{Id}': {problem}", "source");
         }
@@ -1086,11 +1090,10 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 return null;
             }
 
-            var catalog = JsonSerializer.Deserialize(
-                ReadAllBytesAsync(response, CancellationToken.None).GetAwaiter().GetResult(),
-                SeikoJsonContext.Default.SeiCatalog
+            var catalog = CatalogFile.TryParse(
+                ReadAllBytesAsync(response, CancellationToken.None).GetAwaiter().GetResult()
             );
-            if (!CatalogFile.IsValid(catalog))
+            if (catalog is null)
             {
                 return null;
             }

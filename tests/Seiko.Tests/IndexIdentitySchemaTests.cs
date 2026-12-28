@@ -7,19 +7,43 @@ namespace Seiko.Tests;
 
 public sealed class IndexIdentitySchemaTests
 {
-    private static Fixture DemoFixture()
-    {
-        var fixture = new Fixture();
+    private static void AddPackage(Fixture fixture, string name) =>
         fixture.AddSei(
-            "demo",
+            name,
             new VersionFixture
             {
                 Version = "1.0.0",
-                Artifacts = [new ArtifactFixture { Files = { ["demo.txt"] = "demo" } }],
+                Artifacts = [new ArtifactFixture { Files = { [name + ".txt"] = name } }],
             }
         );
+
+    private static Fixture DemoFixture()
+    {
+        var fixture = new Fixture();
+        AddPackage(fixture, "demo");
         fixture.WriteConfig("win-x64", new SpecFixture("demo", "[1.0.0]"));
         return fixture;
+    }
+
+    private static Fixture MixedSchemaFixture()
+    {
+        var fixture = new Fixture();
+        foreach (var name in new[] { "demo", "noschema", "future" })
+        {
+            AddPackage(fixture, name);
+        }
+
+        fixture.WriteConfig("win-x64");
+        RemoveSchemaVersion(Path.Combine(fixture.SourceDirectory, "sei", "noschema.json"));
+        SetSchemaVersion(Path.Combine(fixture.SourceDirectory, "sei", "future.json"), 99);
+        return fixture;
+    }
+
+    private static void SetSchemaVersion(string path, int version)
+    {
+        var node = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        node["schemaVersion"] = version;
+        File.WriteAllText(path, node.ToJsonString());
     }
 
     private static void WriteRootWithoutSchemaVersion(Fixture fixture) =>
@@ -362,5 +386,234 @@ public sealed class IndexIdentitySchemaTests
         Assert.Equal("source", error.Code);
         Assert.Contains("invalid sei index for demo", error.Message);
         Assert.Contains("schemaVersion", error.Message);
+    }
+
+    [Fact]
+    public void CatalogFile_Load_SkipsSeiWithoutCurrentSchemaVersion()
+    {
+        using var fixture = MixedSchemaFixture();
+
+        var loaded = CatalogFile.Load(fixture.SourceDirectory).ToList();
+
+        Assert.Equal(["demo"], loaded.Select(sei => sei.Name).ToList());
+    }
+
+    [Fact]
+    public void CatalogFile_Load_SkipsSeiWhoseDeclaredNameDoesNotMatchFileName()
+    {
+        using var fixture = DemoFixture();
+        var original = Path.Combine(fixture.SourceDirectory, "sei", "demo.json");
+        File.Copy(
+            original,
+            Path.Combine(fixture.SourceDirectory, "sei", "alias.json")
+        );
+        var bad = JsonNode.Parse(File.ReadAllText(original))!.AsObject();
+        bad["name"] = "../bad";
+        File.WriteAllText(
+            Path.Combine(fixture.SourceDirectory, "sei", "bad.json"),
+            bad.ToJsonString()
+        );
+
+        var loaded = CatalogFile.Load(fixture.SourceDirectory).ToList();
+
+        var sei = Assert.Single(loaded);
+        Assert.Equal("demo", sei.Name);
+    }
+
+    [Fact]
+    public void Cli_IndexCatalog_ExcludesSeiWithoutCurrentSchemaVersion()
+    {
+        using var fixture = MixedSchemaFixture();
+
+        var (stdout, stderr, exitCode) = Cli.Run([
+            "index",
+            "catalog",
+            fixture.SourceDirectory,
+            "--json",
+            "--quiet",
+        ]);
+
+        Assert.True(exitCode == 0, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
+        Assert.True(string.IsNullOrEmpty(stderr), $"stderr:\n{stderr}");
+        var data = JsonNode.Parse(stdout)!["data"]!.AsObject();
+        Assert.Equal(1, data["sei"]!.GetValue<int>());
+        Assert.True(data["wrote"]!.GetValue<bool>());
+        AssertCatalogOnlyContainsDemo(fixture);
+
+        var (checkOut, checkErr, checkCode) = Cli.Run([
+            "index",
+            "catalog",
+            fixture.SourceDirectory,
+            "--check",
+            "--json",
+            "--quiet",
+        ]);
+
+        Assert.True(checkCode == 0, $"exit {checkCode}\nstderr:\n{checkErr}\nstdout:\n{checkOut}");
+        Assert.True(string.IsNullOrEmpty(checkErr), $"stderr:\n{checkErr}");
+        var checkData = JsonNode.Parse(checkOut)!["data"]!.AsObject();
+        Assert.False(checkData["stale"]!.GetValue<bool>());
+        Assert.False(checkData["wrote"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void Mcp_IndexCatalog_ExcludesSeiWithoutCurrentSchemaVersion()
+    {
+        using var fixture = MixedSchemaFixture();
+        var mcp = new SeikoMcpServer(
+            fixture.SourceDirectory,
+            allowMutations: true,
+            allowedRoots: [fixture.SourceDirectory]
+        );
+
+        var result = CallTool(
+            mcp,
+            "index_catalog",
+            new JsonObject { ["path"] = fixture.SourceDirectory }
+        );
+
+        Assert.False(result["isError"]!.GetValue<bool>());
+        var data = JsonNode.Parse(ToolText(result))!.AsObject();
+        Assert.Equal(1, data["sei"]!.GetValue<int>());
+        Assert.True(data["wrote"]!.GetValue<bool>());
+        AssertCatalogOnlyContainsDemo(fixture);
+
+        var checkResult = CallTool(
+            mcp,
+            "index_catalog",
+            new JsonObject { ["path"] = fixture.SourceDirectory, ["check"] = true }
+        );
+
+        Assert.False(checkResult["isError"]!.GetValue<bool>());
+        var checkData = JsonNode.Parse(ToolText(checkResult))!.AsObject();
+        Assert.False(checkData["stale"]!.GetValue<bool>());
+        Assert.False(checkData["wrote"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void IndexVerifier_CatalogConsistencyExcludesSeiWithoutCurrentSchemaVersion()
+    {
+        using var fixture = MixedSchemaFixture();
+
+        var result = IndexVerifier.Verify(fixture.SourceDirectory);
+
+        Assert.Equal(2, result.Findings.Count(finding => finding.Code == "sei-schema"));
+        Assert.Contains(result.Findings, finding => finding.Code == "catalog-stale");
+
+        CatalogFile.Write(
+            Path.Combine(fixture.SourceDirectory, CatalogFile.FileName),
+            CatalogFile.Build(CatalogFile.Load(fixture.SourceDirectory))
+        );
+        var regenerated = IndexVerifier.Verify(fixture.SourceDirectory);
+
+        Assert.DoesNotContain(regenerated.Findings, finding => finding.Code == "catalog-stale");
+        Assert.Equal(2, regenerated.Findings.Count(finding => finding.Code == "sei-schema"));
+    }
+
+    [Fact]
+    public void CatalogFile_TryRead_RequiresExplicitCurrentSchemaVersion()
+    {
+        using var fixture = DemoFixture();
+        var path = Path.Combine(fixture.SourceDirectory, CatalogFile.FileName);
+        var node = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+
+        node.Remove("schemaVersion");
+        File.WriteAllText(path, node.ToJsonString());
+        Assert.Null(CatalogFile.TryRead(path));
+
+        node["schemaVersion"] = 99;
+        File.WriteAllText(path, node.ToJsonString());
+        Assert.Null(CatalogFile.TryRead(path));
+
+        node["schemaVersion"] = SeiCatalog.CurrentSchemaVersion;
+        File.WriteAllText(path, node.ToJsonString());
+        Assert.NotNull(CatalogFile.TryRead(path));
+    }
+
+    [Fact]
+    public void Search_LocalCatalogWithoutSchemaVersionFallsBackToPerName()
+    {
+        using var fixture = DemoFixture();
+        WriteCatalogWithoutSchemaVersion(fixture.SourceDirectory);
+        var client = new SeikoClient();
+
+        Assert.Empty(
+            client.Search(
+                fixture.Root,
+                "catalog-only-description",
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+        Assert.Single(
+            client.Search(fixture.Root, "demo", storeRoot: fixture.StoreDirectory)
+        );
+    }
+
+    [Fact]
+    public void Search_HttpCatalogWithoutSchemaVersionFallsBackToPerName()
+    {
+        using var fixture = new Fixture();
+        AddPackage(fixture, "demo");
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.WriteHttpConfig(server.BaseUrl, "win-x64");
+        WriteCatalogWithoutSchemaVersion(fixture.SourceDirectory);
+        var client = new SeikoClient();
+
+        Assert.Empty(
+            client.Search(
+                fixture.Root,
+                "catalog-only-description",
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+        Assert.Contains(server.Requests, request => request.Path == "/sei/demo.json");
+        Assert.Single(
+            client.Search(fixture.Root, "demo", storeRoot: fixture.StoreDirectory)
+        );
+    }
+
+    [Fact]
+    public void HttpSource_OfflineCachedRootWithoutSchemaVersionIsRejected()
+    {
+        using var fixture = new Fixture();
+        var index = new Uri("https://example.invalid/index.json");
+        var cachePath = MetadataCache.PathFor(fixture.StoreDirectory, index.AbsoluteUri);
+        Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
+        File.WriteAllText(cachePath, """{"sei":["demo"]}""");
+
+        using var session = new DownloadSession(1, CancellationToken.None);
+        var error = Assert.Throws<SeikoException>(() =>
+            new HttpSource(
+                new SourceConfig { Id = "demo", Index = index.AbsoluteUri },
+                proxy: null,
+                session,
+                metadataRoot: fixture.StoreDirectory,
+                offline: true
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("index has no integer schemaVersion", error.Message);
+    }
+
+    private static void AssertCatalogOnlyContainsDemo(Fixture fixture)
+    {
+        var node = JsonNode.Parse(
+            File.ReadAllText(Path.Combine(fixture.SourceDirectory, CatalogFile.FileName))
+        )!.AsObject();
+        Assert.Equal(SeiCatalog.CurrentSchemaVersion, node["schemaVersion"]!.GetValue<int>());
+        var names = node["sei"]!.AsArray()
+            .Select(entry => entry!["name"]!.GetValue<string>())
+            .ToList();
+        Assert.Equal(["demo"], names);
+    }
+
+    private static void WriteCatalogWithoutSchemaVersion(string directory)
+    {
+        var path = Path.Combine(directory, CatalogFile.FileName);
+        var node = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        node["sei"]!.AsArray()[0]!["description"] = "catalog-only-description";
+        node.Remove("schemaVersion");
+        File.WriteAllText(path, node.ToJsonString());
     }
 }

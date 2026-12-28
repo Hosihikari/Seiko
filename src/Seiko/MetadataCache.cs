@@ -69,27 +69,6 @@ internal static class MetadataCache
         }
     }
 
-    public static T? TryRead<T>(
-        string path,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info
-    )
-        where T : class
-    {
-        if (!File.Exists(path))
-        {
-            return null;
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize(File.ReadAllBytes(path), info);
-        }
-        catch (Exception ex) when (ex is IOException or JsonException)
-        {
-            return null;
-        }
-    }
-
     public static IndexRoot? TryReadRoot(string path)
     {
         if (!File.Exists(path))

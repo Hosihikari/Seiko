@@ -13,11 +13,11 @@ internal enum IndexParseFailure
     InvalidDocument,
 }
 
-// Every reader of index.json and sei/<name>.json parses the document with the
-// same rule: schemaVersion must be an explicit integer equal to the current
-// schema. Checking the JSON before deserialization matters because the models
-// default schemaVersion to the current version for programmatic construction;
-// a missing field would otherwise pass as valid.
+// Every reader of index.json, sei/<name>.json, and catalog.json parses the
+// document with the same rule: schemaVersion must be an explicit integer equal
+// to the current schema. Checking the JSON before deserialization matters
+// because the models default schemaVersion to the current version for
+// programmatic construction; a missing field would otherwise pass as valid.
 internal static class IndexDocument
 {
     public static bool TryParseRoot(byte[] bytes, out IndexRoot? index, out string? problem) =>
@@ -58,6 +58,22 @@ internal static class IndexDocument
             out index,
             out problem,
             out failure
+        );
+
+    public static bool TryParseCatalog(
+        byte[] bytes,
+        out SeiCatalog? catalog,
+        out string? problem
+    ) =>
+        TryParse(
+            bytes,
+            "catalog",
+            "catalog",
+            SeiCatalog.CurrentSchemaVersion,
+            SeikoJsonContext.Default.SeiCatalog,
+            out catalog,
+            out problem,
+            out _
         );
 
     private static bool TryParse<T>(
