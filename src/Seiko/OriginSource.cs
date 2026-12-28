@@ -18,6 +18,8 @@ internal sealed class OriginSource : ISeiSource
     // re-choosing from the current declaration.
     private readonly Dictionary<string, LockedOrigin> _locked = new(StringComparer.Ordinal);
     private readonly string _rid;
+    private SeikoLock? _rootLock;
+    private bool _rootLockLoaded;
 
     public OriginSource(
         IEnumerable<OriginSpec> specs,
@@ -130,42 +132,62 @@ internal sealed class OriginSource : ISeiSource
         return Task.CompletedTask;
     }
 
-    private string? SnapshotFor(string name, string sha256)
+    private string? SnapshotFor(string name, string sha256, string? storedPath = null)
     {
         if (StoreRoot is null)
         {
             return null;
         }
 
-        // A replay names the bytes; only a live resolution may fall back to
-        // whatever snapshot happens to exist.
+        // A replay names the bytes. A live resolution may fall back to the
+        // digest this root locked for the same declared path: another root
+        // sharing the store must not supply this root's missing input.
         if (_preferred.TryGetValue(name, out var preferred))
         {
-            var exact = OriginSnapshot.SnapshotPath(StoreRoot, name, preferred);
-            return File.Exists(exact) ? exact : null;
+            return ExistingSnapshot(name, preferred);
         }
 
         if (sha256.Length > 0)
         {
-            var current = OriginSnapshot.SnapshotPath(StoreRoot, name, sha256);
-            if (File.Exists(current))
-            {
-                return current;
-            }
+            return ExistingSnapshot(name, sha256);
         }
 
-        // `hello-*.sei` also matches `hello-tools-<sha>.sei`, so the name is
-        // checked exactly (digest is last; a name may contain '-').
-        var directory = OriginSnapshot.Folder(StoreRoot);
-        return Directory.Exists(directory)
-            ? Directory
-                .EnumerateFiles(directory, "*.sei")
-                .Where(candidate =>
-                    string.Equals(OriginSnapshot.NameOf(candidate), name, StringComparison.Ordinal)
-                )
-                .OrderByDescending(File.GetLastWriteTimeUtc)
-                .FirstOrDefault()
-            : null;
+        // A live resolution accepts only a binding this root can verify: the
+        // lock entry for the same declared path carries the expected digest.
+        // A same-name snapshot in the shared store alone does not say whose
+        // declaration it came from, so falling back by uniqueness is a guess.
+        if (storedPath is not null)
+        {
+            var expected = ExpectedSnapshotDigest(name, storedPath);
+            return expected is null ? null : ExistingSnapshot(name, expected);
+        }
+
+        return null;
+    }
+
+    private string? ExistingSnapshot(string name, string digest)
+    {
+        var exact = OriginSnapshot.SnapshotPath(StoreRoot!, name, digest);
+        return File.Exists(exact) ? exact : null;
+    }
+
+    private string? ExpectedSnapshotDigest(string name, string storedPath)
+    {
+        if (!_rootLockLoaded)
+        {
+            _rootLock = LockFile.Read(Path.Combine(Root, "seiko.lock.json"));
+            _rootLockLoaded = true;
+        }
+
+        var locked = _rootLock?.Sei.FirstOrDefault(entry =>
+            string.Equals(entry.Source, OriginPaths.SourceId, StringComparison.Ordinal)
+            && string.Equals(entry.Name, name, StringComparison.Ordinal)
+            && entry.OriginPath is not null
+            && OriginPaths.SameFile(entry.OriginPath, storedPath, Root)
+        );
+        return locked is null || string.IsNullOrWhiteSpace(locked.Artifact.Sha256)
+            ? null
+            : Hashing.NormalizeSha256(locked.Artifact.Sha256);
     }
 
     private SeiIndex Build(OriginSpec spec)
@@ -352,17 +374,20 @@ internal sealed class OriginSource : ISeiSource
             // fall back before the download stage.
             if (!File.Exists(path))
             {
-                path = SnapshotFor(spec.Name, string.Empty) ?? path;
+                path = SnapshotFor(spec.Name, string.Empty, stored) ?? path;
             }
 
             if (!File.Exists(path))
             {
+                var expected = ExpectedSnapshotDigest(spec.Name, stored);
                 throw new SeikoException(
                     $"{spec.Name}: the origin file is gone and no snapshot matches"
                         + (
                             _preferred.TryGetValue(spec.Name, out var wanted)
                                 ? $"; {wanted} has no snapshot"
-                                : "; add it again"
+                                : expected is not null
+                                    ? $"; {expected} has no snapshot"
+                                    : "; add it again"
                         ),
                     "checksum"
                 );
