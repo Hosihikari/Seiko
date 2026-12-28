@@ -156,9 +156,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
                 return null;
             }
 
-            var stored = cachePath is null
-                ? null
-                : MetadataCache.TryRead(cachePath, SeikoJsonContext.Default.SeiIndex);
+            var stored = ReadCachedSei(cachePath, name);
             if (stored is null)
             {
                 if (OfflineProbe)
@@ -221,28 +219,15 @@ public sealed class HttpSource : ISeiSource, IDisposable
 
             var bytes = await ReadAllBytesAsync(response, _session.CancellationToken)
                 .ConfigureAwait(false);
-            SeiIndex? sei;
-            try
+            if (!IndexDocument.TryParseSei(bytes, out var sei, out var problem))
             {
-                sei = JsonSerializer.Deserialize(bytes, SeikoJsonContext.Default.SeiIndex);
-            }
-            catch (JsonException ex)
-            {
-                // Normalized at the response boundary, so callers only ever
-                // see SeikoException and the source and name stay in the text.
                 throw new SeikoException(
-                    $"source '{Id}': invalid sei index for {name} ({ex.Message})",
-                    "source",
-                    ex
+                    $"source '{Id}': invalid sei index for {name}: {problem}",
+                    "source"
                 );
             }
 
-            if (sei is null)
-            {
-                throw new SeikoException($"source '{Id}': invalid sei index for {name}", "source");
-            }
-
-            ValidateSei(sei, name);
+            ValidateSei(sei!, name);
             if (cachePath is not null)
             {
                 try
@@ -265,14 +250,59 @@ public sealed class HttpSource : ISeiSource, IDisposable
         }
     }
 
-    private void ValidateSei(SeiIndex sei, string name)
+    private SeiIndex? ReadCachedSei(string? cachePath, string name)
     {
+        if (cachePath is null || !File.Exists(cachePath))
+        {
+            return null;
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = File.ReadAllBytes(cachePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+
         if (
-            sei.SchemaVersion != SeiIndex.CurrentSchemaVersion
-            || !string.Equals(sei.Name, name, StringComparison.Ordinal)
+            IndexDocument.TryParseSei(
+                bytes,
+                out var stored,
+                out var problem,
+                out var failure
+            )
         )
         {
-            throw new SeikoException($"source '{Id}': invalid sei index for {name}", "source");
+            return stored;
+        }
+
+        if (
+            failure
+            is IndexParseFailure.MissingSchemaVersion
+                or IndexParseFailure.UnsupportedSchemaVersion
+        )
+        {
+            throw new SeikoException(
+                $"source '{Id}': invalid sei index for {name}: {problem}",
+                "source"
+            );
+        }
+
+        // Unparseable cache content keeps the historical "not cached" answer.
+        return null;
+    }
+
+    private void ValidateSei(SeiIndex sei, string name)
+    {
+        if (!string.Equals(sei.Name, name, StringComparison.Ordinal))
+        {
+            throw new SeikoException(
+                $"source '{Id}': invalid sei index for {name}: sei file declares name '{sei.Name}'",
+                "source"
+            );
         }
 
         // The overlay is merged once on read; the cached copy keeps the raw
@@ -995,7 +1025,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
             return cached;
         }
 
-        if (failure == SourceUrls.RootParseFailure.UnsupportedSchemaVersion)
+        if (failure == IndexParseFailure.UnsupportedSchemaVersion)
         {
             throw new SeikoException($"source '{Id}': {problem}", "source");
         }

@@ -7,16 +7,6 @@ namespace Seiko;
 // path rules.
 internal static class SourceUrls
 {
-    internal enum RootParseFailure
-    {
-        None,
-        InvalidJson,
-        NotObject,
-        MissingSchemaVersion,
-        UnsupportedSchemaVersion,
-        InvalidIndex,
-    }
-
     public static bool IsHttp(string value) =>
         value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
         || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
@@ -156,11 +146,11 @@ internal static class SourceUrls
         string? metadataRoot,
         Uri indexUri,
         out string? problem,
-        out RootParseFailure failure
+        out IndexParseFailure failure
     )
     {
         problem = null;
-        failure = RootParseFailure.None;
+        failure = IndexParseFailure.None;
         if (string.IsNullOrEmpty(metadataRoot))
         {
             return null;
@@ -174,7 +164,12 @@ internal static class SourceUrls
 
         try
         {
-            return TryParseRoot(File.ReadAllBytes(path), out var index, out problem, out failure)
+            return IndexDocument.TryParseRoot(
+                File.ReadAllBytes(path),
+                out var index,
+                out problem,
+                out failure
+            )
                 ? index
                 : null;
         }
@@ -184,67 +179,15 @@ internal static class SourceUrls
         }
     }
 
-    // A valid root is a JSON object with a supported integer schemaVersion.
-    // Checking the document first keeps `{}` or an arbitrary object from
-    // passing only because IndexRoot's schema property has a default.
     public static bool TryParseRoot(byte[] bytes, out IndexRoot? index, out string? problem) =>
-        TryParseRoot(bytes, out index, out problem, out _);
+        IndexDocument.TryParseRoot(bytes, out index, out problem);
 
     public static bool TryParseRoot(
         byte[] bytes,
         out IndexRoot? index,
         out string? problem,
-        out RootParseFailure failure
-    )
-    {
-        index = null;
-        problem = null;
-        failure = RootParseFailure.None;
-        try
-        {
-            using var document = JsonDocument.Parse(bytes);
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                problem = "index is not a JSON object";
-                failure = RootParseFailure.NotObject;
-                return false;
-            }
-
-            if (
-                !document.RootElement.TryGetProperty("schemaVersion", out var schemaElement)
-                || schemaElement.ValueKind != JsonValueKind.Number
-                || !schemaElement.TryGetInt32(out var schema)
-            )
-            {
-                problem = "index has no integer schemaVersion";
-                failure = RootParseFailure.MissingSchemaVersion;
-                return false;
-            }
-
-            if (schema != IndexRoot.CurrentSchemaVersion)
-            {
-                problem = $"unsupported index schemaVersion {schema}";
-                failure = RootParseFailure.UnsupportedSchemaVersion;
-                return false;
-            }
-
-            index = JsonSerializer.Deserialize(bytes, SeikoJsonContext.Default.IndexRoot);
-            if (index is null)
-            {
-                problem = "invalid index";
-                failure = RootParseFailure.InvalidIndex;
-                return false;
-            }
-
-            return true;
-        }
-        catch (JsonException ex)
-        {
-            problem = $"invalid JSON ({ex.Message})";
-            failure = RootParseFailure.InvalidJson;
-            return false;
-        }
-    }
+        out IndexParseFailure failure
+    ) => IndexDocument.TryParseRoot(bytes, out index, out problem, out failure);
 
     private static string RedactedAddress(string value) => Urls.RedactAddress(value);
 

@@ -89,4 +89,42 @@ internal static class MetadataCache
             return null;
         }
     }
+
+    public static IndexRoot? TryReadRoot(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            return IndexDocument.TryParseRoot(File.ReadAllBytes(path), out var index, out _)
+                ? index
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    public static SeiIndex? TryReadSei(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            return IndexDocument.TryParseSei(File.ReadAllBytes(path), out var index, out _)
+                ? index
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException)
+        {
+            return null;
+        }
+    }
 }
