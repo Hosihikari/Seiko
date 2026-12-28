@@ -55,33 +55,7 @@ internal static class Cli
         IDictionary<string, string>? environment = null
     )
     {
-        var path = Path();
-        var start = new ProcessStartInfo(path)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = System.Text.Encoding.UTF8,
-            StandardErrorEncoding = System.Text.Encoding.UTF8,
-        };
-        start.Environment["DOTNET_NOLOGO"] = "1";
-        // Human text is localised; tests that assert English substrings must
-        // not depend on the machine's UI language (ADR-0034). Locale tests
-        // override LANG through the environment argument below.
-        start.Environment["LANG"] = "en";
-        start.Environment.Remove("LC_ALL");
-        start.Environment.Remove("LC_MESSAGES");
-        foreach (var arg in args)
-        {
-            start.ArgumentList.Add(arg);
-        }
-
-        foreach (var (key, value) in environment ?? new Dictionary<string, string>())
-        {
-            start.Environment.Remove(key);
-            start.Environment[key] = value;
-        }
-
-        using var process = Process.Start(start)!;
+        using var process = Start(args, environment);
         // Drain both pipes concurrently: reading stdout to EOF first would
         // deadlock a process that fills stderr while stdout is still open.
         var stdoutTask = process.StandardOutput.ReadToEndAsync();
@@ -109,6 +83,39 @@ internal static class Cli
         var stdout = stdoutTask.GetAwaiter().GetResult();
         var stderr = stderrTask.GetAwaiter().GetResult();
         return (stdout, stderr, process.ExitCode);
+    }
+
+    public static Process Start(
+        IEnumerable<string> args,
+        IDictionary<string, string>? environment = null
+    )
+    {
+        var start = new ProcessStartInfo(Path())
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
+        };
+        start.Environment["DOTNET_NOLOGO"] = "1";
+        // Human text is localised; tests that assert English substrings must
+        // not depend on the machine's UI language (ADR-0034). Locale tests
+        // override LANG through the environment argument below.
+        start.Environment["LANG"] = "en";
+        start.Environment.Remove("LC_ALL");
+        start.Environment.Remove("LC_MESSAGES");
+        foreach (var arg in args)
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        foreach (var (key, value) in environment ?? new Dictionary<string, string>())
+        {
+            start.Environment.Remove(key);
+            start.Environment[key] = value;
+        }
+
+        return Process.Start(start)!;
     }
 
     private const int TimeoutMilliseconds = 120_000;
