@@ -3017,6 +3017,11 @@ public sealed class SeikoClient
                 .ToList();
             BindLockedOrigins(sources, snapshotLock);
             var resolved = LockReplay.Resolve(sources, snapshotLock, specs);
+            if (offline)
+            {
+                OfflineMetadata.EnsureArtifacts(store, resolved);
+            }
+
             sei = resolved
                 .Select(item =>
                 {
@@ -3054,10 +3059,13 @@ public sealed class SeikoClient
         };
     }
 
+    // A preview only reads local state and the store, so it is already
+    // offline; the flag is accepted so callers pass the same mode as Rollback.
     public RollbackPreview PreviewRollback(
         string root,
         int? toGeneration = null,
-        string? storeRoot = null
+        string? storeRoot = null,
+        bool offline = false
     )
     {
         root = Path.GetFullPath(root);

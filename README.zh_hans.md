@@ -77,7 +77,7 @@ sk list            # 查看锁
 
 | 命令 | 说明 |
 | --- | --- |
-| `sk index verify [path] [--check-artifacts] [--strict]` | 校验索引目录的 schema、名称、版本、构件 URL 与 SHA-256。`--check-artifacts` 还会下载构件并校验字节与根级 `sei.json`；`--strict` 把警告也视为失败。 |
+| `sk index verify [path] [--check-artifacts] [--strict]` | 校验索引目录的 schema、名称、版本、构件 URL 与 SHA-256。`--check-artifacts` 还会下载构件并校验字节与根级 `sei.json`；加 `--offline` 时仍校验本地构件，远端构件不联网而报为离线缺口；`--strict` 把警告也视为失败。 |
 | `sk cache status\|verify\|clean` | 查看存储、校验构件，或清理所有已注册安装根当前锁与保留的回滚代都未引用的构件。同步与回滚会重新下载摘要元数据或载荷缺失、损坏的构件。 |
 | `sk doctor [--clean]` | 检查锁、存储、部署状态与残留 `.part`，并把未完成事务报告为 error。`sk check` 是它的只读形式。 |
 | `sk completion bash\|zsh\|fish\|powershell` | 打印补全脚本，调用 `sk "[suggest]"`。 |

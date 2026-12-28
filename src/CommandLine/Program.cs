@@ -752,6 +752,7 @@ indexVerify.SetAction(parseResult =>
             parseResult.GetValue(indexVerifyArtifacts),
             parseResult.GetValue(indexVerifyStrict),
             parseResult.GetValue(indexVerifyProxy),
+            IsOffline(parseResult),
             IsJson(parseResult)
         )
     )
@@ -2065,7 +2066,7 @@ static int Rollback(
     if (dryRun)
     {
         // Preview never fetches; --offline is implied and accepted.
-        var preview = new SeikoClient().PreviewRollback(root, toGeneration, store);
+        var preview = new SeikoClient().PreviewRollback(root, toGeneration, store, offline);
         if (json)
         {
             WriteJson(
@@ -2166,11 +2167,18 @@ static int IndexVerifyCommand(
     bool checkArtifacts,
     bool strict,
     string? proxy,
+    bool offline,
     bool json
 )
 {
     var directory = Path.GetFullPath(pathOption ?? Directory.GetCurrentDirectory());
-    var result = IndexVerifier.VerifyPath(directory, checkArtifacts, proxy, Log.Debug);
+    var result = IndexVerifier.VerifyPath(
+        directory,
+        checkArtifacts,
+        proxy,
+        Log.Debug,
+        offline: offline
+    );
     var failed = result.Errors > 0 || (strict && result.Warnings > 0);
     if (json)
     {
