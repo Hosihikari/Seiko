@@ -77,7 +77,7 @@ sk list            # inspect the lock
 
 | Command | Description |
 | --- | --- |
-| `sk index verify [path] [--check-artifacts] [--strict]` | Validates an index directory: schema, names, versions, artifact URLs, and SHA-256. `--check-artifacts` also downloads artifact bytes and verifies the embedded `sei.json`; `--strict` also fails on warnings. |
+| `sk index verify [path] [--check-artifacts] [--strict]` | Validates an index directory: schema, names, versions, artifact URLs, and SHA-256. `--check-artifacts` also downloads artifact bytes and verifies the embedded `sei.json`; with `--offline` local artifacts are still verified and remote artifacts are reported as offline gaps without network access; `--strict` also fails on warnings. |
 | `sk cache status\|verify\|clean` | Inspects the store, verifies artifacts, or removes artifacts not referenced by any registered root's current lock or its retained rollback generations. Sync and rollback re-download artifacts whose digest metadata or payload is missing or corrupt. |
 | `sk doctor [--clean]` | Checks the lock, store, deployment, and residual partial downloads, and reports an unfinished transaction as an error; `sk check` is its read-only form. |
 | `sk completion bash\|zsh\|fish\|powershell` | Prints a completion script that calls `sk "[suggest]"`. |

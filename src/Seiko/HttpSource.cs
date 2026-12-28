@@ -291,6 +291,17 @@ public sealed class HttpSource : ISeiSource, IDisposable
         CancellationToken cancellationToken
     )
     {
+        if (_offline)
+        {
+            // Offline only constrains metadata selection at construction; a
+            // caller that reaches the download path without the stored
+            // artifact must fail closed instead of touching the network.
+            throw new SeikoException(
+                $"offline: artifact for {name} is not cached (source '{Id}')",
+                "source"
+            );
+        }
+
         var uri = ResolveArtifact(artifact);
         var statePath = Path.Combine(directory, "meta.json");
         var artifactPath = Path.Combine(directory, "artifact");

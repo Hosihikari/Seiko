@@ -31,13 +31,21 @@ public static class IndexVerifier
         bool checkArtifacts = false,
         string? proxy = null,
         Action<string>? log = null,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        bool offline = false
     )
     {
         var full = Path.GetFullPath(path);
         return File.Exists(full)
-            ? VerifyPackageFile(full, checkArtifacts, proxy, log, cancellationToken)
-            : Verify(full, checkArtifacts, proxy, log, cancellationToken);
+            ? VerifyPackageFile(full, checkArtifacts, proxy, log, offline, cancellationToken)
+            : Verify(
+                full,
+                checkArtifacts,
+                proxy,
+                log,
+                cancellationToken,
+                offline: offline
+            );
     }
 
     private static IndexVerifyResult VerifyPackageFile(
@@ -45,6 +53,7 @@ public static class IndexVerifier
         bool checkArtifacts,
         string? proxy,
         Action<string>? log,
+        bool offline,
         CancellationToken cancellationToken
     )
     {
@@ -114,7 +123,7 @@ public static class IndexVerifier
         var checkedCount = 0;
         if (checkArtifacts && context.Artifacts.Count > 0)
         {
-            checkedCount = CheckArtifacts(context, proxy, log, cancellationToken);
+            checkedCount = CheckArtifacts(context, proxy, log, offline, cancellationToken);
         }
 
         return context.ToResult(checkedCount);
@@ -126,7 +135,8 @@ public static class IndexVerifier
         string? proxy = null,
         Action<string>? log = null,
         CancellationToken cancellationToken = default,
-        bool checkCatalog = true
+        bool checkCatalog = true,
+        bool offline = false
     )
     {
         var root = Path.GetFullPath(directory);
@@ -221,7 +231,7 @@ public static class IndexVerifier
         var checkedCount = 0;
         if (checkArtifacts && context.Artifacts.Count > 0)
         {
-            checkedCount = CheckArtifacts(context, proxy, log, cancellationToken);
+            checkedCount = CheckArtifacts(context, proxy, log, offline, cancellationToken);
         }
 
         if (checkCatalog)
@@ -1028,6 +1038,7 @@ public static class IndexVerifier
         Context context,
         string? proxy,
         Action<string>? log,
+        bool offline,
         CancellationToken cancellationToken
     )
     {
@@ -1045,8 +1056,10 @@ public static class IndexVerifier
                     ? Urls.Redact(parsed)
                     : url;
                 log?.Invoke($"checking {reference.Sei} {reference.Version}: {safe}");
-                CheckArtifact(context, reference, client, temp, cancellationToken);
-                checkedCount++;
+                if (CheckArtifact(context, reference, client, temp, offline, cancellationToken))
+                {
+                    checkedCount++;
+                }
             }
 
             return checkedCount;
@@ -1057,11 +1070,12 @@ public static class IndexVerifier
         }
     }
 
-    private static void CheckArtifact(
+    private static bool CheckArtifact(
         Context context,
         ArtifactRef reference,
         HttpClient client,
         string tempDirectory,
+        bool offline,
         CancellationToken cancellationToken
     )
     {
@@ -1078,7 +1092,7 @@ public static class IndexVerifier
                         $"sei '{reference.Sei}' {reference.Version}: artifact not found: {local}",
                         reference.Path
                     );
-                    return;
+                    return true;
                 }
 
                 var localLength = new FileInfo(local).Length;
@@ -1089,11 +1103,23 @@ public static class IndexVerifier
                         $"sei '{reference.Sei}' {reference.Version}: expected {source.Size} bytes, got {localLength}",
                         reference.Path
                     );
-                    return;
+                    return true;
                 }
 
                 using var input = File.OpenRead(local);
                 CopyBounded(input, path, source.Size, cancellationToken);
+            }
+            else if (offline)
+            {
+                var safe = Uri.TryCreate(source.Url, UriKind.Absolute, out var parsed)
+                    ? Urls.Redact(parsed)
+                    : source.Url;
+                context.Error(
+                    "artifact-offline",
+                    $"sei '{reference.Sei}' {reference.Version}: offline, artifact is not cached: {safe}",
+                    reference.Path
+                );
+                return false;
             }
             else
             {
@@ -1108,7 +1134,7 @@ public static class IndexVerifier
                     $"sei '{reference.Sei}' {reference.Version}: expected {source.Size} bytes, got {length}",
                     reference.Path
                 );
-                return;
+                return true;
             }
 
             var actual = Hashing.Sha256File(path);
@@ -1119,10 +1145,11 @@ public static class IndexVerifier
                     $"sei '{reference.Sei}' {reference.Version}: expected SHA-256 {source.Sha256}, got {actual}",
                     reference.Path
                 );
-                return;
+                return true;
             }
 
             ValidateManifest(context, reference, path);
+            return true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1135,6 +1162,7 @@ public static class IndexVerifier
                 $"sei '{reference.Sei}' {reference.Version}: {ex.Message}",
                 reference.Path
             );
+            return true;
         }
         catch (Exception ex)
             when (ex
@@ -1149,6 +1177,7 @@ public static class IndexVerifier
                 $"sei '{reference.Sei}' {reference.Version}: {ex.Message}",
                 reference.Path
             );
+            return true;
         }
         finally
         {

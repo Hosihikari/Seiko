@@ -1126,7 +1126,8 @@ public sealed class SeikoMcpServer
         var result = IndexVerifier.VerifyPath(
             path ?? Directory.GetCurrentDirectory(),
             Bool(arguments, "checkArtifacts"),
-            OptionalString(arguments, "proxy")
+            OptionalString(arguments, "proxy"),
+            offline: Bool(arguments, "offline")
         );
         var findings = new JsonArray();
         foreach (var finding in result.Findings)
@@ -1205,18 +1206,23 @@ public sealed class SeikoMcpServer
         var root = Root(arguments, required: true);
         if (Bool(arguments, "dryRun"))
         {
-            var preview = _client.PreviewRollback(root, Int(arguments, "to"), StorePath(arguments));
+            var preview = _client.PreviewRollback(
+                root,
+                Int(arguments, "to"),
+                StorePath(arguments),
+                Bool(arguments, "offline")
+            );
             return new JsonObject
             {
                 ["from"] = preview.FromGeneration,
                 ["to"] = preview.ToGeneration,
-                ["config"] = new JsonArray(Strings(preview.ConfigChanges).ToArray()),
-                ["lock"] = new JsonArray(Strings(preview.LockChanges).ToArray()),
-                ["added"] = new JsonArray(Strings(preview.Added).ToArray()),
-                ["removed"] = new JsonArray(Strings(preview.Removed).ToArray()),
-                ["replaced"] = new JsonArray(Strings(preview.Replaced).ToArray()),
-                ["adopted"] = new JsonArray(Strings(preview.Adopted).ToArray()),
-                ["missingStore"] = new JsonArray(Strings(preview.MissingStore).ToArray()),
+                ["config"] = Strings(preview.ConfigChanges),
+                ["lock"] = Strings(preview.LockChanges),
+                ["added"] = Strings(preview.Added),
+                ["removed"] = Strings(preview.Removed),
+                ["replaced"] = Strings(preview.Replaced),
+                ["adopted"] = Strings(preview.Adopted),
+                ["missingStore"] = Strings(preview.MissingStore),
             }.ToJsonString();
         }
 
@@ -1866,6 +1872,7 @@ public sealed class SeikoMcpServer
                 ["checkArtifacts"] = new JsonObject { ["type"] = "boolean" },
                 ["strict"] = new JsonObject { ["type"] = "boolean" },
                 ["proxy"] = new JsonObject { ["type"] = "string" },
+                ["offline"] = new JsonObject { ["type"] = "boolean" },
             },
             ["required"] = new JsonArray(),
         };
