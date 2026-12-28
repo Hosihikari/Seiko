@@ -2774,14 +2774,18 @@ public sealed class SeikoClient
             if (Directory.Exists(snapshotDirectory))
             {
                 // A killed capture leaves a temp file behind; it is never
-                // referenced, so it always goes (ADR-0044).
-                foreach (
-                    var leftover in Directory.EnumerateFiles(
-                        snapshotDirectory,
-                        "*" + OriginSnapshot.TempSuffix + "*"
-                    )
-                )
+                // referenced, so a stale one always goes (ADR-0044). A formal
+                // snapshot whose name contains `.tmp-` is not a temp file.
+                foreach (var leftover in Directory.EnumerateFiles(snapshotDirectory))
                 {
+                    if (
+                        !OriginSnapshot.IsTempName(Path.GetFileName(leftover), out _)
+                        || OriginSnapshot.IsCaptureInProgress(leftover)
+                    )
+                    {
+                        continue;
+                    }
+
                     try
                     {
                         bytes += new FileInfo(leftover).Length;
