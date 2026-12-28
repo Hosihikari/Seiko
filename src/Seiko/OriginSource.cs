@@ -152,41 +152,23 @@ internal sealed class OriginSource : ISeiSource
             return ExistingSnapshot(name, sha256);
         }
 
+        // A live resolution accepts only a binding this root can verify: the
+        // lock entry for the same declared path carries the expected digest.
+        // A same-name snapshot in the shared store alone does not say whose
+        // declaration it came from, so falling back by uniqueness is a guess.
         if (storedPath is not null)
         {
             var expected = ExpectedSnapshotDigest(name, storedPath);
-            if (expected is not null)
-            {
-                return ExistingSnapshot(name, expected);
-            }
+            return expected is null ? null : ExistingSnapshot(name, expected);
         }
 
-        // Without a lock binding only a single snapshot for the name is
-        // unambiguous; choosing the newest among several is what let another
-        // root's same-name snapshot win.
-        var candidates = SnapshotCandidates(name);
-        return candidates.Count == 1 ? candidates[0] : null;
+        return null;
     }
 
     private string? ExistingSnapshot(string name, string digest)
     {
         var exact = OriginSnapshot.SnapshotPath(StoreRoot!, name, digest);
         return File.Exists(exact) ? exact : null;
-    }
-
-    private List<string> SnapshotCandidates(string name)
-    {
-        var directory = OriginSnapshot.Folder(StoreRoot!);
-        // `hello-*.sei` also matches `hello-tools-<sha>.sei`, so the name is
-        // checked exactly (digest is last; a name may contain '-').
-        return Directory.Exists(directory)
-            ? Directory
-                .EnumerateFiles(directory, "*.sei")
-                .Where(candidate =>
-                    string.Equals(OriginSnapshot.NameOf(candidate), name, StringComparison.Ordinal)
-                )
-                .ToList()
-            : [];
     }
 
     private string? ExpectedSnapshotDigest(string name, string storedPath)
