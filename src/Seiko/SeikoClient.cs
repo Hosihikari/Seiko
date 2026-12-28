@@ -4236,21 +4236,17 @@ public sealed class SeikoClient
                 group => group.Select(spec => spec.Version).ToList(),
                 StringComparer.Ordinal
             );
-        var dependencyRanges = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var locked in lockFile.Sei)
+        var relations = new List<(
+            LockedSei Owner,
+            SeiDependency Edge,
+            string Relation,
+            bool Exclusion
+        )>();
+        foreach (var owner in lockFile.Sei)
         {
-            // The resolver enforces version-level and artifact-level relations
-            // together, so the chosen artifact's dependencies constrain an
-            // upgrade exactly like the version-level ones (ADR-0027).
-            foreach (var dependency in locked.Dependencies.Concat(locked.Artifact.Dependencies))
+            foreach (var (edge, relation, exclusion) in LockedRelations(owner))
             {
-                if (!dependencyRanges.TryGetValue(dependency.Name, out var ranges))
-                {
-                    ranges = [];
-                    dependencyRanges[dependency.Name] = ranges;
-                }
-
-                ranges.Add(dependency.Version ?? "");
+                relations.Add((owner, edge, relation, exclusion));
             }
         }
         var result = new List<OutdatedSei>();
@@ -4272,22 +4268,46 @@ public sealed class SeikoClient
                 continue;
             }
 
-            var range = VersionRange.All;
-            var parsedRanges = new List<VersionRange>();
+            var targetRelations = relations
+                .Where(relation =>
+                    string.Equals(relation.Edge.Name, locked.Name, StringComparison.Ordinal)
+                )
+                .ToList();
+            var pendingRanges = new List<VersionRange>();
+            var positiveRanges = new List<VersionRange>();
+            var exclusions = new List<VersionRange>();
             if (rangeTexts.TryGetValue(locked.Name, out var texts))
             {
-                AddRanges(parsedRanges, texts, locked.Name);
+                AddRanges(pendingRanges, texts, locked.Name);
+                positiveRanges.AddRange(pendingRanges);
             }
 
-            if (dependencyRanges.TryGetValue(locked.Name, out var dependencyTexts))
+            foreach (var relation in targetRelations)
             {
-                AddRanges(parsedRanges, dependencyTexts, locked.Name);
+                if (relation.Exclusion)
+                {
+                    AddRanges(
+                        exclusions,
+                        [relation.Edge.Version],
+                        locked.Name,
+                        wildcardMatchesAll: true
+                    );
+                    continue;
+                }
+
+                var parsed = new List<VersionRange>();
+                AddRanges(parsed, [relation.Edge.Version], locked.Name);
+                positiveRanges.AddRange(parsed);
+                if (relation.Relation == "dependency")
+                {
+                    pendingRanges.AddRange(parsed);
+                }
             }
 
-            if (parsedRanges.Count > 0)
-            {
-                range = VersionRange.CommonSubSet(parsedRanges);
-            }
+            var range =
+                positiveRanges.Count > 0
+                    ? VersionRange.CommonSubSet(positiveRanges)
+                    : VersionRange.All;
 
             NuGetVersion? latest = null;
             NuGetVersion? latestInRange = null;
@@ -4296,11 +4316,13 @@ public sealed class SeikoClient
                 : lockFile.Target.Rid;
             // A range that names a prerelease admits them, exactly as the
             // resolver decides; requiring --pre too would hide updates on a
-            // prerelease line the user already chose (ADR-0004). The decision
-            // reads the original constraints: intersecting them drops the
-            // explicit prerelease endpoint.
+            // prerelease line the user already chose (ADR-0004). Only direct
+            // declarations and dependencies enter the resolver's pending
+            // requirements, so only those authorize a prerelease; the decision
+            // reads the original constraints because intersecting them drops
+            // the explicit prerelease endpoint.
             var allowPrereleaseHere =
-                allowPrerelease || parsedRanges.Any(Resolver.RangeAllowsPrerelease);
+                allowPrerelease || pendingRanges.Any(Resolver.RangeAllowsPrerelease);
             var candidates = new List<NuGetVersion>();
             foreach (var entry in index.Versions)
             {
@@ -4323,7 +4345,10 @@ public sealed class SeikoClient
                     latest = version;
                 }
 
-                if (range.Satisfies(version))
+                if (
+                    range.Satisfies(version)
+                    && !exclusions.Any(exclusion => exclusion.Satisfies(version))
+                )
                 {
                     candidates.Add(version);
                     if (latestInRange is null || version > latestInRange)
@@ -4363,9 +4388,10 @@ public sealed class SeikoClient
                 if (latest is not null)
                 {
                     // Blockers describe constraints on this sei, not the ones
-                    // it declares: the direct range, other locked sei that
-                    // depend on it or conflict with it, and platform limits on
-                    // the latest candidate.
+                    // it declares: the direct range, every locked version or
+                    // artifact relation that targets it (dependencies,
+                    // prerequisites, optional peers, conflicts), and platform
+                    // limits on the latest candidate.
                     var blockers = new List<OutdatedBlocker>();
                     foreach (var text in rangeTexts.GetValueOrDefault(locked.Name) ?? [])
                     {
@@ -4374,45 +4400,16 @@ public sealed class SeikoClient
                         );
                     }
 
-                    foreach (var owner in lockFile.Sei)
+                    foreach (var relation in targetRelations)
                     {
-                        foreach (
-                            var dependency in owner
-                                .Dependencies.Concat(owner.Artifact.Dependencies)
-                                .Where(dependency =>
-                                    string.Equals(
-                                        dependency.Name,
-                                        locked.Name,
-                                        StringComparison.Ordinal
-                                    )
-                                )
-                        )
-                        {
-                            blockers.Add(
-                                new OutdatedBlocker(
-                                    "dependency",
-                                    owner.Name,
-                                    dependency.Version,
-                                    owner.Source
-                                )
-                            );
-                        }
-
-                        foreach (
-                            var conflict in owner.Conflicts.Where(conflict =>
-                                string.Equals(conflict.Name, locked.Name, StringComparison.Ordinal)
+                        blockers.Add(
+                            new OutdatedBlocker(
+                                relation.Relation,
+                                relation.Owner.Name,
+                                relation.Edge.Version,
+                                relation.Owner.Source
                             )
-                        )
-                        {
-                            blockers.Add(
-                                new OutdatedBlocker(
-                                    "conflict",
-                                    owner.Name,
-                                    conflict.Version,
-                                    owner.Source
-                                )
-                            );
-                        }
+                        );
                     }
 
                     var latestEntry = index.Versions.FirstOrDefault(entry =>
@@ -4497,6 +4494,36 @@ public sealed class SeikoClient
         }
     }
 
+    // The resolver enforces version-level and artifact-level relations
+    // together, including the selected group's merged artifact scope. Every
+    // relation kind that constrains a target is listed here so outdated's
+    // ranges and blockers stay aligned with resolution and replay (ADR-0027,
+    // ADR-0045).
+    private static IEnumerable<(SeiDependency Edge, string Relation, bool Exclusion)> LockedRelations(
+        LockedSei owner
+    )
+    {
+        foreach (var edge in owner.Dependencies.Concat(owner.Artifact.Dependencies))
+        {
+            yield return (edge, "dependency", false);
+        }
+
+        foreach (var edge in owner.Prerequisites.Concat(owner.Artifact.Prerequisites))
+        {
+            yield return (edge, "prerequisite", false);
+        }
+
+        foreach (var edge in owner.OptionalPeers.Concat(owner.Artifact.OptionalPeers))
+        {
+            yield return (edge, "optional-peer", false);
+        }
+
+        foreach (var edge in owner.Conflicts.Concat(owner.Artifact.Conflicts))
+        {
+            yield return (edge, "conflict", true);
+        }
+    }
+
     private static bool IsInstallable(
         SeikoConfig config,
         IReadOnlyList<ISeiSource> sources,
@@ -4547,13 +4574,19 @@ public sealed class SeikoClient
     private static void AddRanges(
         List<VersionRange> parsed,
         IEnumerable<string?> texts,
-        string name
+        string name,
+        bool wildcardMatchesAll = false
     )
     {
         foreach (var rangeText in texts)
         {
             if (string.IsNullOrWhiteSpace(rangeText) || rangeText.Trim() == "*")
             {
+                if (wildcardMatchesAll)
+                {
+                    parsed.Add(VersionRange.All);
+                }
+
                 continue;
             }
 
