@@ -35,17 +35,31 @@ public static class ConfigWriter
         WriteLines(root, lines);
     }
 
-    public static void WriteSources(string root, IReadOnlyList<SourceConfig> sources)
+    public static void WriteSources(string root, IReadOnlyList<SourceConfig> sources) =>
+        WriteLines(root, PrepareSources(root, sources));
+
+    internal static void ValidateSources(string root, IReadOnlyList<SourceConfig> sources) =>
+        _ = PrepareSources(root, sources);
+
+    private static List<string> PrepareSources(
+        string root,
+        IReadOnlyList<SourceConfig> sources
+    )
     {
         var lines = ReadLines(root);
         var original = string.Join("\n", lines);
         var block = BuildSourcesBlock(sources);
         ReplaceSection(lines, "sources", block);
         EnsureSafeEdit(original, lines, "sources", string.Join("\n", block));
-        WriteLines(root, lines);
+        return lines;
     }
 
-    public static void WriteRid(string root, string? rid)
+    public static void WriteRid(string root, string? rid) =>
+        WriteLines(root, PrepareRid(root, rid));
+
+    internal static void ValidateRid(string root, string? rid) => _ = PrepareRid(root, rid);
+
+    private static List<string> PrepareRid(string root, string? rid)
     {
         var lines = ReadLines(root);
         var original = string.Join("\n", lines);
@@ -75,7 +89,7 @@ public static class ConfigWriter
         }
 
         EnsureSafeEdit(original, lines, "rid", expected);
-        WriteLines(root, lines);
+        return lines;
     }
 
     private static List<string> ReadLines(string root)

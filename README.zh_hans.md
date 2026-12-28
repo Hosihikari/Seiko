@@ -129,7 +129,7 @@ sk list            # 查看锁
 
 ## MCP server
 
-`seiko-mcp` 通过 stdio 暴露与 CLI 对等的全部操作。默认只读；带 `--allow-mutations` 启动才会注册变更工具（`sync`、`rollback`、`add`、`remove`、`update`、源/配置/缓存修改）。变更工具接受 `dryRun`、`offline`、`adopt` 与 `force`。每个变更调用仍需显式传入 `root`；`--root <path>` 设置默认安装根，缺省为当前目录。`--allowed-root` 与 `--allowed-store` 可选限制变更路径；`--audit-log <path>` 每次调用追加一行 JSON（工具、root、参数、结果、截断后的输出），不含凭据。
+`seiko-mcp` 通过 stdio 暴露与 CLI 对等的全部操作。默认只读；带 `--allow-mutations` 启动才会注册变更工具（`sync`、`rollback`、`add`、`remove`、`update`、源/配置/缓存修改）。变更工具接受 `dryRun`（返回预期结果，不写入或删除）与 `offline`；`add`、`remove`、`update`、`sync` 另接受 `adopt` 与 `force`。每个变更调用仍需显式传入 `root`；`--root <path>` 设置默认安装根，缺省为当前目录。`--allowed-root` 与 `--allowed-store` 可选限制变更路径；`--audit-log <path>` 每次调用追加一行 JSON（工具、root、参数、结果、截断后的输出），不含凭据。
 
 Claude Code：
 

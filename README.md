@@ -129,7 +129,7 @@ Every selected version is cross-checked against other sources for conflicting di
 
 ## MCP server
 
-`seiko-mcp` exposes the same operations over stdio with full CLI parity. It is read-only by default; start it with `--allow-mutations` to register the mutating tools (`sync`, `rollback`, `add`, `remove`, `update`, source/config/cache changes). Mutation tools accept `dryRun`, `offline`, `adopt`, and `force`. Every mutating call takes an explicit `root` argument; `--root <path>` sets the default install root and defaults to the current directory. `--allowed-root` and `--allowed-store` optionally restrict mutation paths, and `--audit-log <path>` appends one JSON line per call (tool, root, arguments, outcome, truncated result) without credentials.
+`seiko-mcp` exposes the same operations over stdio with full CLI parity. It is read-only by default; start it with `--allow-mutations` to register the mutating tools (`sync`, `rollback`, `add`, `remove`, `update`, source/config/cache changes). Mutation tools accept `dryRun` (return the prospective result without writing or deleting) and `offline`; `add`, `remove`, `update`, and `sync` also accept `adopt` and `force`. Every mutating call takes an explicit `root` argument; `--root <path>` sets the default install root and defaults to the current directory. `--allowed-root` and `--allowed-store` optionally restrict mutation paths, and `--audit-log <path>` appends one JSON line per call (tool, root, arguments, outcome, truncated result) without credentials.
 
 Claude Code:
 

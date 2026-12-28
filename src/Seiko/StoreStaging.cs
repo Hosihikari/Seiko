@@ -74,4 +74,17 @@ internal static class StoreStaging
         Directory.Delete(directory, recursive: true);
         return true;
     }
+
+    public static bool CanDelete(string storePath, string directory)
+    {
+        if (!IsStagingName(Path.GetFileName(directory), out var artifact))
+        {
+            return false;
+        }
+
+        return Directory.Exists(directory)
+            && ProcessLock.IsFree(
+                Path.Combine(storePath, ".locks", artifact + ".lock")
+            );
+    }
 }

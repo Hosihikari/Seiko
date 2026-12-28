@@ -2209,7 +2209,8 @@ public sealed class SeikoClient
         string id,
         string index,
         IReadOnlyList<string>? tokenHosts = null,
-        IReadOnlyList<string>? mirrors = null
+        IReadOnlyList<string>? mirrors = null,
+        bool dryRun = false
     )
     {
         root = Path.GetFullPath(root);
@@ -2218,13 +2219,15 @@ public sealed class SeikoClient
             throw new SeikoException("source add requires id and index", "usage");
         }
 
-        using var rootLock = ProcessLock.Acquire(
-            Path.Combine(root, ".seiko", "install.lock"),
-            $"install root {root}"
-        );
+        using var rootLock = dryRun
+            ? null
+            : ProcessLock.Acquire(
+                Path.Combine(root, ".seiko", "install.lock"),
+                $"install root {root}"
+            );
         // A pending transaction holds an older config backup; editing first
         // would let the next recovery silently undo this command (ADR-0019).
-        Deployer.Recover(root, Path.Combine(root, ".seiko"));
+        RecoverUnlessPreview(root, dryRun);
         var config = ConfigLoader.Load(root, requireSources: false);
         if (config.Sources.Any(source => string.Equals(source.Id, id, StringComparison.Ordinal)))
         {
@@ -2269,18 +2272,32 @@ public sealed class SeikoClient
         }
 
         config.Sources.Add(added);
-        ConfigWriter.WriteSources(root, config.Sources);
+        if (dryRun)
+        {
+            ConfigWriter.ValidateSources(root, config.Sources);
+        }
+        else
+        {
+            ConfigWriter.WriteSources(root, config.Sources);
+        }
+
         return config.Sources;
     }
 
-    public IReadOnlyList<SourceConfig> SourceRemove(string root, string id)
+    public IReadOnlyList<SourceConfig> SourceRemove(
+        string root,
+        string id,
+        bool dryRun = false
+    )
     {
         root = Path.GetFullPath(root);
-        using var rootLock = ProcessLock.Acquire(
-            Path.Combine(root, ".seiko", "install.lock"),
-            $"install root {root}"
-        );
-        Deployer.Recover(root, Path.Combine(root, ".seiko"));
+        using var rootLock = dryRun
+            ? null
+            : ProcessLock.Acquire(
+                Path.Combine(root, ".seiko", "install.lock"),
+                $"install root {root}"
+            );
+        RecoverUnlessPreview(root, dryRun);
         var config = ConfigLoader.Load(root, requireSources: false);
         var removed = config.Sources.RemoveAll(source =>
             string.Equals(source.Id, id, StringComparison.Ordinal)
@@ -2295,7 +2312,15 @@ public sealed class SeikoClient
             throw new SeikoException("at least one source is required", "config");
         }
 
-        ConfigWriter.WriteSources(root, config.Sources);
+        if (dryRun)
+        {
+            ConfigWriter.ValidateSources(root, config.Sources);
+        }
+        else
+        {
+            ConfigWriter.WriteSources(root, config.Sources);
+        }
+
         return config.Sources;
     }
 
@@ -2310,7 +2335,7 @@ public sealed class SeikoClient
         return ConfigLoader.Load(root, requireSources: false).Rid;
     }
 
-    public string? ConfigSet(string root, string key, string? value)
+    public string? ConfigSet(string root, string key, string? value, bool dryRun = false)
     {
         root = Path.GetFullPath(root);
         if (!string.Equals(key, "rid", StringComparison.Ordinal))
@@ -2318,12 +2343,22 @@ public sealed class SeikoClient
             throw new SeikoException($"unsupported config key: {key}", "config");
         }
 
-        using var rootLock = ProcessLock.Acquire(
-            Path.Combine(root, ".seiko", "install.lock"),
-            $"install root {root}"
-        );
-        Deployer.Recover(root, Path.Combine(root, ".seiko"));
-        ConfigWriter.WriteRid(root, value);
+        using var rootLock = dryRun
+            ? null
+            : ProcessLock.Acquire(
+                Path.Combine(root, ".seiko", "install.lock"),
+                $"install root {root}"
+            );
+        RecoverUnlessPreview(root, dryRun);
+        if (dryRun)
+        {
+            ConfigWriter.ValidateRid(root, value);
+        }
+        else
+        {
+            ConfigWriter.WriteRid(root, value);
+        }
+
         return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
@@ -2647,7 +2682,11 @@ public sealed class SeikoClient
         }
     }
 
-    public CacheCleanResult CacheClean(string root, string? storeRoot = null)
+    public CacheCleanResult CacheClean(
+        string root,
+        string? storeRoot = null,
+        bool dryRun = false
+    )
     {
         root = RootRegistry.Resolve(root);
         var storePath = Path.GetFullPath(storeRoot ?? DefaultStorePath());
@@ -2657,11 +2696,14 @@ public sealed class SeikoClient
 
         // Hold the registry lock so no new root registers during the sweep,
         // and every registered root's install lock so none of them can sync or
-        // publish a new lock between reading references and deleting.
-        using var registryLock = ProcessLock.Acquire(
-            Path.Combine(storePath, "roots.lock"),
-            "store root registry"
-        );
+        // publish a new lock between reading references and deleting. A preview
+        // leaves no lock files behind, matching the other dry-run paths.
+        using var registryLock = dryRun
+            ? null
+            : ProcessLock.Acquire(
+                Path.Combine(storePath, "roots.lock"),
+                "store root registry"
+            );
         var roots = RootRegistry
             .Read(storePath)
             .Append(root)
@@ -2672,19 +2714,22 @@ public sealed class SeikoClient
         var rootLocks = new List<ProcessLock>();
         try
         {
-            foreach (var registered in roots)
+            if (!dryRun)
             {
-                if (!Directory.Exists(registered))
+                foreach (var registered in roots)
                 {
-                    continue;
-                }
+                    if (!Directory.Exists(registered))
+                    {
+                        continue;
+                    }
 
-                rootLocks.Add(
-                    ProcessLock.Acquire(
-                        Path.Combine(registered, ".seiko", "install.lock"),
-                        $"install root {registered}"
-                    )
-                );
+                    rootLocks.Add(
+                        ProcessLock.Acquire(
+                            Path.Combine(registered, ".seiko", "install.lock"),
+                            $"install root {registered}"
+                        )
+                    );
+                }
             }
 
             var referenced = new HashSet<string>(StringComparer.Ordinal);
@@ -2735,36 +2780,56 @@ public sealed class SeikoClient
                 // Store readers hold the artifact lock; deleting without it can
                 // pull a directory out from under TryGet/EnsureAsync. Busy
                 // artifacts are skipped and picked up by the next clean (ADR-0024).
-                using var artifactLock = ProcessLock.TryAcquire(
-                    Path.Combine(storePath, ".locks", name + ".lock")
-                );
-                if (artifactLock is null)
+                ProcessLock? artifactLock = null;
+                if (dryRun)
                 {
-                    continue;
+                    if (
+                        !ProcessLock.IsFree(Path.Combine(storePath, ".locks", name + ".lock"))
+                    )
+                    {
+                        continue;
+                    }
+                }
+                else
+                {
+                    artifactLock = ProcessLock.TryAcquire(
+                        Path.Combine(storePath, ".locks", name + ".lock")
+                    );
+                    if (artifactLock is null)
+                    {
+                        continue;
+                    }
                 }
 
-                try
+                using (artifactLock)
                 {
-                    bytes += DirectorySize(directory);
-                    Directory.Delete(directory, recursive: true);
-                    StoreDigests.TryDelete(storePath, name);
-                    removed++;
-                }
-                catch (IOException ex)
-                {
-                    throw new SeikoException(
-                        $"could not remove {directory}: {ex.Message}",
-                        "io",
-                        ex
-                    );
-                }
-                catch (UnauthorizedAccessException ex)
-                {
-                    throw new SeikoException(
-                        $"could not remove {directory}: {ex.Message}",
-                        "io",
-                        ex
-                    );
+                    try
+                    {
+                        bytes += DirectorySize(directory);
+                        if (!dryRun)
+                        {
+                            Directory.Delete(directory, recursive: true);
+                            StoreDigests.TryDelete(storePath, name);
+                        }
+
+                        removed++;
+                    }
+                    catch (IOException ex)
+                    {
+                        throw new SeikoException(
+                            $"could not remove {directory}: {ex.Message}",
+                            "io",
+                            ex
+                        );
+                    }
+                    catch (UnauthorizedAccessException ex)
+                    {
+                        throw new SeikoException(
+                            $"could not remove {directory}: {ex.Message}",
+                            "io",
+                            ex
+                        );
+                    }
                 }
             }
 
@@ -2789,7 +2854,11 @@ public sealed class SeikoClient
                     try
                     {
                         bytes += new FileInfo(leftover).Length;
-                        File.Delete(leftover);
+                        if (!dryRun)
+                        {
+                            File.Delete(leftover);
+                        }
+
                         removed++;
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -2816,7 +2885,11 @@ public sealed class SeikoClient
                     try
                     {
                         bytes += new FileInfo(snapshot).Length;
-                        File.Delete(snapshot);
+                        if (!dryRun)
+                        {
+                            File.Delete(snapshot);
+                        }
+
                         removed++;
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -2835,7 +2908,10 @@ public sealed class SeikoClient
                 var size = DirectorySize(staging);
                 try
                 {
-                    if (StoreStaging.TryDelete(storePath, staging))
+                    var removable = dryRun
+                        ? StoreStaging.CanDelete(storePath, staging)
+                        : StoreStaging.TryDelete(storePath, staging);
+                    if (removable)
                     {
                         bytes += size;
                         removed++;
@@ -2851,7 +2927,11 @@ public sealed class SeikoClient
                 }
             }
 
-            StoreDigests.CleanOrphans(storePath);
+            if (!dryRun)
+            {
+                StoreDigests.CleanOrphans(storePath);
+            }
+
             return new CacheCleanResult(removed, bytes);
         }
         finally

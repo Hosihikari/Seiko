@@ -6,15 +6,20 @@ public static class InitTemplate
     public const string OfficialIndex =
         "https://raw.githubusercontent.com/Hosihikari/SeiIndex/main/index.json";
 
-    public static string Write(string root)
+    public static string Write(string root, bool dryRun = false)
     {
-        Directory.CreateDirectory(root);
         var path = Path.Combine(root, "seiko.conf");
         if (File.Exists(path))
         {
             throw new SeikoException($"{path} already exists", "io");
         }
 
+        if (dryRun)
+        {
+            return path;
+        }
+
+        Directory.CreateDirectory(root);
         var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
