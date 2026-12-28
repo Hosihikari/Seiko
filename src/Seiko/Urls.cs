@@ -2844,14 +2844,15 @@ public static class Urls
         || token.StartsWith("//", StringComparison.Ordinal)
         || token.StartsWith("\\\\", StringComparison.Ordinal);
 
-    // A nested HTTP(S) marker inside path data has two possible roles:
-    // - userinfo containing a letter or digit (any Unicode script) is a path
-    //   label or version identity, so the whole location is fingerprinted;
-    // - empty or punctuation-only userinfo (for example a symbol password, or
-    //   an empty password) is a credential-bearing address; ADR-0015 strips
-    //   its userinfo instead of deriving a stable credential identity.
-    // The decision depends only on the token, not on whether the outer path
-    // used literal whitespace or %20 to draw the boundary.
+    // A nested HTTP(S) marker inside path data has two separate roles:
+    // - a DNS-domain authority is repository/path data: its userinfo may be
+    //   any legal label, including one-letter, uppercase, Unicode or
+    //   punctuation-only labels, so the whole location is fingerprinted;
+    // - a loopback, IP-literal or single-label intranet authority is a
+    //   credential-bearing address unless its userinfo has the legacy
+    //   path-label spelling (a version label with a digit or at least two
+    //   lowercase letters); ADR-0015 strips its userinfo instead of deriving
+    //   a stable credential identity.
     private static bool IsCredentialBearingAddress(string token)
     {
         int authorityStart;
@@ -2890,12 +2891,60 @@ public static class Urls
             return false;
         }
 
-        return IsCredentialUserInfo(token.AsSpan(authorityStart, at - authorityStart));
+        var hostStart = at + 1;
+        var host = token.AsSpan(hostStart, authorityEnd - hostStart);
+        return IsCredentialUserInfo(
+            token.AsSpan(authorityStart, at - authorityStart),
+            host
+        );
     }
 
-    private static bool IsCredentialUserInfo(ReadOnlySpan<char> userInfo)
+    private static bool IsDnsDomainHost(ReadOnlySpan<char> host)
+    {
+        if (host.IsEmpty || host[0] == '[')
+        {
+            return false;
+        }
+
+        var port = host.IndexOf(':');
+        if (port >= 0)
+        {
+            host = host[..port];
+        }
+
+        if (host.IsEmpty || host.IndexOf('.') < 0)
+        {
+            return false;
+        }
+
+        var hasLetter = false;
+        foreach (var rune in host.EnumerateRunes())
+        {
+            if (Rune.IsLetter(rune))
+            {
+                hasLetter = true;
+                continue;
+            }
+
+            if (Rune.IsLetterOrDigit(rune) || rune.Value is '.' or '-')
+            {
+                continue;
+            }
+
+            return false;
+        }
+
+        return hasLetter;
+    }
+
+    private static bool IsCredentialUserInfo(ReadOnlySpan<char> userInfo, ReadOnlySpan<char> host)
     {
         if (userInfo.IsEmpty)
+        {
+            return false;
+        }
+
+        if (IsDnsDomainHost(host))
         {
             return false;
         }
@@ -2903,25 +2952,97 @@ public static class Urls
         var colon = userInfo.IndexOf(':');
         if (colon < 0)
         {
-            return !ContainsPathDataContent(userInfo);
+            return !IsPathDataLabel(userInfo);
         }
 
         var password = userInfo[(colon + 1)..];
-        return password.IsEmpty || !ContainsPathDataContent(password);
+        return password.IsEmpty || !IsPathDataPassword(password);
     }
 
-    private static bool ContainsPathDataContent(ReadOnlySpan<char> value)
+    private static bool IsPathDataPassword(ReadOnlySpan<char> password)
     {
-        foreach (var rune in value.EnumerateRunes())
+        if (password.IsEmpty)
         {
-            if (Rune.IsLetterOrDigit(rune))
-            {
-                return true;
-            }
+            return false;
         }
 
-        return false;
+        var hasDigit = false;
+        var hasLower = false;
+        foreach (var rune in password.EnumerateRunes())
+        {
+            if (rune.IsAscii)
+            {
+                var character = (char)rune.Value;
+                if (!IsPathLabelCharacter(character))
+                {
+                    return false;
+                }
+
+                hasDigit |= char.IsAsciiDigit(character);
+                hasLower |= char.IsAsciiLetterLower(character);
+                continue;
+            }
+
+            if (Rune.IsLetterOrDigit(rune))
+            {
+                hasDigit = true;
+                continue;
+            }
+
+            if (rune.Value is '.' or '-' or '_' or '+' or '~')
+            {
+                continue;
+            }
+
+            return false;
+        }
+
+        return hasDigit || (hasLower && password.Length >= 2);
     }
+
+    private static bool IsPathDataLabel(ReadOnlySpan<char> label)
+    {
+        if (label.IsEmpty)
+        {
+            return false;
+        }
+
+        var hasDigit = false;
+        var hasLower = false;
+        foreach (var rune in label.EnumerateRunes())
+        {
+            if (rune.IsAscii)
+            {
+                var character = (char)rune.Value;
+                if (!IsPathLabelCharacter(character))
+                {
+                    return false;
+                }
+
+                hasDigit |= char.IsAsciiDigit(character);
+                hasLower |= char.IsAsciiLetterLower(character);
+                continue;
+            }
+
+            if (Rune.IsLetterOrDigit(rune))
+            {
+                hasDigit = true;
+                continue;
+            }
+
+            if (rune.Value is '.' or '-' or '_' or '+' or '~')
+            {
+                continue;
+            }
+
+            return false;
+        }
+
+        return hasDigit || hasLower;
+    }
+
+    private static bool IsPathLabelCharacter(char character) =>
+        char.IsAsciiLetterOrDigit(character) || character is '.' or '-' or '_' or '+' or '~';
 
     private static bool HasPlainHttpAuthority(string value)
     {
@@ -4030,9 +4151,11 @@ public static class Urls
                 builder.Append(token, cursor, authorityStart - cursor);
                 if (preservePathIdentity)
                 {
+                    var hostStart = at + 1;
                     if (
                         IsCredentialUserInfo(
-                            token.AsSpan(authorityStart, at - authorityStart)
+                            token.AsSpan(authorityStart, at - authorityStart),
+                            token.AsSpan(hostStart, authorityEnd - hostStart)
                         )
                     )
                     {
