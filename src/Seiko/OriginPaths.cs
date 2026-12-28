@@ -12,6 +12,24 @@ internal static class OriginPaths
     // source of the same id would be indistinguishable from them.
     public const string SourceId = "origin";
 
+    public static void EnsureNotReservedSourceId(string id, string? context = null)
+    {
+        if (!string.Equals(id, SourceId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var prefix = context is null ? "" : $"{context}: ";
+        throw new SeikoException(
+            $"{prefix}source id '{SourceId}' is reserved for local files",
+            "source"
+        )
+        {
+            Hint = "rename the source id; 'origin' is reserved for local .sei files",
+            HintKey = "hint.origin-reserved",
+        };
+    }
+
     public static bool IsPathLike(string specification, string workingDirectory)
     {
         if (

@@ -150,16 +150,9 @@ public static class ConfigLoader
     // make the lock's `source = "origin"` ambiguous (ADR-0044).
     private static void EnsureUniqueDirect(SeikoConfig config, string path)
     {
-        if (
-            config.Sources.Any(source =>
-                string.Equals(source.Id, OriginPaths.SourceId, StringComparison.Ordinal)
-            )
-        )
+        foreach (var source in config.Sources)
         {
-            throw new SeikoException(
-                $"{path}: source id '{OriginPaths.SourceId}' is reserved for local files",
-                "config"
-            );
+            OriginPaths.EnsureNotReservedSourceId(source.Id, path);
         }
 
         var names = new HashSet<string>(StringComparer.Ordinal);
