@@ -6,8 +6,14 @@ public static class LockReplay
 {
     // A frozen run must follow the lock, not re-choose from the current
     // declaration: every locked origin path, digest and condition is bound
-    // before the replay reads anything.
-    public static void Bind(IReadOnlyList<ISeiSource> sources, SeikoLock lockFile)
+    // before the replay reads anything. Rollback restoring an authorized old
+    // generation opts into the snapshot when the original path was replaced,
+    // so a newer original cannot mask the retained old bytes.
+    public static void Bind(
+        IReadOnlyList<ISeiSource> sources,
+        SeikoLock lockFile,
+        bool snapshotOnMismatch = false
+    )
     {
         // The origin source may be wrapped (the offline probe does that); the
         // binding has to reach the instance that actually builds indices.
@@ -26,7 +32,7 @@ public static class LockReplay
             )
         )
         {
-            origin.PreferLocked(locked.Name, locked);
+            origin.PreferLocked(locked.Name, locked, snapshotOnMismatch);
         }
     }
 

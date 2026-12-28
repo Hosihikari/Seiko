@@ -95,11 +95,16 @@ internal sealed class OriginSource : ISeiSource
 
     // Used by `--frozen` and rollback: the lock names the path, the bytes and
     // the artifact conditions, so all three are bound rather than re-read.
-    public void PreferLocked(string name, LockedSei locked)
+    public void PreferLocked(string name, LockedSei locked, bool snapshotOnMismatch = false)
     {
         var digest = Hashing.NormalizeSha256(locked.Artifact.Sha256);
         _preferred[name] = digest;
-        _locked[name] = new LockedOrigin(locked.OriginPath!, digest, locked.Artifact);
+        _locked[name] = new LockedOrigin(
+            locked.OriginPath!,
+            digest,
+            locked.Artifact,
+            snapshotOnMismatch
+        );
     }
 
     public Task DownloadAsync(
@@ -167,7 +172,12 @@ internal sealed class OriginSource : ISeiSource
 
     private string? ExistingSnapshot(string name, string digest)
     {
-        var exact = OriginSnapshot.SnapshotPath(StoreRoot!, name, digest);
+        if (StoreRoot is null)
+        {
+            return null;
+        }
+
+        var exact = OriginSnapshot.SnapshotPath(StoreRoot, name, digest);
         return File.Exists(exact) ? exact : null;
     }
 
@@ -204,7 +214,12 @@ internal sealed class OriginSource : ISeiSource
     // current declaration, so a declaration edited since cannot shift it.
     private SeiIndex BuildLocked(OriginSpec spec, LockedOrigin locked)
     {
-        var path = LockedFile(spec.Name, locked.Path, locked.Digest);
+        var path = LockedFile(
+            spec.Name,
+            locked.Path,
+            locked.Digest,
+            locked.SnapshotOnMismatch
+        );
         var manifest = ReadManifest(path, spec.Name);
         var artifact = manifest.Artifact!;
 
@@ -323,8 +338,15 @@ internal sealed class OriginSource : ISeiSource
 
     // The original if it is still there — verified against the lock, because a
     // warm cache would otherwise never read it — otherwise the snapshot with
-    // exactly that digest (ADR-0044).
-    private string LockedFile(string name, string stored, string digest)
+    // exactly that digest (ADR-0044). Rollback restoring an authorized old
+    // generation may also use that snapshot when the path now holds newer
+    // bytes; frozen keeps rejecting a rewritten original.
+    private string LockedFile(
+        string name,
+        string stored,
+        string digest,
+        bool snapshotOnMismatch
+    )
     {
         var path = OriginPaths.Resolve(stored, Root);
         if (File.Exists(path))
@@ -334,6 +356,11 @@ internal sealed class OriginSource : ISeiSource
             if (string.Equals(actual, digest, StringComparison.Ordinal))
             {
                 return path;
+            }
+
+            if (snapshotOnMismatch && ExistingSnapshot(name, digest) is { } snapshot)
+            {
+                return snapshot;
             }
 
             throw new SeikoException(
@@ -347,13 +374,9 @@ internal sealed class OriginSource : ISeiSource
             };
         }
 
-        if (StoreRoot is not null)
+        if (ExistingSnapshot(name, digest) is { } existing)
         {
-            var snapshot = OriginSnapshot.SnapshotPath(StoreRoot, name, digest);
-            if (File.Exists(snapshot))
-            {
-                return snapshot;
-            }
+            return existing;
         }
 
         throw new SeikoException(
@@ -587,7 +610,12 @@ internal sealed class OriginSource : ISeiSource
         return matches;
     }
 
-    private sealed record LockedOrigin(string Path, string Digest, LockedArtifact Artifact);
+    private sealed record LockedOrigin(
+        string Path,
+        string Digest,
+        LockedArtifact Artifact,
+        bool SnapshotOnMismatch
+    );
 
     // Whether the 4-only fields were written at all. The deserialized object
     // cannot say: an explicit null reads back like an omitted field, but a 3
