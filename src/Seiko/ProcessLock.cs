@@ -121,6 +121,31 @@ public sealed class ProcessLock : IDisposable
         }
     }
 
+    // A preview must not create a lock file, but it must still notice one held
+    // by another operation so its prediction matches what a real sweep skips.
+    public static bool IsFree(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return true;
+        }
+
+        try
+        {
+            using var _ = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.ReadWrite,
+                FileShare.None
+            );
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     public static ProcessLock Acquire(string path, string description, string code = "lock")
     {
         var directory = Path.GetDirectoryName(path);

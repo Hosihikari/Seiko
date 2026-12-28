@@ -229,7 +229,11 @@ public sealed class SeikoMcpServer
                 )
             );
             tools.Add(
-                (JsonNode)Tool("init", "Write a minimal seiko.conf.", RootSchema(required: true))
+                (JsonNode)Tool(
+                    "init",
+                    "Write a minimal seiko.conf.",
+                    InitSchema()
+                )
             );
         }
 
@@ -747,12 +751,15 @@ public sealed class SeikoMcpServer
         var root = Root(arguments, required: true);
         var id = RequiredString(arguments, "id");
         var index = RequiredString(arguments, "index");
+        var dryRun = Bool(arguments, "dryRun");
+        _ = Bool(arguments, "offline");
         var sources = _client.SourceAdd(
             root,
             id,
             index,
             StringArray(arguments, "tokenHosts"),
-            StringArray(arguments, "mirrors", keepEmpty: true)
+            StringArray(arguments, "mirrors", keepEmpty: true),
+            dryRun
         );
         return SourcesJson(sources);
     }
@@ -761,7 +768,9 @@ public sealed class SeikoMcpServer
     {
         var root = Root(arguments, required: true);
         var id = RequiredString(arguments, "id");
-        return SourcesJson(_client.SourceRemove(root, id));
+        var dryRun = Bool(arguments, "dryRun");
+        _ = Bool(arguments, "offline");
+        return SourcesJson(_client.SourceRemove(root, id, dryRun));
     }
 
     private string ConfigGet(JsonObject arguments)
@@ -776,8 +785,10 @@ public sealed class SeikoMcpServer
         var root = Root(arguments, required: true);
         var key = RequiredString(arguments, "key");
         var value = OptionalString(arguments, "value");
-        _client.ConfigSet(root, key, value);
-        return new JsonObject { ["rid"] = value }.ToJsonString();
+        var dryRun = Bool(arguments, "dryRun");
+        _ = Bool(arguments, "offline");
+        var stored = _client.ConfigSet(root, key, value, dryRun);
+        return new JsonObject { ["rid"] = stored }.ToJsonString();
     }
 
     private string CacheStatus(JsonObject arguments)
@@ -816,7 +827,9 @@ public sealed class SeikoMcpServer
     private string CacheClean(JsonObject arguments)
     {
         var root = Root(arguments, required: true);
-        var result = _client.CacheClean(root, StorePath(arguments));
+        var dryRun = Bool(arguments, "dryRun");
+        _ = Bool(arguments, "offline");
+        var result = _client.CacheClean(root, StorePath(arguments), dryRun);
         return new JsonObject
         {
             ["removed"] = result.Removed,
@@ -1161,7 +1174,9 @@ public sealed class SeikoMcpServer
     private string Init(JsonObject arguments)
     {
         var root = Root(arguments, required: true);
-        var path = InitTemplate.Write(root);
+        var dryRun = Bool(arguments, "dryRun");
+        _ = Bool(arguments, "offline");
+        var path = InitTemplate.Write(root, dryRun);
         return new JsonObject { ["created"] = path }.ToJsonString();
     }
 
@@ -1679,6 +1694,8 @@ public sealed class SeikoMcpServer
                     ["type"] = "array",
                     ["items"] = new JsonObject { ["type"] = "string" },
                 },
+                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
+                ["offline"] = new JsonObject { ["type"] = "boolean" },
             },
             ["required"] = new JsonArray(
                 JsonValue.Create("root"),
@@ -1695,6 +1712,8 @@ public sealed class SeikoMcpServer
             {
                 ["root"] = new JsonObject { ["type"] = "string" },
                 ["id"] = new JsonObject { ["type"] = "string" },
+                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
+                ["offline"] = new JsonObject { ["type"] = "boolean" },
             },
             ["required"] = new JsonArray(JsonValue.Create("root"), JsonValue.Create("id")),
         };
@@ -1708,6 +1727,8 @@ public sealed class SeikoMcpServer
                 ["root"] = new JsonObject { ["type"] = "string" },
                 ["key"] = new JsonObject { ["type"] = "string" },
                 ["value"] = new JsonObject { ["type"] = "string" },
+                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
+                ["offline"] = new JsonObject { ["type"] = "boolean" },
             },
             ["required"] = new JsonArray(JsonValue.Create("root"), JsonValue.Create("key")),
         };
@@ -1720,6 +1741,21 @@ public sealed class SeikoMcpServer
             {
                 ["root"] = new JsonObject { ["type"] = "string" },
                 ["store"] = new JsonObject { ["type"] = "string" },
+                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
+                ["offline"] = new JsonObject { ["type"] = "boolean" },
+            },
+            ["required"] = new JsonArray(JsonValue.Create("root")),
+        };
+
+    private static JsonObject InitSchema() =>
+        new()
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["root"] = new JsonObject { ["type"] = "string" },
+                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
+                ["offline"] = new JsonObject { ["type"] = "boolean" },
             },
             ["required"] = new JsonArray(JsonValue.Create("root")),
         };
@@ -1780,7 +1816,6 @@ public sealed class SeikoMcpServer
                 ["force"] = new JsonObject { ["type"] = "boolean" },
                 ["resetPreserved"] = new JsonObject { ["type"] = "boolean" },
                 ["offline"] = new JsonObject { ["type"] = "boolean" },
-                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
             },
             ["required"] = new JsonArray(JsonValue.Create("root")),
         };
