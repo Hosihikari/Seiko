@@ -918,6 +918,7 @@ public sealed class SeikoMcpServer
 
         var root = Root(arguments, required: true);
         var dryRun = Bool(arguments, "dryRun");
+        var diagnostics = Bool(arguments, "diagnostics");
         var result = _client.AddMany(
             root,
             specs,
@@ -934,7 +935,7 @@ public sealed class SeikoMcpServer
             offline: Bool(arguments, "offline"),
             resetPreserved: Bool(arguments, "resetPreserved")
         );
-        return MutationResult(result, dryRun);
+        return MutationResult(result, dryRun, diagnostics);
     }
 
     private string Remove(JsonObject arguments)
@@ -942,6 +943,7 @@ public sealed class SeikoMcpServer
         var name = RequiredString(arguments, "name");
         var root = Root(arguments, required: true);
         var dryRun = Bool(arguments, "dryRun");
+        var diagnostics = Bool(arguments, "diagnostics");
         var result = _client.Remove(
             root,
             name,
@@ -957,13 +959,14 @@ public sealed class SeikoMcpServer
             offline: Bool(arguments, "offline"),
             resetPreserved: Bool(arguments, "resetPreserved")
         );
-        return MutationResult(result, dryRun);
+        return MutationResult(result, dryRun, diagnostics);
     }
 
     private string Update(JsonObject arguments)
     {
         var root = Root(arguments, required: true);
         var dryRun = Bool(arguments, "dryRun");
+        var diagnostics = Bool(arguments, "diagnostics");
         var result = _client.Update(
             root,
             OptionalString(arguments, "name"),
@@ -980,13 +983,15 @@ public sealed class SeikoMcpServer
             offline: Bool(arguments, "offline"),
             resetPreserved: Bool(arguments, "resetPreserved")
         );
-        return MutationResult(result, dryRun);
+        return MutationResult(result, dryRun, diagnostics);
     }
 
-    private static string MutationResult(SyncResult result, bool dryRun) =>
-        dryRun ? PreviewJson(result.Preview!) : SyncResultJson(result);
+    private static string MutationResult(SyncResult result, bool dryRun, bool diagnostics) =>
+        dryRun
+            ? PreviewJson(result.Preview!, diagnostics)
+            : SyncResultJson(result, SyncMode.Normal, diagnostics);
 
-    private static string PreviewJson(PreviewResult preview)
+    private static string PreviewJson(PreviewResult preview, bool diagnostics)
     {
         var changes = new JsonArray();
         foreach (var change in preview.Changes)
@@ -1001,6 +1006,7 @@ public sealed class SeikoMcpServer
                         ["to"] = change.To,
                         ["source"] = change.Source,
                         ["artifact"] = change.Artifact,
+                        ["indexVerified"] = change.IndexVerified,
                     }
             );
         }
@@ -1013,20 +1019,6 @@ public sealed class SeikoMcpServer
             );
         }
 
-        var diagnostics = new JsonArray();
-        foreach (var diagnostic in preview.Diagnostics)
-        {
-            diagnostics.Add(
-                (JsonNode)
-                    new JsonObject
-                    {
-                        ["name"] = diagnostic.Name,
-                        ["kind"] = diagnostic.Kind,
-                        ["message"] = diagnostic.Message,
-                    }
-            );
-        }
-
         return new JsonObject
         {
             ["changes"] = changes,
@@ -1034,7 +1026,7 @@ public sealed class SeikoMcpServer
             ["warnings"] = new JsonArray([
                 .. preview.Warnings.Select(warning => (JsonNode?)JsonValue.Create(warning)),
             ]),
-            ["diagnostics"] = diagnostics,
+            ["diagnostics"] = diagnostics ? DiagnosticsNode(preview.Diagnostics) : null,
             ["downloaded"] = false,
             ["external"] = preview.ExternalItems,
             ["externalBytes"] = preview.ExternalBytes,
@@ -1073,15 +1065,41 @@ public sealed class SeikoMcpServer
         return warnings;
     }
 
-    private static string SyncResultJson(SyncResult result) =>
+    private static JsonArray PackagesNode(SeikoLock lockFile)
+    {
+        var packages = new JsonArray();
+        foreach (var sei in lockFile.Sei)
+        {
+            packages.Add(
+                (JsonNode)
+                    new JsonObject
+                    {
+                        ["name"] = sei.Name,
+                        ["version"] = sei.Version,
+                        ["source"] = sei.Source,
+                        ["indexVerified"] = !string.Equals(
+                            sei.Source,
+                            OriginPaths.SourceId,
+                            StringComparison.Ordinal
+                        ),
+                    }
+            );
+        }
+
+        return packages;
+    }
+
+    private static string SyncResultJson(SyncResult result, SyncMode mode, bool diagnostics) =>
         new JsonObject
         {
             ["sei"] = result.SeiInstalled,
             ["files"] = result.FilesDeployed,
-            ["mode"] = SyncMode.Normal.ToString(),
+            ["mode"] = mode.ToString(),
             ["warnings"] = WarningsNode(result),
+            ["diagnostics"] = diagnostics ? DiagnosticsNode(result.Diagnostics) : null,
             ["external"] = result.ExternalItems,
             ["externalHosts"] = Strings(result.ExternalHosts),
+            ["packages"] = PackagesNode(result.Lock),
         }.ToJsonString();
 
     private string Sync(JsonObject arguments)
@@ -1117,19 +1135,10 @@ public sealed class SeikoMcpServer
         );
         if (dryRun)
         {
-            return MutationResult(result, dryRun: true);
+            return PreviewJson(result.Preview!, diagnostics);
         }
 
-        return new JsonObject
-        {
-            ["sei"] = result.SeiInstalled,
-            ["files"] = result.FilesDeployed,
-            ["mode"] = mode.ToString(),
-            ["warnings"] = WarningsNode(result),
-            ["diagnostics"] = diagnostics ? DiagnosticsNode(result.Diagnostics) : null,
-            ["external"] = result.ExternalItems,
-            ["externalHosts"] = Strings(result.ExternalHosts),
-        }.ToJsonString();
+        return SyncResultJson(result, mode, diagnostics);
     }
 
     private string IndexVerify(JsonObject arguments)
@@ -1816,6 +1825,7 @@ public sealed class SeikoMcpServer
                 ["force"] = new JsonObject { ["type"] = "boolean" },
                 ["resetPreserved"] = new JsonObject { ["type"] = "boolean" },
                 ["offline"] = new JsonObject { ["type"] = "boolean" },
+                ["diagnostics"] = new JsonObject { ["type"] = "boolean" },
             },
             ["required"] = new JsonArray(JsonValue.Create("root")),
         };
@@ -1840,6 +1850,7 @@ public sealed class SeikoMcpServer
                 ["force"] = new JsonObject { ["type"] = "boolean" },
                 ["resetPreserved"] = new JsonObject { ["type"] = "boolean" },
                 ["offline"] = new JsonObject { ["type"] = "boolean" },
+                ["diagnostics"] = new JsonObject { ["type"] = "boolean" },
                 ["jobs"] = new JsonObject { ["type"] = "integer" },
                 ["proxy"] = new JsonObject { ["type"] = "string" },
             },
@@ -1868,6 +1879,7 @@ public sealed class SeikoMcpServer
         properties["force"] = new JsonObject { ["type"] = "boolean" };
         properties["resetPreserved"] = new JsonObject { ["type"] = "boolean" };
         properties["offline"] = new JsonObject { ["type"] = "boolean" };
+        properties["diagnostics"] = new JsonObject { ["type"] = "boolean" };
         if (!requireSpec)
         {
             properties["purge"] = new JsonObject { ["type"] = "boolean" };

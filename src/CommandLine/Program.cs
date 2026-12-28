@@ -1067,14 +1067,7 @@ static int Sync(
                     diagnostics ? result.Diagnostics.ToList() : null,
                     result.ExternalItems,
                     result.ExternalHosts.ToList(),
-                    result
-                        .Lock.Sei.Select(sei => new SyncSeiData(
-                            sei.Name,
-                            sei.Version,
-                            sei.Source,
-                            !string.Equals(sei.Source, "origin", StringComparison.Ordinal)
-                        ))
-                        .ToList()
+                    SyncPackages(result.Lock)
                 )
             )
         );
@@ -1562,7 +1555,8 @@ static int RunMutation(
                     result.Warnings.ToList(),
                     diagnostics ? result.Diagnostics.ToList() : null,
                     result.ExternalItems,
-                    result.ExternalHosts.ToList()
+                    result.ExternalHosts.ToList(),
+                    SyncPackages(result.Lock)
                 )
             )
         );
@@ -1574,6 +1568,16 @@ static int RunMutation(
 
     return 0;
 }
+
+static List<SyncSeiData> SyncPackages(SeikoLock lockFile) =>
+    lockFile
+        .Sei.Select(sei => new SyncSeiData(
+            sei.Name,
+            sei.Version,
+            sei.Source,
+            !string.Equals(sei.Source, "origin", StringComparison.Ordinal)
+        ))
+        .ToList();
 
 static void PrintSyncResult(SyncResult result, bool diagnostics)
 {
