@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace Seiko;
 
 public sealed class LocalSource : ISeiSource
@@ -25,18 +23,21 @@ public sealed class LocalSource : ISeiSource
             );
         }
 
-        Index = JsonSerializer.Deserialize(
-            File.ReadAllBytes(IndexPath),
-            SeikoJsonContext.Default.IndexRoot
-        ) ?? throw new SeikoException($"source '{config.Id}': invalid index", "source");
-
-        if (Index.SchemaVersion != IndexRoot.CurrentSchemaVersion)
+        if (
+            !IndexDocument.TryParseRoot(
+                File.ReadAllBytes(IndexPath),
+                out var index,
+                out var problem
+            )
+        )
         {
             throw new SeikoException(
-                $"source '{config.Id}': unsupported index schemaVersion {Index.SchemaVersion}",
+                $"source '{config.Id}': invalid index: {problem}",
                 "source"
             );
         }
+
+        Index = index!;
     }
 
     public SeiIndex? GetSei(string name)
@@ -52,45 +53,24 @@ public sealed class LocalSource : ISeiSource
             return null;
         }
 
-        SeiIndex? sei;
-        try
-        {
-            sei = JsonSerializer.Deserialize(
+        if (
+            !IndexDocument.TryParseSei(
                 File.ReadAllBytes(path),
-                SeikoJsonContext.Default.SeiIndex
-            );
-        }
-        catch (JsonException ex)
-        {
-            // Normalized here, at the file boundary: callers only ever deal
-            // with SeikoException, and the source and name stay in the text.
-            throw new SeikoException(
-                $"source '{Config.Id}': invalid sei index for {name} ({ex.Message})",
-                "source",
-                ex
-            );
-        }
-
-        if (sei is null)
+                out var sei,
+                out var problem
+            )
+        )
         {
             throw new SeikoException(
-                $"source '{Config.Id}': invalid sei index for {name}",
+                $"source '{Config.Id}': invalid sei index for {name}: {problem}",
                 "source"
             );
         }
 
-        if (sei.SchemaVersion != SeiIndex.CurrentSchemaVersion)
+        if (!string.Equals(sei!.Name, name, StringComparison.Ordinal))
         {
             throw new SeikoException(
-                $"source '{Config.Id}': unsupported sei schemaVersion {sei.SchemaVersion} for {name}",
-                "source"
-            );
-        }
-
-        if (!string.Equals(sei.Name, name, StringComparison.Ordinal))
-        {
-            throw new SeikoException(
-                $"source '{Config.Id}': sei file for {name} declares name '{sei.Name}'",
+                $"source '{Config.Id}': invalid sei index for {name}: sei file declares name '{sei.Name}'",
                 "source"
             );
         }

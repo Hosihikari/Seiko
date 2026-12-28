@@ -5143,7 +5143,7 @@ public sealed class OriginTests
             new Uri(secondIndex, "sei/cold.json").AbsoluteUri
         );
         Assert.True(File.Exists(mirrored));
-        Assert.NotNull(MetadataCache.TryRead(mirrored, SeikoJsonContext.Default.SeiIndex));
+        Assert.NotNull(MetadataCache.TryReadSei(mirrored));
         File.Delete(cold);
         File.Delete(cold + ".404");
 

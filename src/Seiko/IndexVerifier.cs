@@ -61,23 +61,28 @@ public static class IndexVerifier
         var fileName = Path.GetFileName(path);
         var context = new Context(directory);
 
-        SeiIndex? index;
-        try
-        {
-            index = JsonSerializer.Deserialize(
+        if (
+            !IndexDocument.TryParseSei(
                 File.ReadAllBytes(path),
-                SeikoJsonContext.Default.SeiIndex
-            );
-        }
-        catch (JsonException ex)
+                out var index,
+                out var problem,
+                out var failure
+            )
+        )
         {
-            context.Error("sei-invalid", $"invalid {fileName}: {ex.Message}", fileName);
-            return context.ToResult(0);
-        }
+            if (
+                failure
+                is IndexParseFailure.MissingSchemaVersion
+                    or IndexParseFailure.UnsupportedSchemaVersion
+            )
+            {
+                context.Error("sei-schema", problem!, fileName);
+            }
+            else
+            {
+                context.Error("sei-invalid", $"invalid {fileName}: {problem}", fileName);
+            }
 
-        if (index is null)
-        {
-            context.Error("sei-invalid", $"{fileName} is empty", fileName);
             return context.ToResult(0);
         }
 
@@ -88,6 +93,12 @@ public static class IndexVerifier
                 $"file name is '{fileName}'; the registered name must be sei-index.json",
                 fileName
             );
+        }
+
+        if (!SeiName.IsValid(index!.Name))
+        {
+            context.Error("sei-name", $"invalid sei name '{index.Name}'", fileName);
+            return context.ToResult(0);
         }
 
         if (
@@ -104,7 +115,7 @@ public static class IndexVerifier
             );
         }
 
-        ValidateSeiBody(context, fileName, Path.GetFileNameWithoutExtension(fileName), index);
+        ValidateSeiBody(context, fileName, index.Name, index);
         if (index.Versions is { } entries)
         {
             foreach (var entry in entries)
@@ -287,35 +298,36 @@ public static class IndexVerifier
 
     private static IndexRoot? ReadIndex(Context context, string path)
     {
-        try
-        {
-            var index = JsonSerializer.Deserialize(
+        if (
+            !IndexDocument.TryParseRoot(
                 File.ReadAllBytes(path),
-                SeikoJsonContext.Default.IndexRoot
-            );
-            if (index is null)
+                out var index,
+                out var problem,
+                out var failure
+            )
+        )
+        {
+            if (
+                failure
+                is IndexParseFailure.MissingSchemaVersion
+                    or IndexParseFailure.UnsupportedSchemaVersion
+            )
             {
-                context.Error("index-invalid", "index.json is empty", "index.json");
-                return null;
+                context.Error("index-schema", problem!, "index.json");
             }
-
-            if (index.SchemaVersion != IndexRoot.CurrentSchemaVersion)
+            else
             {
                 context.Error(
-                    "index-schema",
-                    $"unsupported index schemaVersion {index.SchemaVersion}",
+                    "index-invalid",
+                    $"invalid index.json: {problem}",
                     "index.json"
                 );
-                return null;
             }
 
-            return index;
-        }
-        catch (JsonException ex)
-        {
-            context.Error("index-invalid", $"invalid index.json: {ex.Message}", "index.json");
             return null;
         }
+
+        return index;
     }
 
     private static List<string> EnumerateSeiFiles(string root)
@@ -338,37 +350,32 @@ public static class IndexVerifier
     private static void ValidateSeiFile(Context context, string path, string name)
     {
         var relative = Relative(context.Root, path);
-        SeiIndex? index;
-        try
-        {
-            index = JsonSerializer.Deserialize(
+        if (
+            !IndexDocument.TryParseSei(
                 File.ReadAllBytes(path),
-                SeikoJsonContext.Default.SeiIndex
-            );
-        }
-        catch (JsonException ex)
+                out var index,
+                out var problem,
+                out var failure
+            )
+        )
         {
-            context.Error("sei-invalid", $"invalid sei index: {ex.Message}", relative);
+            if (
+                failure
+                is IndexParseFailure.MissingSchemaVersion
+                    or IndexParseFailure.UnsupportedSchemaVersion
+            )
+            {
+                context.Error("sei-schema", problem!, relative);
+            }
+            else
+            {
+                context.Error("sei-invalid", $"invalid sei index: {problem}", relative);
+            }
+
             return;
         }
 
-        if (index is null)
-        {
-            context.Error("sei-invalid", "sei index is empty", relative);
-            return;
-        }
-
-        if (index.SchemaVersion != SeiIndex.CurrentSchemaVersion)
-        {
-            context.Error(
-                "sei-schema",
-                $"unsupported sei schemaVersion {index.SchemaVersion}",
-                relative
-            );
-            return;
-        }
-
-        if (!string.Equals(index.Name, name, StringComparison.Ordinal))
+        if (!string.Equals(index!.Name, name, StringComparison.Ordinal))
         {
             context.Error("sei-name", $"sei file declares name '{index.Name}'", relative);
             return;

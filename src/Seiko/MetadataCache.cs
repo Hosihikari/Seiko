@@ -69,11 +69,7 @@ internal static class MetadataCache
         }
     }
 
-    public static T? TryRead<T>(
-        string path,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info
-    )
-        where T : class
+    public static IndexRoot? TryReadRoot(string path)
     {
         if (!File.Exists(path))
         {
@@ -82,7 +78,28 @@ internal static class MetadataCache
 
         try
         {
-            return JsonSerializer.Deserialize(File.ReadAllBytes(path), info);
+            return IndexDocument.TryParseRoot(File.ReadAllBytes(path), out var index, out _)
+                ? index
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    public static SeiIndex? TryReadSei(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            return IndexDocument.TryParseSei(File.ReadAllBytes(path), out var index, out _)
+                ? index
+                : null;
         }
         catch (Exception ex) when (ex is IOException or JsonException)
         {

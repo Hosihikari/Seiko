@@ -511,7 +511,7 @@ internal static class OfflineMetadata
                     continue;
                 }
 
-                if (MetadataCache.TryRead(path, SeikoJsonContext.Default.SeiIndex) is null)
+                if (MetadataCache.TryReadSei(path) is null)
                 {
                     // A corrupt file answers nothing, so keep looking: an
                     // earlier source may still answer once it is refilled.
@@ -575,7 +575,7 @@ internal static class OfflineMetadata
                 break;
             }
 
-            if (MetadataCache.TryRead(path, SeikoJsonContext.Default.SeiIndex) is null)
+            if (MetadataCache.TryReadSei(path) is null)
             {
                 missing.Add($"sei/{name}.json from source '{source.Id}' (unreadable)");
             }
@@ -610,7 +610,7 @@ internal static class OfflineMetadata
                     continue;
                 }
 
-                var index = MetadataCache.TryRead(indexPath, SeikoJsonContext.Default.IndexRoot);
+                var index = MetadataCache.TryReadRoot(indexPath);
                 if (index is null)
                 {
                     missing.Add($"index metadata of source '{source.Id}' (unreadable)");
@@ -656,7 +656,7 @@ internal static class OfflineMetadata
                         continue;
                     }
 
-                    if (MetadataCache.TryRead(namePath, SeikoJsonContext.Default.SeiIndex) is null)
+                    if (MetadataCache.TryReadSei(namePath) is null)
                     {
                         missing.Add($"sei/{name}.json from source '{source.Id}' (unreadable)");
                         continue;
@@ -671,10 +671,7 @@ internal static class OfflineMetadata
             // Local sources read directly; a missing file simply lets a later
             // source answer, matching the online walk.
             var localIndexPath = LocalSource.ResolvePath(source.Index, root);
-            var localIndex = MetadataCache.TryRead(
-                localIndexPath,
-                SeikoJsonContext.Default.IndexRoot
-            );
+            var localIndex = MetadataCache.TryReadRoot(localIndexPath);
             if (localIndex is null)
             {
                 continue;

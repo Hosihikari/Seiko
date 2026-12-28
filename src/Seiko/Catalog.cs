@@ -107,20 +107,20 @@ public static class CatalogFile
 
         try
         {
-            var catalog = JsonSerializer.Deserialize(
-                File.ReadAllBytes(path),
-                SeikoJsonContext.Default.SeiCatalog
-            );
-            return IsValid(catalog) ? catalog : null;
-        }
-        catch (JsonException)
-        {
-            return null;
+            return TryParse(File.ReadAllBytes(path));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
         }
+    }
+
+    internal static SeiCatalog? TryParse(byte[] bytes)
+    {
+        return IndexDocument.TryParseCatalog(bytes, out var catalog, out _)
+            && IsValid(catalog)
+            ? catalog
+            : null;
     }
 
     // An invalid catalog is ignored rather than reported: it is a derived
@@ -150,8 +150,9 @@ public static class CatalogFile
         }
     }
 
-    // Reads every sei mirror under an index directory; malformed files are
-    // skipped here because the verifier reports them separately.
+    // Reads every legal sei mirror under an index directory; files that fail
+    // strict schema parsing or whose declared name does not match the file name
+    // are skipped here because the verifier reports them separately.
     public static IEnumerable<SeiIndex> Load(string directory)
     {
         var seiDirectory = Path.Combine(directory, "sei");
@@ -166,17 +167,27 @@ public static class CatalogFile
                 .OrderBy(path => path, StringComparer.Ordinal)
         )
         {
-            SeiIndex? index = null;
+            var name = Path.GetFileNameWithoutExtension(file);
+            if (!SeiName.IsValid(name))
+            {
+                continue;
+            }
+
+            byte[] bytes;
             try
             {
-                index = JsonSerializer.Deserialize(
-                    File.ReadAllBytes(file),
-                    SeikoJsonContext.Default.SeiIndex
-                );
+                bytes = File.ReadAllBytes(file);
             }
-            catch (JsonException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
 
-            if (index is not null)
+            if (
+                IndexDocument.TryParseSei(bytes, out var index, out _)
+                && index is not null
+                && string.Equals(index.Name, name, StringComparison.Ordinal)
+            )
             {
                 yield return index;
             }
