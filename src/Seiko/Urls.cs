@@ -2944,15 +2944,12 @@ public static class Urls
         || token.StartsWith("//", StringComparison.Ordinal)
         || token.StartsWith("\\\\", StringComparison.Ordinal);
 
-    // A nested HTTP(S) marker inside path data has two separate roles:
-    // - a DNS-domain authority is repository/path data: its userinfo may be
-    //   any legal label, including one-letter, uppercase, Unicode or
-    //   punctuation-only labels, so the whole location is fingerprinted;
-    // - a loopback, IP-literal or single-label intranet authority is a
-    //   credential-bearing address unless its userinfo has the legacy
-    //   path-label spelling (a version label with a digit or at least two
-    //   lowercase letters); ADR-0015 strips its userinfo instead of deriving
-    //   a stable credential identity.
+    // A nested HTTP(S) marker inside path data is path data by default: any
+    // userinfo spelling may be a package/version label, including one-letter,
+    // uppercase, Unicode, mixed-punctuation or pure-punctuation labels, so
+    // its location identity is fingerprinted independently of the embedded
+    // authority host. Only an explicit credential userinfo marker (the
+    // conventional "user" / "ACCESSKEY" forms) is stripped per ADR-0015.
     private static bool IsCredentialBearingAddress(string token)
     {
         int authorityStart;
@@ -2991,187 +2988,29 @@ public static class Urls
             return false;
         }
 
-        var hostStart = at + 1;
-        var host = token.AsSpan(hostStart, authorityEnd - hostStart);
-        return IsCredentialUserInfo(
-            token.AsSpan(authorityStart, at - authorityStart),
-            host
-        );
+        return IsCredentialUserInfo(token.AsSpan(authorityStart, at - authorityStart));
     }
 
-    private static bool IsDnsDomainHost(ReadOnlySpan<char> host)
-    {
-        if (host.IsEmpty || host[0] == '[')
-        {
-            return false;
-        }
-
-        var port = host.IndexOf(':');
-        if (port >= 0)
-        {
-            host = host[..port];
-        }
-
-        if (host.IsEmpty || host.IndexOf('.') < 0)
-        {
-            return false;
-        }
-
-        var hasLetter = false;
-        foreach (var rune in host.EnumerateRunes())
-        {
-            if (Rune.IsLetter(rune))
-            {
-                hasLetter = true;
-                continue;
-            }
-
-            if (Rune.IsLetterOrDigit(rune) || rune.Value is '.' or '-')
-            {
-                continue;
-            }
-
-            return false;
-        }
-
-        return hasLetter;
-    }
-
-    private static bool IsCredentialUserInfo(ReadOnlySpan<char> userInfo, ReadOnlySpan<char> host)
+    private static bool IsCredentialUserInfo(ReadOnlySpan<char> userInfo)
     {
         if (userInfo.IsEmpty)
         {
             return false;
         }
 
-        if (IsDnsDomainHost(host))
-        {
-            return false;
-        }
-
-        var colon = userInfo.IndexOf(':');
-        if (colon < 0)
-        {
-            return !IsPathDataLabel(userInfo);
-        }
-
-        var password = userInfo[(colon + 1)..];
-        return password.IsEmpty || !IsPathDataPassword(password);
+        return IsCredentialMarker(userInfo, "user")
+            || IsCredentialMarker(userInfo, "ACCESSKEY");
     }
 
-    private static bool IsPathDataPassword(ReadOnlySpan<char> password)
+    private static bool IsCredentialMarker(ReadOnlySpan<char> userInfo, ReadOnlySpan<char> marker)
     {
-        if (password.IsEmpty)
+        if (!userInfo.StartsWith(marker, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
-        if (IsRepeatedPunctuationLabel(password))
-        {
-            return true;
-        }
-
-        var hasDigit = false;
-        var hasLower = false;
-        foreach (var rune in password.EnumerateRunes())
-        {
-            if (rune.IsAscii)
-            {
-                var character = (char)rune.Value;
-                if (!IsPathLabelCharacter(character))
-                {
-                    return false;
-                }
-
-                hasDigit |= char.IsAsciiDigit(character);
-                hasLower |= char.IsAsciiLetterLower(character);
-                continue;
-            }
-
-            if (Rune.IsLetterOrDigit(rune))
-            {
-                hasDigit = true;
-                continue;
-            }
-
-            if (rune.Value is '.' or '-' or '_' or '+' or '~')
-            {
-                continue;
-            }
-
-            return false;
-        }
-
-        return hasDigit || (hasLower && password.Length >= 2);
+        return userInfo.Length == marker.Length || userInfo[marker.Length] == ':';
     }
-
-    private static bool IsPathDataLabel(ReadOnlySpan<char> label)
-    {
-        if (label.IsEmpty)
-        {
-            return false;
-        }
-
-        var hasDigit = false;
-        var hasLower = false;
-        foreach (var rune in label.EnumerateRunes())
-        {
-            if (rune.IsAscii)
-            {
-                var character = (char)rune.Value;
-                if (!IsPathLabelCharacter(character))
-                {
-                    return false;
-                }
-
-                hasDigit |= char.IsAsciiDigit(character);
-                hasLower |= char.IsAsciiLetterLower(character);
-                continue;
-            }
-
-            if (Rune.IsLetterOrDigit(rune))
-            {
-                hasDigit = true;
-                continue;
-            }
-
-            if (rune.Value is '.' or '-' or '_' or '+' or '~')
-            {
-                continue;
-            }
-
-            return false;
-        }
-
-        return hasDigit || hasLower;
-    }
-
-    private static bool IsRepeatedPunctuationLabel(ReadOnlySpan<char> value)
-    {
-        if (value.IsEmpty)
-        {
-            return false;
-        }
-
-        var first = value[0];
-        if (!char.IsPunctuation(first) && !char.IsSymbol(first))
-        {
-            return false;
-        }
-
-        foreach (var character in value)
-        {
-            if (character != first)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool IsPathLabelCharacter(char character) =>
-        char.IsAsciiLetterOrDigit(character) || character is '.' or '-' or '_' or '+' or '~';
 
     private static bool HasPlainHttpAuthority(string value)
     {
@@ -4280,11 +4119,9 @@ public static class Urls
                 builder.Append(token, cursor, authorityStart - cursor);
                 if (preservePathIdentity)
                 {
-                    var hostStart = at + 1;
                     if (
                         IsCredentialUserInfo(
-                            token.AsSpan(authorityStart, at - authorityStart),
-                            token.AsSpan(hostStart, authorityEnd - hostStart)
+                            token.AsSpan(authorityStart, at - authorityStart)
                         )
                     )
                     {

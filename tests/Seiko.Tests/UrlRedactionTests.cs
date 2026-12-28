@@ -2327,6 +2327,84 @@ public sealed class UrlRedactionTests
     }
 
     [Theory]
+    [InlineData("pkg:v", "pkg:x", "*d5e0d51d40e1bfa4", "*8e9241c0b298d93f")]
+    [InlineData("pkg:RELEASE", "pkg:RC", "*2b85496915275b2b", "*51562dd8d1725742")]
+    [InlineData("pkg:+-", "pkg:-+", "*6c08ff21d01cab59", "*602d58f5077d409e")]
+    [InlineData("pkg:rc!a", "pkg:rc!b", "*6ac34a2be09be216", "*b89184fe04e35bbc")]
+    [InlineData("pkg:Va", "pkg:Xb", "*f0758549628df49a", "*922611a55fda561f")]
+    [InlineData("pkg:++", "pkg:--", "*3ed64ee2a2a01981", "*ff5dac012bf14d26")]
+    [InlineData("pkg:!", "pkg:~", "*731f575bdabc9c5e", "*b639b908b30dfac7")]
+    [InlineData("pkg:...", "pkg:___", "*9d0186e146b0f507", "*201a4e6fdaed2fe0")]
+    public void Redaction_PathIdentityIndependentOfEmbeddedAuthorityHost(
+        string firstLabel,
+        string secondLabel,
+        string firstHash,
+        string secondHash
+    )
+    {
+        foreach (
+            var host in new[]
+            {
+                "v1.net",
+                "internal",
+                "localhost",
+                "127.0.0.1",
+                "[::1]:8080",
+                "v1.net.",
+                "v1.net.:8080",
+            }
+        )
+        {
+            foreach (var boundary in new[] { " ", "%20" })
+            {
+                var first =
+                    $"https://127.0.0.1/p{boundary}http://{firstLabel}@{host}/path";
+                var second =
+                    $"https://127.0.0.1/p{boundary}http://{secondLabel}@{host}/path";
+                var firstExpected =
+                    $"https://127.0.0.1/p%20http://{firstHash}@{host}/path";
+                var secondExpected =
+                    $"https://127.0.0.1/p%20http://{secondHash}@{host}/path";
+
+                Assert.Equal(firstExpected, Urls.RedactAddress(first));
+                Assert.Equal(firstExpected, Urls.RedactUrlAddress(first));
+                Assert.Equal(firstExpected, Urls.RedactValue(first));
+                Assert.Equal(firstExpected, Urls.Redact(new Uri(first)));
+                Assert.Equal(secondExpected, Urls.RedactAddress(second));
+                Assert.Equal(secondExpected, Urls.RedactUrlAddress(second));
+                Assert.Equal(secondExpected, Urls.RedactValue(second));
+                Assert.Equal(secondExpected, Urls.Redact(new Uri(second)));
+                Assert.NotEqual(Urls.RedactAddress(first), Urls.RedactAddress(second));
+                Assert.NotEqual(
+                    Urls.RedactUrlAddress(first),
+                    Urls.RedactUrlAddress(second)
+                );
+                Assert.NotEqual(Urls.RedactValue(first), Urls.RedactValue(second));
+                Assert.NotEqual(
+                    Urls.Redact(new Uri(first)),
+                    Urls.Redact(new Uri(second))
+                );
+            }
+        }
+    }
+
+    [Fact]
+    public void Redaction_PathIdentityDistinguishesUnicodeAuthorityPaths()
+    {
+        const string first =
+            "https://127.0.0.1/p%20http://pkg:v@例子.测试/path";
+        const string second =
+            "https://127.0.0.1/p%20http://pkg:x@例子.测试/path";
+
+        Assert.NotEqual(Urls.RedactAddress(first), Urls.RedactAddress(second));
+        Assert.NotEqual(Urls.RedactUrlAddress(first), Urls.RedactUrlAddress(second));
+        Assert.NotEqual(Urls.RedactValue(first), Urls.RedactValue(second));
+        Assert.NotEqual(Urls.Redact(new Uri(first)), Urls.Redact(new Uri(second)));
+        Assert.Equal(Urls.RedactAddress(first), Urls.RedactAddress(first));
+        Assert.Equal(Urls.RedactAddress(second), Urls.RedactAddress(second));
+    }
+
+    [Theory]
     [InlineData("pkg:%76", "pkg:v", "*d5e0d51d40e1bfa4")]
     [InlineData("pkg:%78", "pkg:x", "*8e9241c0b298d93f")]
     [InlineData("pkg:%52%45%4C%45%41%53%45", "pkg:RELEASE", "*2b85496915275b2b")]

@@ -5147,37 +5147,46 @@ public sealed class MirrorTests
     }
 
     [Theory]
-    [InlineData("%20", "pkg:v", "pkg:x", "*d5e0d51d40e1bfa4", "*8e9241c0b298d93f")]
-    [InlineData(" ", "pkg:v", "pkg:x", "*d5e0d51d40e1bfa4", "*8e9241c0b298d93f")]
-    [InlineData("%20", "pkg:++", "pkg:--", "*3ed64ee2a2a01981", "*ff5dac012bf14d26")]
-    [InlineData(" ", "pkg:++", "pkg:--", "*3ed64ee2a2a01981", "*ff5dac012bf14d26")]
-    [InlineData("%20", "pkg:!", "pkg:~", "*731f575bdabc9c5e", "*b639b908b30dfac7")]
-    [InlineData(" ", "pkg:!", "pkg:~", "*731f575bdabc9c5e", "*b639b908b30dfac7")]
-    [InlineData("%20", "pkg:...", "pkg:___", "*9d0186e146b0f507", "*201a4e6fdaed2fe0")]
-    [InlineData(" ", "pkg:...", "pkg:___", "*9d0186e146b0f507", "*201a4e6fdaed2fe0")]
+    [InlineData("%20", "pkg:v", "pkg:x", "*d5e0d51d40e1bfa4", "*8e9241c0b298d93f", "v1.net")]
+    [InlineData(" ", "pkg:v", "pkg:x", "*d5e0d51d40e1bfa4", "*8e9241c0b298d93f", "v1.net")]
+    [InlineData("%20", "pkg:v", "pkg:x", "*d5e0d51d40e1bfa4", "*8e9241c0b298d93f", "internal")]
+    [InlineData(" ", "pkg:v", "pkg:x", "*d5e0d51d40e1bfa4", "*8e9241c0b298d93f", "internal")]
+    [InlineData("%20", "pkg:+-", "pkg:-+", "*6c08ff21d01cab59", "*602d58f5077d409e", "localhost")]
+    [InlineData(" ", "pkg:+-", "pkg:-+", "*6c08ff21d01cab59", "*602d58f5077d409e", "localhost")]
+    [InlineData("%20", "pkg:+-", "pkg:-+", "*6c08ff21d01cab59", "*602d58f5077d409e", "127.0.0.1")]
+    [InlineData(" ", "pkg:+-", "pkg:-+", "*6c08ff21d01cab59", "*602d58f5077d409e", "127.0.0.1")]
+    [InlineData("%20", "pkg:+-", "pkg:-+", "*6c08ff21d01cab59", "*602d58f5077d409e", "[::1]:8080")]
+    [InlineData(" ", "pkg:+-", "pkg:-+", "*6c08ff21d01cab59", "*602d58f5077d409e", "[::1]:8080")]
+    [InlineData("%20", "pkg:++", "pkg:--", "*3ed64ee2a2a01981", "*ff5dac012bf14d26", "v1.net")]
+    [InlineData(" ", "pkg:++", "pkg:--", "*3ed64ee2a2a01981", "*ff5dac012bf14d26", "v1.net")]
+    [InlineData("%20", "pkg:!", "pkg:~", "*731f575bdabc9c5e", "*b639b908b30dfac7", "v1.net")]
+    [InlineData(" ", "pkg:!", "pkg:~", "*731f575bdabc9c5e", "*b639b908b30dfac7", "v1.net")]
+    [InlineData("%20", "pkg:...", "pkg:___", "*9d0186e146b0f507", "*201a4e6fdaed2fe0", "v1.net")]
+    [InlineData(" ", "pkg:...", "pkg:___", "*9d0186e146b0f507", "*201a4e6fdaed2fe0", "v1.net")]
     public void OnlineHttpStatus_PreservesVersionPathIdentityWhenPrimaryFailsAndMirrorSucceeds(
         string boundary,
         string primaryLabel,
         string mirrorLabel,
         string primaryHash,
-        string mirrorHash
+        string mirrorHash,
+        string host
     )
     {
         using var fixture = HelloFixture();
         using var server = new TestHttpServer(fixture.SourceDirectory);
-        var primaryRequest = $"/p%20http://{primaryLabel}@v1.net/index.json";
-        var mirrorRequest = $"/p%20http://{mirrorLabel}@v1.net/index.json";
-        var mirrorCatalogRequest = $"/p%20http://{mirrorLabel}@v1.net/catalog.json";
-        server.AddPathPrefix($"/p%20http://{mirrorLabel}@v1.net/");
+        var primaryRequest = $"/p%20http://{primaryLabel}@{host}/index.json";
+        var mirrorRequest = $"/p%20http://{mirrorLabel}@{host}/index.json";
+        var mirrorCatalogRequest = $"/p%20http://{mirrorLabel}@{host}/catalog.json";
+        server.AddPathPrefix($"/p%20http://{mirrorLabel}@{host}/");
         server.OverrideStatus(primaryRequest, 404, "Not Found");
         var primaryRaw =
-            server.BaseUrl + "p" + boundary + $"http://{primaryLabel}@v1.net/index.json";
+            server.BaseUrl + "p" + boundary + $"http://{primaryLabel}@{host}/index.json";
         var mirrorRaw =
-            server.BaseUrl + "p" + boundary + $"http://{mirrorLabel}@v1.net/index.json";
+            server.BaseUrl + "p" + boundary + $"http://{mirrorLabel}@{host}/index.json";
         var primaryDisplay =
-            server.BaseUrl + $"p%20http://{primaryHash}@v1.net/index.json";
+            server.BaseUrl + $"p%20http://{primaryHash}@{host}/index.json";
         var mirrorDisplay =
-            server.BaseUrl + $"p%20http://{mirrorHash}@v1.net/index.json";
+            server.BaseUrl + $"p%20http://{mirrorHash}@{host}/index.json";
         WriteSourcesConfig(fixture, [SourceBlock("first", primaryRaw, [mirrorRaw])]);
         var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
 
@@ -6255,6 +6264,30 @@ public sealed class MirrorTests
         "http://127.0.0.1/p http://pkg:___@v1.net/path",
         "http://127.0.0.1/p%20http://*9d0186e146b0f507@v1.net/path",
         "http://127.0.0.1/p%20http://*201a4e6fdaed2fe0@v1.net/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p%20http://pkg:v@internal/path",
+        "http://127.0.0.1/p%20http://pkg:x@internal/path",
+        "http://127.0.0.1/p%20http://*d5e0d51d40e1bfa4@internal/path",
+        "http://127.0.0.1/p%20http://*8e9241c0b298d93f@internal/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p http://pkg:v@internal/path",
+        "http://127.0.0.1/p http://pkg:x@internal/path",
+        "http://127.0.0.1/p%20http://*d5e0d51d40e1bfa4@internal/path",
+        "http://127.0.0.1/p%20http://*8e9241c0b298d93f@internal/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p%20http://pkg:+-@localhost/path",
+        "http://127.0.0.1/p%20http://pkg:-+@localhost/path",
+        "http://127.0.0.1/p%20http://*6c08ff21d01cab59@localhost/path",
+        "http://127.0.0.1/p%20http://*602d58f5077d409e@localhost/path"
+    )]
+    [InlineData(
+        "http://127.0.0.1/p http://pkg:+-@localhost/path",
+        "http://127.0.0.1/p http://pkg:-+@localhost/path",
+        "http://127.0.0.1/p%20http://*6c08ff21d01cab59@localhost/path",
+        "http://127.0.0.1/p%20http://*602d58f5077d409e@localhost/path"
     )]
     public void SourceStatusAndList_PreserveDistinctCrossSegmentAndEncodedSpacePaths(
         string index,
