@@ -12,6 +12,10 @@ internal static class OriginSnapshot
     // rename; they carry this suffix.
     public const string TempSuffix = ".tmp-";
 
+    private const string Extension = ".sei";
+    private const int DigestLength = 64;
+    private const int GuidLength = 32;
+
     public static string Folder(string storeRoot) => Path.Combine(storeRoot, FolderName);
 
     public static string SnapshotPath(string storeRoot, string name, string sha256) =>
@@ -28,6 +32,89 @@ internal static class OriginSnapshot
 
     public static string FileName(string name, string sha256) =>
         $"{name}-{Hashing.NormalizeSha256(sha256)}.sei";
+
+    public static string TempPath(string destination) =>
+        destination + TempSuffix + Guid.NewGuid().ToString("N");
+
+    // The real temp name is the complete formal snapshot name followed by
+    // `.tmp-<guid>`; a formal name may itself contain `.tmp-`, so it is only
+    // a temp when the suffix sits after the full `<name>-<sha>.sei` shape.
+    public static bool IsTempName(string fileName, out string snapshotFileName)
+    {
+        snapshotFileName = "";
+        if (fileName.Length <= TempSuffix.Length + GuidLength)
+        {
+            return false;
+        }
+
+        var guidStart = fileName.Length - GuidLength;
+        if (!Hashing.IsLowerHex(fileName.AsSpan(guidStart)))
+        {
+            return false;
+        }
+
+        var markerStart = guidStart - TempSuffix.Length;
+        if (
+            !fileName
+                .AsSpan(markerStart, TempSuffix.Length)
+                .SequenceEqual(TempSuffix.AsSpan())
+        )
+        {
+            return false;
+        }
+
+        var snapshot = fileName[..markerStart];
+        if (!IsFormalName(snapshot))
+        {
+            return false;
+        }
+
+        snapshotFileName = snapshot;
+        return true;
+    }
+
+    private static bool IsFormalName(string fileName)
+    {
+        if (!fileName.EndsWith(Extension, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var stem = fileName[..^Extension.Length];
+        if (stem.Length <= DigestLength + 1)
+        {
+            return false;
+        }
+
+        var digestStart = stem.Length - DigestLength;
+        if (stem[digestStart - 1] != '-' || !Hashing.IsLowerHex(stem.AsSpan(digestStart)))
+        {
+            return false;
+        }
+
+        return SeiName.IsValid(stem[..(digestStart - 1)]);
+    }
+
+    // Capture holds its temp file with FileShare.None while copying and
+    // verifying. A live handle means the file is still being written, not a
+    // torn leftover; clean skips it and the next run reclaims it.
+    public static bool IsCaptureInProgress(string tempPath)
+    {
+        try
+        {
+            using var _ = new FileStream(
+                tempPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.None
+            );
+            return false;
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+    }
 
     // A local copy counts the bytes it writes, because the source can grow
     // after the callers' pre-copy size check (ADR-0024 input budget).
@@ -74,7 +161,7 @@ internal static class OriginSnapshot
             return destination;
         }
 
-        var temp = destination + TempSuffix + Guid.NewGuid().ToString("N");
+        var temp = TempPath(destination);
         try
         {
             CopyBounded(sourcePath, temp);
