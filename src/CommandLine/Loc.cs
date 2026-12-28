@@ -413,8 +413,8 @@ internal static partial class Loc
         },
     };
 
-    // The binary builds with InvariantGlobalization, so CurrentUICulture is
-    // always invariant; the UI language is read from the environment instead.
+    // The UI language is read from the environment (and the Windows UI
+    // language) so localized text does not depend on the process culture.
     public static void Configure(string? culture)
     {
         var name = (culture ?? Detect()).ToLowerInvariant();

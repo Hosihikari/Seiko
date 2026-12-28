@@ -3,7 +3,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>sk</AssemblyName>
     <PublishAot>true</PublishAot>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Path collision checks rely on Unicode normalization (NFC/NFD). -->
   </PropertyGroup>
 
   <ItemGroup>
