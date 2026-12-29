@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/Hosihikari/Seiko/actions/workflows/ci.yml/badge.svg)](https://github.com/Hosihikari/Seiko/actions/workflows/ci.yml)
 
-Seiko is a general-purpose package manager under Hosihikari: any project can use it to distribute sei. **Seiko** is the product name; `sei` (星) is the unit name — one package is a sei, and the English plural is also `sei`. The CLI command is `sk`, short for Seiko.
+Seiko is a package-based environment manager under Hosihikari: any project can use it to distribute sei. It deploys files declaratively: Seiko never runs package code — there are no install scripts or lifecycle hooks — and `sk` does not modify `PATH`, shell configuration, or system services. **Seiko** is the product name; `sei` (星) is the unit name — one package is a sei, and the English plural is also `sei`. The CLI command is `sk`, short for Seiko.
 
 ## Install
 
@@ -50,7 +50,7 @@ Upgrade by re-running the installer; uninstall by deleting `sk` and `seiko-mcp` 
 ## Quick start
 
 ```bash
-sk init            # write seiko.conf with the official index
+sk init            # write seiko.conf with the default source
 sk add <name>      # add a direct declaration and sync
 sk list            # inspect the lock
 ```
@@ -61,7 +61,7 @@ sk list            # inspect the lock
 
 | Command                                         | Description                                                                                                                                                                                                                                                                             |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sk init`                                       | Atomically writes a minimal `seiko.conf` with the required `schemaVersion` and the official index as source `official`.                                                                                                                                                                 |
+| `sk init`                                       | Atomically writes a minimal `seiko.conf` with the required `schemaVersion` and the default source `official`; keep, remove, or replace it, or configure multiple sources alongside it (including self-hosted ones).                                                                     |
 | `sk sync [--frozen \| --locked]`                | Reads `seiko.conf`, resolves sei from configured static indexes (local or HTTPS), selects an artifact by `rid` and artifact prerequisites, verifies SHA-256, deploys files into the install root, and writes `seiko.lock.json`. The resolved root is printed. `sk install` is an alias. |
 | `sk add <name>[@range]... [--remove <name>]...` | Edits direct declarations and syncs in one transaction. Adding without a range records `[version, next-major)` (or the next minor for `0.y.z`); repeating `add A` re-resolves A within its range.                                                                                       |
 | `sk add <path>`                                 | Installs a local `.sei` file instead; see [Local `.sei` files](#local-sei-files).                                                                                                                                                                                                       |
@@ -119,7 +119,7 @@ Common options and modes:
 
 ### Sources and authentication
 
-A source may be a local path or an http(s) index; a local source may name its directory, which then supplies `index.json`. The official index is `https://raw.githubusercontent.com/Hosihikari/SeiIndex/main/index.json`. HTTP(S) sources may also define same-origin `mirrors`: each command tries the primary index and mirrors in order, sticks with the first location that provides a valid root `index.json`, and resolves relative artifact URLs against that location. `--offline` likewise picks the first location with a valid cached root. Each location uses its own host token.
+A source may be a local path or an http(s) index; a local source may name its directory, which then supplies `index.json`. The default index is `https://raw.githubusercontent.com/Hosihikari/SeiIndex/main/index.json` — a convenience default written by `sk init`, not the only source; multiple sources can be configured and are read in declaration order. Any static HTTPS index or local directory with the same layout works, including self-hosted and private sources. HTTP(S) sources may also define same-origin `mirrors`: each command tries the primary index and mirrors in order, sticks with the first location that provides a valid root `index.json`, and resolves relative artifact URLs against that location. `--offline` likewise picks the first location with a valid cached root. Each location uses its own host token.
 
 Private sources use host-keyed bearer tokens: set `SEIKO_TOKEN_<HOST>` where ASCII letters and digits are uppercased and every other UTF-8 byte is written as `_XX`, for example `SEIKO_TOKEN_PACKAGES_2EEXAMPLE_2ECOM` for `packages.example.com`. Tokens are only sent over HTTPS to the index host or to hosts listed in the source's `tokenHosts`; project configuration cannot name an arbitrary environment variable.
 
@@ -135,6 +135,10 @@ Every selected version is cross-checked against other sources for conflicting di
 - Payload files are deployed by reflink when the filesystem supports it (APFS, btrfs, XFS), otherwise by hardlink on the same volume, otherwise by copy. The store records a SHA-256 for every file, so a corrupt cached artifact is downloaded again and `sk cache verify` checks the payload too. Hardlinked payload files must not be edited in place; editing them also edits the store.
 - Unix modes are limited to `0000–0777`: setuid, setgid, and sticky bits are rejected by deployment and `sk index verify`. Extraction is capped at 100,000 entries, 1 GiB per entry, and 4 GiB total; artifact inputs are also capped at 4 GiB, whether downloaded or copied from an origin file.
 - Payload paths must be unique ignoring case and Unicode normalization. A deployment that would write both `A.txt`/`a.txt` or NFC/NFD forms of one name is rejected, so roots stay consistent across case-sensitive, case-insensitive, and Unicode-normalizing volumes.
+
+### No side effects
+
+Seiko manages files in the install root and shared content-addressed store, not the host environment: installing, upgrading, or removing a sei never executes package code — there are no install scripts or lifecycle hooks, and `modes` only sets permission bits — and `sk` does not modify `PATH`, shell configuration, or system services. Seiko's state lives in the install root (declaration, lock, local state, and deployed files) and the store; `sk init` writes only a minimal `seiko.conf`, `--dry-run` downloads no payloads and writes no config, lock, or deployment, and mutations are committed as transactions with preview and rollback.
 
 ### Output and diagnostics
 
@@ -166,9 +170,9 @@ Claude Desktop (`claude_desktop_config.json`):
 
 Add `"--allow-mutations"` to `args` to enable mutation tools. `seiko-mcp --help` lists the options and `seiko-mcp --version` prints the build.
 
-## Official index
+## Default source
 
-The official static index is maintained in [Hosihikari/SeiIndex](https://github.com/Hosihikari/SeiIndex). `sk init` writes it as the `official` source; remove or replace that entry to use another index. Any static HTTPS index or local directory with the same layout works, and private sources use the same mechanism.
+The default static index is maintained in [Hosihikari/SeiIndex](https://github.com/Hosihikari/SeiIndex). `sk init` writes it as source `official` by default; this is only a convenience default, neither the only source nor a bar to adding others. Keep, remove, or replace it, or add multiple sources alongside it. Seiko does not depend on this repository: any static HTTPS index or local directory with the same layout works, so self-hosted and custom sources are supported, and private sources use the same mechanism.
 
 ## Build and test
 

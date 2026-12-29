@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/Hosihikari/Seiko/actions/workflows/ci.yml/badge.svg)](https://github.com/Hosihikari/Seiko/actions/workflows/ci.yml)
 
-Seiko 是星光旗下的通用包管理器：任何项目都可以用它分发 sei。**Seiko** 是产品名，`sei`（星）是单位名——一个包就是一个 sei，英文单复数都写作 `sei`。CLI 命令是 `sk`，即 Seiko 的缩写。
+Seiko 是星光旗下的基于包的环境管理器：任何项目都可以用它分发 sei。它只声明式地部署文件：Seiko 不执行包代码——没有安装脚本或生命周期钩子——`sk` 也不修改 `PATH`、shell 配置或系统服务。**Seiko** 是产品名，`sei`（星）是单位名——一个包就是一个 sei，英文单复数都写作 `sei`。CLI 命令是 `sk`，即 Seiko 的缩写。
 
 ## 安装
 
@@ -50,7 +50,7 @@ sha256sum -c SHA256SUMS --ignore-missing
 ## 快速开始
 
 ```bash
-sk init            # 写入带官方索引的 seiko.conf
+sk init            # 写入带默认源的 seiko.conf
 sk add <name>      # 添加直接声明并同步
 sk list            # 查看锁
 ```
@@ -61,7 +61,7 @@ sk list            # 查看锁
 
 | 命令                                            | 说明                                                                                                                                                                                    |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sk init`                                       | 原子写入最小 `seiko.conf`，包含必填 `schemaVersion` 与官方索引源 `official`。                                                                                                           |
+| `sk init`                                       | 原子写入最小 `seiko.conf`，包含必填 `schemaVersion` 与默认源 `official`；可保留、删除或替换它，也可同时配置多个源（包括自建源）。                                                       |
 | `sk sync [--frozen \| --locked]`                | 读 `seiko.conf`，从配置的静态索引（本地或 HTTPS）解析 sei，按 `rid` 与构件前置条件选构件并校验 SHA-256，部署到安装根，写 `seiko.lock.json`，并显示解析到的安装根。`sk install` 是别名。 |
 | `sk add <name>[@range]... [--remove <name>]...` | 在同一事务里修改直接声明并同步。不带范围写入 `[版本, 下一主版本)`（`0.y.z` 为下一小版本）；重复 `add A` 在现有范围内重新解析 A。                                                        |
 | `sk add <path>`                                 | 改为安装本地 `.sei` 文件；见[本地 `.sei` 文件](#本地-sei-文件)。                                                                                                                        |
@@ -119,7 +119,7 @@ sk list            # 查看锁
 
 ### 源与认证
 
-源可以是本地路径或 http(s) 索引；本地源可以写成目录，由目录内的 `index.json` 作索引；官方索引是 `https://raw.githubusercontent.com/Hosihikari/SeiIndex/main/index.json`。HTTP(S) 源还可以配置同源 `mirrors`：每个命令按主索引与镜像的声明顺序尝试，选中第一个给出有效根 `index.json` 的位置并保持不变，相对构件 URL 按该位置解析。`--offline` 同样选择第一个有有效缓存根索引的位置。每个位置使用自己 host 的 token。
+源可以是本地路径或 http(s) 索引；本地源可以写成目录，由目录内的 `index.json` 作索引。默认索引是 `https://raw.githubusercontent.com/Hosihikari/SeiIndex/main/index.json`，它只是 `sk init` 写入的便利默认值，并不是唯一来源；可以同时配置多个源，解析按声明顺序进行。任何同布局的静态 HTTPS 索引或本地目录都可以作为源，也支持自建或私有源。HTTP(S) 源还可以配置同源 `mirrors`：每个命令按主索引与镜像的声明顺序尝试，选中第一个给出有效根 `index.json` 的位置并保持不变，相对构件 URL 按该位置解析。`--offline` 同样选择第一个有有效缓存根索引的位置。每个位置使用自己 host 的 token。
 
 私有源用按主机名派生的 bearer token：设置 `SEIKO_TOKEN_<HOST>`，ASCII 字母与数字转大写，其余字符的每个 UTF-8 字节写成 `_XX`，例如 `packages.example.com` 对应 `SEIKO_TOKEN_PACKAGES_2EEXAMPLE_2ECOM`。token 只通过 HTTPS 发给索引主机或该源 `tokenHosts` 中列出的主机；项目配置不能指定任意环境变量。
 
@@ -135,6 +135,10 @@ sk list            # 查看锁
 - 载荷文件按文件系统能力部署：优先 reflink（APFS、btrfs、XFS），否则同卷硬链接，最后复制。存储为每个文件记录 SHA-256，损坏的缓存构件会重新下载，`sk cache verify` 也会校验载荷。硬链接的载荷文件不能原地编辑，否则会同时改到存储。
 - Unix 模式只允许 `0000–0777`：setuid、setgid、sticky 会被部署与 `sk index verify` 拒绝。解包上限为 100,000 条目、单文件 1 GiB、总计 4 GiB；构件输入（无论下载还是复制 origin 文件）同样上限 4 GiB。
 - 载荷路径在忽略大小写与 Unicode 规范化后必须唯一。同时写入 `A.txt`/`a.txt` 或同一名字的 NFC/NFD 形式的部署会被拒绝，保证安装根在大小写敏感、不敏感与 Unicode 规范化卷上行为一致。
+
+### 无副作用
+
+Seiko 只管理安装根与共享内容寻址存储中的文件，不接管宿主环境：安装、升级和卸载 sei 都不执行包代码——没有安装脚本或生命周期钩子，`modes` 只设置文件权限——`sk` 也不修改 `PATH`、shell 配置或系统服务。Seiko 的状态放在安装根（声明、锁、本地状态与部署文件）和存储中；`sk init` 只写最小 `seiko.conf`，`--dry-run` 不下载载荷也不写配置、锁或部署，变更以事务提交并可预览、回滚。
 
 ### 输出与诊断
 
@@ -166,9 +170,9 @@ Claude Desktop（`claude_desktop_config.json`）：
 
 在 `args` 中加入 `"--allow-mutations"` 可启用变更工具。`seiko-mcp --help` 列出选项，`seiko-mcp --version` 打印构建版本。
 
-## 官方索引
+## 默认源
 
-官方静态索引维护在 [Hosihikari/SeiIndex](https://github.com/Hosihikari/SeiIndex)。`sk init` 默认把它写成 `official` 源；删除或替换该条目即可改用其他索引。任何同布局的静态 HTTPS 索引或本地目录都可以作为源，私有源使用同一套机制。
+默认静态索引维护在 [Hosihikari/SeiIndex](https://github.com/Hosihikari/SeiIndex)。`sk init` 默认把它写成源 `official`；这只是便利默认值，不是唯一来源，也不排斥其他源。你可以保留、删除或替换它，也可以同时添加多个源；Seiko 不依赖这个仓库，任何同布局的静态 HTTPS 索引或本地目录都可以作为源，支持自建或自托管源，私有源使用同一套机制。
 
 ## 构建与测试
 

@@ -15,6 +15,11 @@ public sealed class HelpTests
         Assert.Equal(0, exitCode);
 
         Assert.Contains("Examples:", text, StringComparison.Ordinal);
+        Assert.Contains(
+            "Seiko package-based environment manager",
+            text,
+            StringComparison.Ordinal
+        );
         Assert.Contains("https://hoshi.srcz.one/seiko/", text, StringComparison.Ordinal);
         foreach (var command in new[] { "audit", "rollback", "search", "info", "doctor" })
         {
@@ -33,7 +38,7 @@ public sealed class HelpTests
         Assert.False(string.IsNullOrEmpty(text), "localized help produced no output");
         Assert.Equal(0, exitCode);
 
-        Assert.Contains("Seiko 通用包管理器", text, StringComparison.Ordinal);
+        Assert.Contains("Seiko 基于包的环境管理器", text, StringComparison.Ordinal);
         Assert.Contains("示例", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Write a seiko.conf template.", text, StringComparison.Ordinal);
     }

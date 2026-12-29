@@ -13,7 +13,7 @@ internal static partial class Loc
         {
             ["help.examples"] = ["Examples"],
             ["help.docs"] = ["Docs"],
-            ["cmd.root"] = ["sk - Seiko general-purpose package manager (sk is short for Seiko)"],
+            ["cmd.root"] = ["sk - Seiko package-based environment manager (sk is short for Seiko)"],
             ["cmd.init"] = ["Write a seiko.conf template."],
             ["cmd.sync"] = ["Resolve sei and deploy files into the install root."],
             ["cmd.add"] = ["Add a direct sei declaration and sync."],
@@ -176,7 +176,7 @@ internal static partial class Loc
         {
             ["help.examples"] = ["示例"],
             ["help.docs"] = ["文档"],
-            ["cmd.root"] = ["sk - Seiko 通用包管理器（sk 是 Seiko 的缩写）"],
+            ["cmd.root"] = ["sk - Seiko 基于包的环境管理器（sk 是 Seiko 的缩写）"],
             ["cmd.init"] = ["写入 seiko.conf 模板。"],
             ["cmd.sync"] = ["解析 sei 并把文件部署到安装根。"],
             ["cmd.add"] = ["添加直接 sei 声明并同步。"],
