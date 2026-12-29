@@ -574,7 +574,12 @@ public static class Deployer
 
             foreach (var relative in modeChanges)
             {
-                transaction.WillChange(relative);
+                // A mode-only change leaves the content unchanged, so its
+                // postimage is the file's current bytes.
+                transaction.WillChange(
+                    relative,
+                    sha256: Hashing.Sha256File(Native(root, relative))
+                );
             }
 
             foreach (var relative in retained)
@@ -585,7 +590,10 @@ public static class Deployer
                 // another would leave the real file behind on recovery.
                 var temporary = DetachTemporaryName(relative);
                 detachTemporaries[relative] = temporary;
-                transaction.WillChange(relative);
+                transaction.WillChange(
+                    relative,
+                    sha256: Hashing.Sha256File(Native(root, relative))
+                );
                 transaction.WillCreateTemporary(temporary);
             }
 
@@ -796,7 +804,7 @@ public static class Deployer
                     transaction.WillCreateTemporary(temporary);
                 }
 
-                DetachFromShare(root, relative, temporary);
+                DetachFromShare(root, relative, temporary, transaction);
             }
 
             foreach (var relative in modes.Keys.OrderBy(key => key, StringComparer.Ordinal))
@@ -1049,7 +1057,12 @@ public static class Deployer
     // Replace the file with a private copy when it still shares its bytes
     // with the store. One link means a plain copy already; more than one
     // means the store (or another root) still shares the inode.
-    private static void DetachFromShare(string root, string relative, string temporaryName)
+    private static void DetachFromShare(
+        string root,
+        string relative,
+        string temporaryName,
+        DeploymentTransaction transaction
+    )
     {
         var destination = Native(root, relative);
         if (LinkCount(destination) <= 1)
@@ -1057,25 +1070,7 @@ public static class Deployer
             return;
         }
 
-        var temporary = Native(root, temporaryName);
-        try
-        {
-            ReadableFile.Copy(destination, temporary, overwrite: false);
-            if (BeforeFirstDetachMoveForTests.Value is { } beforeMove)
-            {
-                BeforeFirstDetachMoveForTests.Value = null;
-                beforeMove();
-            }
-
-            File.Move(temporary, destination, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporary))
-            {
-                File.Delete(temporary);
-            }
-        }
+        transaction.Detach(relative, temporaryName);
     }
 
     private static int LinkCount(string path)

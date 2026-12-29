@@ -11,6 +11,10 @@ internal sealed class DeploymentTransaction
     // external save into the rollback window.
     internal static AsyncLocal<Action<string>?> BeforeRestoreEntryForTests { get; } = new();
 
+    // Runs immediately after a created file was moved into an append-only
+    // version during rollback, before its captured content is checked.
+    internal static AsyncLocal<Action<string>?> AfterCreatedCaptureForTests { get; } = new();
+
     private const string JournalName = "transaction.json";
     private const string BackupName = "transaction";
     private const string VersionsName = "transaction-versions";
@@ -243,7 +247,7 @@ internal sealed class DeploymentTransaction
         }
     }
 
-    public void Detach(string relative)
+    public void Detach(string relative, string? temporaryName = null)
     {
         var normalized = Normalize(relative);
         var destination = Resolve(_root, normalized);
@@ -252,14 +256,135 @@ internal sealed class DeploymentTransaction
             return;
         }
 
-        var relativeTemporary = RestoreTemporaryName(_root, normalized);
-        WriteCreatedMarker(_ownershipDirectory, "temporary", relativeTemporary, null);
-        _journal.TemporaryPaths ??= [];
-        _journal.TemporaryPaths.Add(relativeTemporary);
-        WriteJournalFile(_journalPath, _journal);
+        string relativeTemporary;
+        if (temporaryName is null)
+        {
+            relativeTemporary = RestoreTemporaryName(_root, normalized);
+            WriteCreatedMarker(_ownershipDirectory, "temporary", relativeTemporary, null);
+            _journal.TemporaryPaths ??= [];
+            _journal.TemporaryPaths.Add(relativeTemporary);
+            WriteJournalFile(_journalPath, _journal);
+        }
+        else
+        {
+            relativeTemporary = Normalize(temporaryName);
+        }
+
         var temporary = Resolve(_root, relativeTemporary);
-        ReadableFile.Copy(destination, temporary, overwrite: false);
-        File.Move(temporary, destination, overwrite: true);
+        try
+        {
+            // Take over the existing path atomically before replacing it with
+            // a private copy. If it changed after the copy or saved again
+            // before the replacement, that newer content wins and becomes the
+            // file at the path; the earlier capture stays in the versions.
+            var captured = CaptureExisting(normalized, external: true);
+            if (captured is null)
+            {
+                return;
+            }
+
+            CopyLatestCaptureToTemporary(normalized, temporary);
+            if (Deployer.BeforeFirstDetachMoveForTests.Value is { } beforeMove)
+            {
+                Deployer.BeforeFirstDetachMoveForTests.Value = null;
+                beforeMove();
+            }
+
+            PublishDetachedCopy(normalized, destination, temporary);
+        }
+        finally
+        {
+            if (File.Exists(temporary))
+            {
+                File.Delete(temporary);
+            }
+        }
+    }
+
+    private void CopyLatestCaptureToTemporary(string relative, string temporary)
+    {
+        if (!_entries.TryGetValue(relative, out var entry) || entry.Captures is null)
+        {
+            throw new SeikoException($"captured version is missing: {relative}", "deploy");
+        }
+
+        for (var i = entry.Captures.Count - 1; i >= 0; i--)
+        {
+            var capture = entry.Captures[i];
+            var source = Resolve(_root, Normalize(capture.Path));
+            if (!File.Exists(source))
+            {
+                continue;
+            }
+
+            ReadableFile.Copy(source, temporary, overwrite: true);
+            SetMode(temporary, capture.UnixMode);
+            return;
+        }
+
+        throw new SeikoException($"captured version is missing: {relative}", "deploy");
+    }
+
+    private void PublishDetachedCopy(string relative, string destination, string temporary)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.Move(temporary, destination);
+                return;
+            }
+            catch (IOException)
+                when (attempt < 8
+                    && !File.Exists(destination)
+                    && !Directory.Exists(destination)
+                )
+            {
+                continue;
+            }
+            catch (IOException) { }
+
+            if (!File.Exists(destination))
+            {
+                if (Directory.Exists(destination))
+                {
+                    throw new SeikoException(
+                        $"deployment path is a directory: {relative}",
+                        "deploy"
+                    );
+                }
+
+                if (attempt < 8)
+                {
+                    continue;
+                }
+
+                File.Move(temporary, destination);
+                return;
+            }
+
+            if (CaptureExisting(relative, external: true) is null)
+            {
+                if (attempt < 8)
+                {
+                    continue;
+                }
+
+                throw new SeikoException(
+                    $"deployment conflict: could not detach {relative} because the path kept changing",
+                    "deploy"
+                );
+            }
+
+            CopyLatestCaptureToTemporary(relative, temporary);
+            if (attempt >= 8)
+            {
+                throw new SeikoException(
+                    $"deployment conflict: could not detach {relative} because the path kept changing",
+                    "deploy"
+                );
+            }
+        }
     }
 
     public void SetNewGeneration(string relative)
@@ -529,7 +654,11 @@ internal sealed class DeploymentTransaction
                     }
                 }
 
-                if (entry.Deleted || entry.Sha256 is not null)
+                if (
+                    entry.Deleted
+                    || entry.Sha256 is not null
+                    || entry.Captures is { Count: > 0 }
+                )
                 {
                     RestoreCapturedEntry(
                         rootFull,
@@ -559,17 +688,20 @@ internal sealed class DeploymentTransaction
                 File.Move(temporary, destination, overwrite: true);
                 SetMode(destination, entry.UnixMode);
             }
-            else if (File.Exists(destination))
+            else
             {
-                if (!CanDeleteCreated(rootFull, relative, entry, ownershipDirectory))
-                {
-                    throw new SeikoException(
-                        $"rollback cannot delete {relative}: it is not a file created by this transaction",
-                        "deploy"
-                    );
-                }
-
-                File.Delete(destination);
+                RestoreCreatedEntry(
+                    rootFull,
+                    versionsDirectory,
+                    conflictsDirectory,
+                    entry,
+                    journal,
+                    journalPath,
+                    relative,
+                    destination,
+                    ownershipDirectory,
+                    restoreTemporaries
+                );
             }
         }
 
@@ -725,6 +857,124 @@ internal sealed class DeploymentTransaction
         );
     }
 
+    private static void RestoreCreatedEntry(
+        string root,
+        string versionsDirectory,
+        string conflictsDirectory,
+        DeploymentJournalEntry entry,
+        DeploymentJournal journal,
+        string journalPath,
+        string relative,
+        string destination,
+        string ownershipDirectory,
+        Dictionary<string, string> restoreTemporaries
+    )
+    {
+        if (!HasCreatedMarker(ownershipDirectory, "entry", relative, entry.Sha256))
+        {
+            // Ownership is unknown: fail closed before touching the path.
+            throw new SeikoException(
+                $"rollback cannot delete {relative}: it is not a file created by this transaction",
+                "deploy"
+            );
+        }
+
+        if (File.Exists(destination))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            // Capture first, then judge the captured bytes. There is no
+            // check-then-delete window in which a newer save can be removed.
+            CaptureRestoreDestination(
+                root,
+                versionsDirectory,
+                relative,
+                destination,
+                entry,
+                journal,
+                journalPath,
+                entry.Sha256
+            );
+            AfterCreatedCaptureForTests.Value?.Invoke(relative);
+            if (entry.Sha256 is null)
+            {
+                return;
+            }
+
+            if (File.Exists(destination))
+            {
+                // A save reappeared after the capture: it is the newest user
+                // version and stays at the target path.
+                var actual = Hashing.Sha256File(destination);
+                var (existingSources, _) = CollectRestoreSources(
+                    root,
+                    entry,
+                    backup: null,
+                    entry.Sha256,
+                    journal,
+                    journalPath
+                );
+                PreserveRestoreSidecars(
+                    root,
+                    conflictsDirectory,
+                    relative,
+                    existingSources,
+                    actual,
+                    entry,
+                    journal,
+                    journalPath
+                );
+                return;
+            }
+        }
+
+        if (entry.Sha256 is null)
+        {
+            return;
+        }
+
+        var (sources, latestCapture) = CollectRestoreSources(
+            root,
+            entry,
+            backup: null,
+            entry.Sha256,
+            journal,
+            journalPath
+        );
+        if (latestCapture is null)
+        {
+            // The captured bytes matched the transaction-created content, so
+            // the created file is removed; matching captures are cleanup-only.
+            return;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        InstallRestoreSource(root, destination, relative, latestCapture, restoreTemporaries);
+        if (!File.Exists(destination))
+        {
+            if (Directory.Exists(destination))
+            {
+                throw new SeikoException(
+                    $"rollback cannot restore file {relative}: a non-empty directory is in the way",
+                    "deploy"
+                );
+            }
+
+            throw new SeikoException($"rollback could not restore file {relative}", "deploy");
+        }
+
+        var finalSha = Hashing.Sha256File(destination);
+        PreserveRestoreSidecars(
+            root,
+            conflictsDirectory,
+            relative,
+            sources,
+            finalSha,
+            entry,
+            journal,
+            journalPath
+        );
+    }
+
     private static void CaptureRestoreDestination(
         string root,
         string versionsDirectory,
@@ -733,7 +983,7 @@ internal sealed class DeploymentTransaction
         DeploymentJournalEntry entry,
         DeploymentJournal journal,
         string journalPath,
-        string postSha
+        string? postSha
     )
     {
         var mode = GetMode(destination);
@@ -765,7 +1015,7 @@ internal sealed class DeploymentTransaction
 
         var sha256 = Hashing.Sha256File(versionFull);
         capture.Sha256 = sha256;
-        if (!string.Equals(sha256, postSha, StringComparison.Ordinal))
+        if (postSha is not null && !string.Equals(sha256, postSha, StringComparison.Ordinal))
         {
             // A save raced in between the hash check and the rename.
             capture.External = true;
@@ -780,16 +1030,17 @@ internal sealed class DeploymentTransaction
     ) CollectRestoreSources(
         string root,
         DeploymentJournalEntry entry,
-        string backup,
+        string? backup,
         string? postSha,
         DeploymentJournal journal,
         string journalPath
     )
     {
-        var sources = new List<RestoreSource>
+        var sources = new List<RestoreSource>();
+        if (backup is not null)
         {
-            new(backup, Hashing.Sha256File(backup), entry.UnixMode),
-        };
+            sources.Add(new(backup, Hashing.Sha256File(backup), entry.UnixMode));
+        }
         RestoreSource? latestCapture = null;
         var changed = false;
         foreach (var capture in entry.Captures ?? [])
@@ -1003,21 +1254,6 @@ internal sealed class DeploymentTransaction
 
     private sealed record RestoreSource(string Path, string Sha256, int? UnixMode);
 
-    private static bool CanDeleteCreated(
-        string root,
-        string relative,
-        DeploymentJournalEntry entry,
-        string ownershipDirectory
-    )
-    {
-        if (!HasCreatedMarker(ownershipDirectory, "entry", relative, entry.Sha256))
-        {
-            return false;
-        }
-
-        return entry.Sha256 is null || MatchesCreatedDigest(Resolve(root, relative), entry.Sha256);
-    }
-
     private static void WriteCreatedMarker(
         string ownershipDirectory,
         string kind,
@@ -1055,9 +1291,6 @@ internal sealed class DeploymentTransaction
             && string.Equals(lines[1], relative, StringComparison.Ordinal)
             && string.Equals(lines[2], sha256 ?? "", StringComparison.Ordinal);
     }
-
-    private static bool MatchesCreatedDigest(string path, string expected) =>
-        string.Equals(Hashing.Sha256File(path), expected, StringComparison.Ordinal);
 
     private static string TrashPrefix(string backupFull, string rootFull)
     {
@@ -1316,11 +1549,6 @@ internal sealed class DeploymentTransaction
         var temporaries = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var entry in journal.Entries)
         {
-            if (!entry.Existed)
-            {
-                continue;
-            }
-
             var relative = Normalize(entry.Path);
             if (temporaries.ContainsKey(relative))
             {

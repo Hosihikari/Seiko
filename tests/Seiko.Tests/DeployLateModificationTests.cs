@@ -885,4 +885,485 @@ public sealed class DeployLateModificationTests
         Assert.Equal("1.0.0", new SeikoClient().ReadLock(fixture.Root)!.Sei.Single().Version);
         Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "transaction.json")));
     }
+
+    [Fact]
+    public void Sync_FirstPreserveDetachKeepsExternalSaveSavedBeforeReplacement()
+    {
+        const string path = "config/server.properties";
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { [path] = "old-content" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.1.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files = { [path] = "old-content" },
+                        Preserve = [path],
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.1.0]"));
+        try
+        {
+            Deployer.BeforeFirstDetachMoveForTests.Value = () =>
+                ReplaceContent(fixture.Root, path, "external-save");
+            client.Sync(fixture.Root, fixture.StoreDirectory);
+        }
+        finally
+        {
+            Deployer.BeforeFirstDetachMoveForTests.Value = null;
+        }
+
+        Assert.Equal("external-save", File.ReadAllText(Path.Combine(fixture.Root, path)));
+        Assert.Equal("1.1.0", client.ReadLock(fixture.Root)!.Sei.Single().Version);
+        var state = JsonSerializer.Deserialize(
+            File.ReadAllBytes(Path.Combine(fixture.Root, ".seiko", "state.json")),
+            SeikoJsonContext.Default.LocalState
+        )!;
+        Assert.DoesNotContain(path, state.Files.Keys);
+        Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "transaction.json")));
+    }
+
+    [Fact]
+    public void Sync_FirstPreserveDetachFailureKeepsExternalSaveAndEarlierVersion()
+    {
+        const string path = "config/server.properties";
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { [path] = "old-content" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.1.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files = { [path] = "old-content" },
+                        Preserve = [path],
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.1.0]"));
+        try
+        {
+            Deployer.BeforeFirstDetachMoveForTests.Value = () =>
+            {
+                ReplaceContent(fixture.Root, path, "external-save");
+                throw new IOException("injected after detach capture");
+            };
+            Assert.Throws<IOException>(() =>
+                client.Sync(fixture.Root, fixture.StoreDirectory)
+            );
+        }
+        finally
+        {
+            Deployer.BeforeFirstDetachMoveForTests.Value = null;
+        }
+
+        Assert.Equal("external-save", File.ReadAllText(Path.Combine(fixture.Root, path)));
+        Assert.Contains("old-content", ConflictContents(fixture));
+        Assert.Equal("1.0.0", client.ReadLock(fixture.Root)!.Sei.Single().Version);
+        Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "transaction.json")));
+    }
+
+    [Fact]
+    public void TransactionDetach_KeepsExternalSaveAndPreservesEarlierVersionOnRollback()
+    {
+        using var fixture = new Fixture();
+        var root = fixture.Root;
+        var stateDirectory = Path.Combine(root, ".seiko");
+        Directory.CreateDirectory(stateDirectory);
+        var target = Path.Combine(root, "file.txt");
+        File.WriteAllText(target, "old-content");
+        var transaction = DeploymentTransaction.Begin(root, stateDirectory);
+        transaction.WillChange(
+            "file.txt",
+            sha256: Hashing.Sha256Bytes("old-content"u8)
+        );
+        transaction.WriteJournal();
+        try
+        {
+            Deployer.BeforeFirstDetachMoveForTests.Value = () =>
+                ReplaceContent(fixture.Root, "file.txt", "external-save");
+            transaction.Detach("file.txt");
+        }
+        finally
+        {
+            Deployer.BeforeFirstDetachMoveForTests.Value = null;
+        }
+
+        Assert.Equal("external-save", File.ReadAllText(target));
+        var journal = JsonSerializer.Deserialize(
+            File.ReadAllBytes(Path.Combine(stateDirectory, "transaction.json")),
+            SeikoJsonContext.Default.DeploymentJournal
+        )!;
+        var entry = Assert.Single(journal.Entries);
+        Assert.True(entry.Captures!.Count >= 2);
+
+        transaction.RollbackAfterFailure(new IOException("stop after detach"));
+
+        Assert.Equal("external-save", File.ReadAllText(target));
+        Assert.Contains("old-content", ConflictContents(fixture));
+        Assert.False(File.Exists(Path.Combine(stateDirectory, "transaction.json")));
+        Assert.False(Directory.Exists(Path.Combine(stateDirectory, "transaction-versions")));
+    }
+
+    [Fact]
+    public void Sync_ModeOnlyDetachKeepsExternalSaveSavedBeforeReplacement()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        const string path = "bin/tool.sh";
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { [path] = "same-content" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.1.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files = { [path] = "same-content" },
+                        Modes = new Dictionary<string, string> { [path] = "0755" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.1.0]"));
+        var target = Path.Combine(fixture.Root, path);
+        File.SetUnixFileMode(
+            target,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead
+        );
+        try
+        {
+            Deployer.BeforeFirstDetachMoveForTests.Value = () =>
+                ReplaceContent(fixture.Root, path, "external-save");
+            client.Sync(fixture.Root, fixture.StoreDirectory);
+        }
+        finally
+        {
+            Deployer.BeforeFirstDetachMoveForTests.Value = null;
+        }
+
+        Assert.Equal("external-save", File.ReadAllText(target));
+        Assert.Equal(
+            (UnixFileMode)Convert.ToInt32("755", 8),
+            File.GetUnixFileMode(target)
+        );
+        Assert.Equal("1.1.0", client.ReadLock(fixture.Root)!.Sei.Single().Version);
+        Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "transaction.json")));
+    }
+
+    [Fact]
+    public void Sync_ModeOnlyDetachFailureKeepsExternalSaveAndEarlierVersion()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        const string path = "bin/tool.sh";
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { [path] = "same-content" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.1.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files = { [path] = "same-content" },
+                        Modes = new Dictionary<string, string> { [path] = "0755" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.1.0]"));
+        var target = Path.Combine(fixture.Root, path);
+        File.SetUnixFileMode(
+            target,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead
+        );
+        try
+        {
+            Deployer.BeforeFirstDetachMoveForTests.Value = () =>
+            {
+                ReplaceContent(fixture.Root, path, "external-save");
+                throw new IOException("injected after mode detach capture");
+            };
+            Assert.Throws<IOException>(() =>
+                client.Sync(fixture.Root, fixture.StoreDirectory)
+            );
+        }
+        finally
+        {
+            Deployer.BeforeFirstDetachMoveForTests.Value = null;
+        }
+
+        Assert.Equal("external-save", File.ReadAllText(target));
+        Assert.Contains("same-content", ConflictContents(fixture));
+        Assert.Equal("1.0.0", client.ReadLock(fixture.Root)!.Sei.Single().Version);
+        Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "transaction.json")));
+    }
+
+    [Fact]
+    public void Sync_RollbackCreatedFileKeepsExternalSaveSavedDuringRollback()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files = { ["a.txt"] = "package-a", ["b.txt"] = "package-b" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        var created = "";
+        var saved = false;
+        try
+        {
+            Deployer.AppliedForTests.Value = count =>
+            {
+                if (count != 1)
+                {
+                    return;
+                }
+
+                created = new[] { "a.txt", "b.txt" }
+                    .First(name => File.Exists(Path.Combine(fixture.Root, name)));
+                throw new IOException("stop after first created file");
+            };
+            DeploymentTransaction.BeforeRestoreEntryForTests.Value = relative =>
+            {
+                if (!saved && relative == created)
+                {
+                    saved = true;
+                    ReplaceContent(fixture.Root, relative, "rollback-created-save");
+                }
+            };
+            Assert.Throws<IOException>(() =>
+                client.Sync(fixture.Root, fixture.StoreDirectory)
+            );
+        }
+        finally
+        {
+            Deployer.AppliedForTests.Value = null;
+            DeploymentTransaction.BeforeRestoreEntryForTests.Value = null;
+        }
+
+        Assert.NotEqual("", created);
+        Assert.True(saved);
+        Assert.Equal(
+            "rollback-created-save",
+            File.ReadAllText(Path.Combine(fixture.Root, created))
+        );
+        var other = created == "a.txt" ? "b.txt" : "a.txt";
+        Assert.False(File.Exists(Path.Combine(fixture.Root, other)));
+        Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "transaction.json")));
+    }
+
+    [Fact]
+    public void Sync_RollbackCreatedFileKeepsSaveAppearingAfterCapture()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files = { ["a.txt"] = "package-a", ["b.txt"] = "package-b" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        var created = "";
+        var saved = false;
+        try
+        {
+            Deployer.AppliedForTests.Value = count =>
+            {
+                if (count != 1)
+                {
+                    return;
+                }
+
+                created = new[] { "a.txt", "b.txt" }
+                    .First(name => File.Exists(Path.Combine(fixture.Root, name)));
+                throw new IOException("stop after first created file");
+            };
+            DeploymentTransaction.AfterCreatedCaptureForTests.Value = relative =>
+            {
+                if (!saved && relative == created)
+                {
+                    saved = true;
+                    ReplaceContent(fixture.Root, relative, "save-after-capture");
+                }
+            };
+            Assert.Throws<IOException>(() =>
+                client.Sync(fixture.Root, fixture.StoreDirectory)
+            );
+        }
+        finally
+        {
+            Deployer.AppliedForTests.Value = null;
+            DeploymentTransaction.AfterCreatedCaptureForTests.Value = null;
+        }
+
+        Assert.NotEqual("", created);
+        Assert.True(saved);
+        Assert.Equal(
+            "save-after-capture",
+            File.ReadAllText(Path.Combine(fixture.Root, created))
+        );
+        var other = created == "a.txt" ? "b.txt" : "a.txt";
+        Assert.False(File.Exists(Path.Combine(fixture.Root, other)));
+        Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "transaction.json")));
+    }
+
+    [Fact]
+    public void Recover_CreatedFileRestoresCapturedMismatchAfterCrash()
+    {
+        using var fixture = new Fixture();
+        var root = fixture.Root;
+        var stateDirectory = Path.Combine(root, ".seiko");
+        Directory.CreateDirectory(stateDirectory);
+        var target = Path.Combine(root, "created.txt");
+        var transaction = DeploymentTransaction.Begin(root, stateDirectory);
+        transaction.WillChange(
+            "created.txt",
+            sha256: Hashing.Sha256Bytes("created"u8)
+        );
+        transaction.WriteJournal();
+        File.WriteAllText(target, "external-A");
+        Assert.NotNull(transaction.CaptureExisting("created.txt"));
+
+        DeploymentTransaction.Recover(root, stateDirectory);
+
+        Assert.Equal("external-A", File.ReadAllText(target));
+        Assert.False(File.Exists(Path.Combine(stateDirectory, "transaction.json")));
+        Assert.False(Directory.Exists(Path.Combine(stateDirectory, "transaction-versions")));
+    }
+
+    [Fact]
+    public void Recover_CreatedFileKeepsReappearedSaveAndEarlierCapturedMismatch()
+    {
+        using var fixture = new Fixture();
+        var root = fixture.Root;
+        var stateDirectory = Path.Combine(root, ".seiko");
+        Directory.CreateDirectory(stateDirectory);
+        var target = Path.Combine(root, "created.txt");
+        var transaction = DeploymentTransaction.Begin(root, stateDirectory);
+        transaction.WillChange(
+            "created.txt",
+            sha256: Hashing.Sha256Bytes("created"u8)
+        );
+        transaction.WriteJournal();
+        File.WriteAllText(target, "external-A");
+        Assert.NotNull(transaction.CaptureExisting("created.txt"));
+        File.WriteAllText(target, "external-B");
+
+        DeploymentTransaction.Recover(root, stateDirectory);
+
+        Assert.Equal("external-B", File.ReadAllText(target));
+        Assert.Contains("external-A", ConflictContents(fixture));
+        Assert.False(File.Exists(Path.Combine(stateDirectory, "transaction.json")));
+    }
+
+    [Fact]
+    public void Recover_DetachedFileCrashKeepsReappearedSaveAndEarlierVersion()
+    {
+        using var fixture = new Fixture();
+        var root = fixture.Root;
+        var stateDirectory = Path.Combine(root, ".seiko");
+        Directory.CreateDirectory(stateDirectory);
+        var target = Path.Combine(root, "file.txt");
+        File.WriteAllText(target, "old-content");
+        var transaction = DeploymentTransaction.Begin(root, stateDirectory);
+        transaction.WillChange(
+            "file.txt",
+            sha256: Hashing.Sha256Bytes("old-content"u8)
+        );
+        transaction.WriteJournal();
+        Assert.NotNull(transaction.CaptureExisting("file.txt"));
+        File.WriteAllText(target, "external-save");
+
+        DeploymentTransaction.Recover(root, stateDirectory);
+
+        Assert.Equal("external-save", File.ReadAllText(target));
+        Assert.Contains("old-content", ConflictContents(fixture));
+        Assert.False(File.Exists(Path.Combine(stateDirectory, "transaction.json")));
+    }
 }
