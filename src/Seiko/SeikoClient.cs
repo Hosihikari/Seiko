@@ -1125,7 +1125,9 @@ public sealed class SeikoClient
 
         var config = ConfigLoader.Load(root);
         var removedNames = removals.ToHashSet(StringComparer.Ordinal);
-        var defaultRangeTargets = new List<SeiSpec>();
+        var preexistingNames = config
+            .Sei.Select(spec => spec.Name)
+            .ToHashSet(StringComparer.Ordinal);
         var originTargets = new List<OriginSpec>();
 
         // Only bare tokens can be ambiguous, and only against a configured
@@ -1197,12 +1199,7 @@ public sealed class SeikoClient
             );
             if (existing is null)
             {
-                var spec = new SeiSpec { Name = addition.Name!, Version = addition.Version };
-                config.Sei.Add(spec);
-                if (addition.Version is null)
-                {
-                    defaultRangeTargets.Add(spec);
-                }
+                config.Sei.Add(new SeiSpec { Name = addition.Name!, Version = addition.Version });
             }
             else if (addition.Version is not null)
             {
@@ -1251,6 +1248,26 @@ public sealed class SeikoClient
                 origin.Selectors.Add(new OriginSelector());
             }
         }
+
+        // Only declarations first created by a bare name in this batch need a
+        // default range. An explicit @range for the same name (in either
+        // order) or a pre-existing declaration keeps its own range; a
+        // declaration still served by an origin path pins its single artifact
+        // without a range.
+        var bareNames = additions
+            .Where(addition => addition.Name is not null && addition.Version is null)
+            .Select(addition => addition.Name!)
+            .ToHashSet(StringComparer.Ordinal);
+        var defaultRangeTargets = config
+            .Sei.Where(spec =>
+                !preexistingNames.Contains(spec.Name)
+                && bareNames.Contains(spec.Name)
+                && spec.Version is null
+                && !config.Origin.Any(origin =>
+                    string.Equals(origin.Name, spec.Name, StringComparison.Ordinal)
+                )
+            )
+            .ToList();
 
         // A snapshot makes the granted generation survive a deleted or rebuilt
         // original (ADR-0044). Only the paths this run touches are read: an
