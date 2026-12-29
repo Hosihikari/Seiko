@@ -433,11 +433,110 @@ public sealed class VersionIdentityTests
     }
 
     [Theory]
+    [InlineData(SyncMode.Locked)]
+    [InlineData(SyncMode.Frozen)]
+    public void Sync_AcceptsPrereleaseCaseEquivalentRelationRangeSpelling(SyncMode mode)
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "dep",
+            new VersionFixture
+            {
+                Version = "1.0.0-beta",
+                Artifacts = [new ArtifactFixture { Files = { ["dep.txt"] = "dep" } }],
+            }
+        );
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Dependencies = [new DepFixture("dep", "[1.0.0-beta]")],
+                Artifacts = [new ArtifactFixture { Files = { ["app.txt"] = "app" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        var path = Path.Combine(fixture.SourceDirectory, "sei", "app.json");
+        var index = JsonSerializer.Deserialize<SeiIndex>(
+            File.ReadAllBytes(path),
+            SeikoJsonContext.Default.SeiIndex
+        )!;
+        index.Versions.Single().Dependencies.Single().Version = "[1.0.0-BETA]";
+        File.WriteAllBytes(
+            path,
+            JsonSerializer.SerializeToUtf8Bytes(index, SeikoJsonContext.Default.SeiIndex)
+        );
+        fixture.RefreshCatalog();
+
+        var result = client.Sync(fixture.Root, fixture.StoreDirectory, mode: mode);
+
+        Assert.Equal(2, result.SeiInstalled);
+        var verify = IndexVerifier.Verify(fixture.SourceDirectory, checkArtifacts: true);
+        Assert.DoesNotContain(
+            verify.Findings,
+            finding => finding.Code == "manifest-mismatch"
+        );
+    }
+
+    [Fact]
+    public void CliSyncLocked_AcceptsPrereleaseCaseEquivalentRelationRangeSpelling()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "dep",
+            new VersionFixture
+            {
+                Version = "1.0.0-beta",
+                Artifacts = [new ArtifactFixture { Files = { ["dep.txt"] = "dep" } }],
+            }
+        );
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Dependencies = [new DepFixture("dep", "[1.0.0-beta]")],
+                Artifacts = [new ArtifactFixture { Files = { ["app.txt"] = "app" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.0.0]"));
+        new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+        var path = Path.Combine(fixture.SourceDirectory, "sei", "app.json");
+        var index = JsonSerializer.Deserialize<SeiIndex>(
+            File.ReadAllBytes(path),
+            SeikoJsonContext.Default.SeiIndex
+        )!;
+        index.Versions.Single().Dependencies.Single().Version = "[1.0.0-BETA]";
+        File.WriteAllBytes(
+            path,
+            JsonSerializer.SerializeToUtf8Bytes(index, SeikoJsonContext.Default.SeiIndex)
+        );
+        fixture.RefreshCatalog();
+
+        var (stdout, stderr, exitCode) = Cli.Run([
+            "sync",
+            "--locked",
+            "--json",
+            "--quiet",
+            "--root",
+            fixture.Root,
+            "--store",
+            fixture.StoreDirectory,
+        ]);
+
+        Assert.True(exitCode == 0, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
+    }
+
+    [Theory]
     [InlineData("1.2", "1.2.0")]
     [InlineData("01.02.003", "1.2.3")]
     [InlineData("1.0.0+build.4", "1.0.0")]
     [InlineData("1.0.0+build.4", "1.0.0+build.5")]
     [InlineData("1.0.0-beta.1", "1.0.0-beta.1")]
+    [InlineData("1.0.0-beta", "1.0.0-BETA")]
     [InlineData("not-a-version", "not-a-version")]
     public void Equivalent_UsesNuGetSemanticVersionIdentity(string left, string right)
     {
@@ -447,6 +546,7 @@ public sealed class VersionIdentityTests
     [Theory]
     [InlineData("1.0.0-beta.1", "1.0.0-beta.2")]
     [InlineData("1.0.0-beta.2", "1.0.0")]
+    [InlineData("1.0.0-beta", "1.0.0-alpha")]
     [InlineData("1.0.0", "1.0.1")]
     [InlineData("1.0.0", null)]
     [InlineData("not-a-version", "1.0.0")]
@@ -475,19 +575,25 @@ public sealed class VersionIdentityTests
     [InlineData("[1.0,2.0)", "[1.0.0, 2.0.0)")]
     [InlineData("1.0", "1.0.0")]
     [InlineData("[1.0]", "[1.0.0]")]
+    [InlineData("[1.0.0-beta]", "[1.0.0-BETA]")]
+    [InlineData("[1.0.0-beta,2.0.0)", "[1.0.0-BETA, 2.0.0)")]
     [InlineData("not-a-range", "not-a-range")]
     public void RangeEquivalent_UsesNormalizedRangeIdentity(string? left, string? right)
     {
         Assert.True(VersionIdentity.RangeEquivalent(left, right));
+        Assert.Equal(VersionIdentity.RangeKey(left), VersionIdentity.RangeKey(right));
     }
 
     [Theory]
     [InlineData("[1.0]", "[1.0,2.0)")]
     [InlineData("1.0", "[1.0]")]
     [InlineData("[1.0,2.0)", "[1.0,3.0)")]
+    [InlineData("[1.0.0-beta]", "[1.0.0-alpha]")]
+    [InlineData("[1.0.0-beta]", "[1.0.0-BETA.1]")]
     [InlineData("not-a-range", "*")]
     public void RangeEquivalent_KeepsDistinctRanges(string left, string right)
     {
         Assert.False(VersionIdentity.RangeEquivalent(left, right));
+        Assert.NotEqual(VersionIdentity.RangeKey(left), VersionIdentity.RangeKey(right));
     }
 }

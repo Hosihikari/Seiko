@@ -40,7 +40,9 @@ internal static class VersionIdentity
     public static bool Equivalent(NuGetVersion left, NuGetVersion right) => left.Equals(right);
 
     // The normalized range text used for condition equivalence: blank and `*`
-    // mean all; unparsable ranges stay raw for validation to report.
+    // mean all; unparsable ranges stay raw for validation to report. NuGet
+    // SemVer compares prerelease labels case-insensitively while
+    // ToNormalizedString keeps their display case, so fold it for the key.
     public static string RangeKey(string? range)
     {
         if (string.IsNullOrWhiteSpace(range) || range.Trim() == "*")
@@ -49,7 +51,7 @@ internal static class VersionIdentity
         }
 
         return VersionRange.TryParse(range, out var parsed)
-            ? parsed.ToNormalizedString()
+            ? parsed.ToNormalizedString().ToLowerInvariant()
             : range;
     }
 
