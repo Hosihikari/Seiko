@@ -26,9 +26,32 @@ public sealed class SeiCatalog
     public List<CatalogEntry> Sei { get; set; } = [];
 }
 
+public sealed record CatalogSyncResult(string Root, int Sei, bool Wrote, bool Stale);
+
 public static class CatalogFile
 {
     public const string FileName = "catalog.json";
+
+    // Shared by the CLI and MCP tools so stale detection, preview, and the
+    // real write cannot drift apart.
+    public static CatalogSyncResult Sync(string directory, ExecutionMode mode)
+    {
+        var full = Path.GetFullPath(directory);
+        var path = Path.Combine(full, FileName);
+        var expected = Build(Load(full));
+        var existing = TryRead(path);
+        var stale =
+            existing is null
+            || JsonSerializer.Serialize(existing, SeikoJsonContext.Default.SeiCatalog)
+                != JsonSerializer.Serialize(expected, SeikoJsonContext.Default.SeiCatalog);
+        var wrote = mode == ExecutionMode.Apply;
+        if (wrote)
+        {
+            Write(path, expected);
+        }
+
+        return new CatalogSyncResult(full, expected.Sei.Count, wrote, stale);
+    }
 
     public static SeiCatalog Build(IEnumerable<SeiIndex> sei)
     {

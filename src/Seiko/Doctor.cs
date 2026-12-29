@@ -26,7 +26,11 @@ public sealed record DoctorResult(IReadOnlyList<DoctorFinding> Findings, int Cle
 
 public sealed class Doctor
 {
-    public DoctorResult Run(string root, string? storeRoot = null, bool clean = false)
+    public DoctorResult Run(
+        string root,
+        string? storeRoot = null,
+        ExecutionMode mode = ExecutionMode.ReadOnly
+    )
     {
         root = Path.GetFullPath(root);
         var findings = new List<DoctorFinding>();
@@ -56,9 +60,13 @@ public sealed class Doctor
         CheckStore(lockFile, storePath, findings);
         CheckDeployment(root, lockFile, findings);
         CheckTransaction(root, findings);
-        var cleanCount = clean
-            ? CleanLeftovers(storePath, findings)
-            : ReportLeftovers(storePath, findings);
+        var cleanCount = mode switch
+        {
+            ExecutionMode.ReadOnly => ReportLeftovers(storePath, findings),
+            ExecutionMode.Preview => CleanLeftovers(storePath, findings, preview: true),
+            ExecutionMode.Apply => CleanLeftovers(storePath, findings, preview: false),
+            _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, null),
+        };
         return new DoctorResult(findings, cleanCount);
     }
 
@@ -498,14 +506,21 @@ public sealed class Doctor
         return 0;
     }
 
-    private static int CleanLeftovers(string storePath, List<DoctorFinding> findings)
+    private static int CleanLeftovers(
+        string storePath,
+        List<DoctorFinding> findings,
+        bool preview
+    )
     {
-        var count = CleanPartials(storePath, findings);
+        var count = CleanPartials(storePath, findings, preview);
         foreach (var staging in StoreStaging.Enumerate(storePath))
         {
             try
             {
-                if (StoreStaging.TryDelete(storePath, staging))
+                var removable = preview
+                    ? StoreStaging.CanDelete(storePath, staging)
+                    : StoreStaging.TryDelete(storePath, staging);
+                if (removable)
                 {
                     count++;
                 }
@@ -550,7 +565,11 @@ public sealed class Doctor
         return count;
     }
 
-    private static int CleanPartials(string storePath, List<DoctorFinding> findings)
+    private static int CleanPartials(
+        string storePath,
+        List<DoctorFinding> findings,
+        bool preview
+    )
     {
         var partialRoot = Path.Combine(storePath, ".partial");
         if (!Directory.Exists(partialRoot))
@@ -562,9 +581,30 @@ public sealed class Doctor
         foreach (var path in Directory.EnumerateFileSystemEntries(partialRoot).ToList())
         {
             var name = Path.GetFileName(path);
-            using var artifactLock = ProcessLock.TryAcquire(
-                Path.Combine(storePath, ".locks", name + ".lock")
-            );
+            var lockPath = Path.Combine(storePath, ".locks", name + ".lock");
+            if (preview)
+            {
+                // A preview must not create the artifact lock, but still skips
+                // partials a download is holding, matching a real clean.
+                if (!ProcessLock.IsFree(lockPath))
+                {
+                    findings.Add(
+                        Warning(
+                            "partial-in-use",
+                            $"partial download {name} is in use by another process; skipped",
+                            path,
+                            "doctor.partial-in-use",
+                            name
+                        )
+                    );
+                    continue;
+                }
+
+                count++;
+                continue;
+            }
+
+            using var artifactLock = ProcessLock.TryAcquire(lockPath);
             if (artifactLock is null)
             {
                 findings.Add(
