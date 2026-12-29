@@ -973,7 +973,11 @@ public sealed class WorkflowTests
         var reported = new Doctor().Run(fixture.Root, fixture.StoreDirectory);
         Assert.Contains(reported.Findings, finding => finding.Code == "staging");
 
-        var cleaned = new Doctor().Run(fixture.Root, fixture.StoreDirectory, clean: true);
+        var cleaned = new Doctor().Run(
+            fixture.Root,
+            fixture.StoreDirectory,
+            ExecutionMode.Apply
+        );
 
         Assert.False(Directory.Exists(staging));
         Assert.Equal(1, cleaned.CleanCount);

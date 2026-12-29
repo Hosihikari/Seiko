@@ -161,10 +161,61 @@ public sealed class DoctorTests
         var partial = Path.Combine(fixture.StoreDirectory, ".partial", "stale");
         Directory.CreateDirectory(partial);
 
-        var result = new Doctor().Run(fixture.Root, fixture.StoreDirectory, clean: true);
+        var result = new Doctor().Run(fixture.Root, fixture.StoreDirectory, ExecutionMode.Apply);
 
         Assert.False(Directory.Exists(partial));
         Assert.Equal(1, result.CleanCount);
+    }
+
+    [Fact]
+    public void Doctor_PreviewCleanCountsWithoutDeleting()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var partial = Path.Combine(fixture.StoreDirectory, ".partial", "stale");
+        Directory.CreateDirectory(partial);
+        File.WriteAllText(Path.Combine(partial, "part.bin"), "resume");
+        var staging = Path.Combine(
+            fixture.StoreDirectory,
+            new string('d', 64) + ".tmp-" + new string('c', 32)
+        );
+        Directory.CreateDirectory(staging);
+
+        var result = new Doctor().Run(
+            fixture.Root,
+            fixture.StoreDirectory,
+            ExecutionMode.Preview
+        );
+
+        Assert.True(Directory.Exists(partial));
+        Assert.Equal("resume", File.ReadAllText(Path.Combine(partial, "part.bin")));
+        Assert.True(Directory.Exists(staging));
+        Assert.Equal(2, result.CleanCount);
+        Assert.False(Directory.Exists(Path.Combine(fixture.StoreDirectory, ".locks")));
+    }
+
+    [Fact]
+    public void Doctor_PreviewCleanSkipsPartialsHeldByDownloadWithoutCreatingALock()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var artifact = new string('a', 64);
+        var partial = Path.Combine(fixture.StoreDirectory, ".partial", artifact);
+        Directory.CreateDirectory(partial);
+        using var held = ProcessLock.Acquire(
+            Path.Combine(fixture.StoreDirectory, ".locks", artifact + ".lock"),
+            "test artifact"
+        );
+
+        var result = new Doctor().Run(
+            fixture.Root,
+            fixture.StoreDirectory,
+            ExecutionMode.Preview
+        );
+
+        Assert.True(Directory.Exists(partial));
+        Assert.Equal(0, result.CleanCount);
+        Assert.Contains(result.Findings, finding => finding.Code == "partial-in-use");
     }
 
     [Fact]
@@ -180,7 +231,7 @@ public sealed class DoctorTests
             "test artifact"
         );
 
-        var result = new Doctor().Run(fixture.Root, fixture.StoreDirectory, clean: true);
+        var result = new Doctor().Run(fixture.Root, fixture.StoreDirectory, ExecutionMode.Apply);
 
         Assert.True(Directory.Exists(partial));
         Assert.Equal(0, result.CleanCount);
@@ -212,7 +263,7 @@ public sealed class DoctorTests
             "test install root"
         );
 
-        var result = new Doctor().Run(fixture.Root, fixture.StoreDirectory, clean: true);
+        var result = new Doctor().Run(fixture.Root, fixture.StoreDirectory, ExecutionMode.Apply);
 
         var finding = Assert.Single(result.Findings);
         Assert.Equal("root-busy", finding.Code);

@@ -7,6 +7,22 @@ namespace Seiko.McpServer;
 
 public sealed class SeikoMcpServer
 {
+    // One declaration per tool ties the advertised schema, mutation gating,
+    // and handler dispatch together. Mutating tools carry dryRun/offline in
+    // their schema via MutationSchema and declare which arguments request a
+    // mutation; ToolsCall derives the execution mode from that declaration.
+    internal sealed record ToolDefinition(
+        string Name,
+        string Description,
+        Func<JsonObject> Schema,
+        Func<JsonObject, ExecutionMode, string> Handler,
+        bool AlwaysRegistered,
+        Func<JsonObject, bool>? MutatesWhen = null
+    )
+    {
+        internal bool CanMutate => MutatesWhen is not null;
+    }
+
     private const string ProtocolVersion = "2025-06-18";
 
     public static string Version { get; } =
@@ -151,88 +167,225 @@ public sealed class SeikoMcpServer
 
     private JsonObject ToolsList()
     {
-        var tools = new JsonArray(
-            Tool("list", "List installed sei.", RootSchema(required: false)),
-            Tool("search", "Search sei names in the configured indexes.", SearchSchema()),
-            Tool("info", "Show versions, dependencies, and artifact counts.", InfoSchema()),
-            Tool("lock", "Return the current lock file.", RootSchema(required: false)),
-            Tool("source_list", "List configured sources.", RootSchema(required: false)),
-            Tool(
-                "source_status",
-                "Check source reachability, index, and catalog.",
-                SourceStatusSchema()
-            ),
-            Tool("config_get", "Read an install-root configuration value.", ConfigGetSchema()),
-            Tool("cache_status", "Show store artifact and partial counts.", StoreSchema()),
-            Tool("cache_verify", "Verify stored artifacts.", StoreSchema()),
-            Tool("why", "Explain why a sei is in the dependency graph.", WhySchema()),
-            Tool("outdated", "Report sei that have newer versions.", OutdatedSchema()),
-            Tool("audit", "Check installed sei against advisories and retirement.", AuditSchema()),
-            Tool(
-                "index_verify",
-                "Validate an index directory or a sei-index.json file.",
-                IndexVerifySchema()
-            ),
-            Tool(
-                "index_catalog",
-                "Generate catalog.json, or check it with check=true.",
-                IndexCatalogSchema()
-            ),
-            Tool(
-                "generation_list",
-                "List deployment generations, newest first.",
-                GenerationListSchema()
-            ),
-            Tool(
-                "doctor",
-                "Check the lock, store, deployment, and partial downloads.",
-                DoctorSchema()
-            ),
-            Tool("check", "Read-only doctor without cleaning.", RootSchema(required: true))
-        );
-
-        if (_allowMutations)
+        var tools = new JsonArray();
+        foreach (var definition in ToolDefinitions())
         {
-            tools.Add((JsonNode)Tool("add", "Add a direct sei declaration and sync.", AddSchema()));
-            tools.Add(
-                (JsonNode)Tool(
-                    "remove",
-                    "Remove a direct sei declaration and sync.",
-                    RemoveSchema()
-                )
-            );
-            tools.Add(
-                (JsonNode)Tool("update", "Update direct declarations and sync.", UpdateSchema())
-            );
-            tools.Add((JsonNode)Tool("source_add", "Add a source.", SourceAddSchema()));
-            tools.Add((JsonNode)Tool("source_remove", "Remove a source.", SourceRemoveSchema()));
-            tools.Add(
-                (JsonNode)Tool(
-                    "config_set",
-                    "Write an install-root configuration value.",
-                    ConfigSetSchema()
-                )
-            );
-            tools.Add(
-                (JsonNode)Tool(
-                    "cache_clean",
-                    "Remove artifacts not referenced by this root.",
-                    CacheCleanSchema()
-                )
-            );
-            tools.Add((JsonNode)Tool("sync", "Resolve and deploy sei.", SyncSchema()));
-            tools.Add(
-                (JsonNode)Tool(
-                    "rollback",
-                    "Restore a previous generation, or preview it with dryRun.",
-                    RollbackSchema()
-                )
-            );
-            tools.Add((JsonNode)Tool("init", "Write a minimal seiko.conf.", InitSchema()));
+            if (definition.AlwaysRegistered || _allowMutations)
+            {
+                tools.Add(
+                    (JsonNode)
+                        Tool(definition.Name, definition.Description, definition.Schema())
+                );
+            }
         }
 
         return new JsonObject { ["tools"] = tools };
     }
+
+    internal IReadOnlyList<ToolDefinition> ToolDefinitions() =>
+        [
+            new(
+                "list",
+                "List installed sei.",
+                () => RootSchema(required: false),
+                (arguments, _) => List(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
+                "search",
+                "Search sei names in the configured indexes.",
+                SearchSchema,
+                (arguments, _) => Search(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
+                "info",
+                "Show versions, dependencies, and artifact counts.",
+                InfoSchema,
+                (arguments, _) => Info(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
+                "lock",
+                "Return the current lock file.",
+                () => RootSchema(required: false),
+                (arguments, _) => Lock(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
+                "source_list",
+                "List configured sources.",
+                () => RootSchema(required: false),
+                (arguments, _) => SourceList(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
+                "source_status",
+                "Check source reachability, index, and catalog.",
+                SourceStatusSchema,
+                (arguments, _) => SourceStatus(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
+                "config_get",
+                "Read an install-root configuration value.",
+                ConfigGetSchema,
+                (arguments, _) => ConfigGet(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
+                "cache_status",
+                "Show store artifact and partial counts.",
+                StoreSchema,
+                (arguments, _) => CacheStatus(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
+                "cache_verify",
+                "Verify stored artifacts.",
+                StoreSchema,
+                (arguments, _) => CacheVerify(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
+                "why",
+                "Explain why a sei is in the dependency graph.",
+                WhySchema,
+                (arguments, _) => Why(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
+                "outdated",
+                "Report sei that have newer versions.",
+                OutdatedSchema,
+                (arguments, _) => Outdated(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
+                "audit",
+                "Check installed sei against advisories and retirement.",
+                AuditSchema,
+                (arguments, _) => Audit(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
+                "index_verify",
+                "Validate an index directory or a sei-index.json file.",
+                IndexVerifySchema,
+                (arguments, _) => IndexVerify(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
+                "index_catalog",
+                "Generate catalog.json, check it with check=true, or preview the write with dryRun.",
+                IndexCatalogSchema,
+                IndexCatalog,
+                AlwaysRegistered: true,
+                MutatesWhen: arguments => !Bool(arguments, "check")
+            ),
+            new(
+                "generation_list",
+                "List deployment generations, newest first.",
+                GenerationListSchema,
+                (arguments, _) => GenerationList(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
+                "doctor",
+                "Check the lock, store, deployment, and partial downloads; clean=true deletes leftovers unless dryRun.",
+                DoctorSchema,
+                RunDoctor,
+                AlwaysRegistered: true,
+                MutatesWhen: arguments => Bool(arguments, "clean")
+            ),
+            new(
+                "check",
+                "Read-only doctor without cleaning.",
+                () => RootSchema(required: true),
+                (arguments, _) => RunDoctor(arguments, ExecutionMode.ReadOnly),
+                AlwaysRegistered: true
+            ),
+            new(
+                "add",
+                "Add a direct sei declaration and sync.",
+                AddSchema,
+                Add,
+                AlwaysRegistered: false,
+                MutatesWhen: _ => true
+            ),
+            new(
+                "remove",
+                "Remove a direct sei declaration and sync.",
+                RemoveSchema,
+                Remove,
+                AlwaysRegistered: false,
+                MutatesWhen: _ => true
+            ),
+            new(
+                "update",
+                "Update direct declarations and sync.",
+                UpdateSchema,
+                Update,
+                AlwaysRegistered: false,
+                MutatesWhen: _ => true
+            ),
+            new(
+                "source_add",
+                "Add a source.",
+                SourceAddSchema,
+                SourceAdd,
+                AlwaysRegistered: false,
+                MutatesWhen: _ => true
+            ),
+            new(
+                "source_remove",
+                "Remove a source.",
+                SourceRemoveSchema,
+                SourceRemove,
+                AlwaysRegistered: false,
+                MutatesWhen: _ => true
+            ),
+            new(
+                "config_set",
+                "Write an install-root configuration value.",
+                ConfigSetSchema,
+                ConfigSet,
+                AlwaysRegistered: false,
+                MutatesWhen: _ => true
+            ),
+            new(
+                "cache_clean",
+                "Remove artifacts not referenced by this root.",
+                CacheCleanSchema,
+                CacheClean,
+                AlwaysRegistered: false,
+                MutatesWhen: _ => true
+            ),
+            new(
+                "sync",
+                "Resolve and deploy sei.",
+                SyncSchema,
+                Sync,
+                AlwaysRegistered: false,
+                MutatesWhen: _ => true
+            ),
+            new(
+                "rollback",
+                "Restore a previous generation, or preview it with dryRun.",
+                RollbackSchema,
+                Rollback,
+                AlwaysRegistered: false,
+                MutatesWhen: _ => true
+            ),
+            new(
+                "init",
+                "Write a minimal seiko.conf.",
+                InitSchema,
+                Init,
+                AlwaysRegistered: false,
+                MutatesWhen: _ => true
+            ),
+        ];
 
     private JsonObject ToolsCall(JsonObject? parameters)
     {
@@ -245,37 +398,37 @@ public sealed class SeikoMcpServer
         var arguments = parameters?["arguments"] as JsonObject ?? new JsonObject();
         try
         {
-            var text = name switch
+            var definition =
+                ToolDefinitions().FirstOrDefault(item => item.Name == name)
+                ?? throw new SeikoException($"unknown tool '{name}'");
+            if (!definition.AlwaysRegistered && !_allowMutations)
             {
-                "list" => List(arguments),
-                "search" => Search(arguments),
-                "info" => Info(arguments),
-                "lock" => Lock(arguments),
-                "source_list" => SourceList(arguments),
-                "source_status" => SourceStatus(arguments),
-                "config_get" => ConfigGet(arguments),
-                "cache_status" => CacheStatus(arguments),
-                "cache_verify" => CacheVerify(arguments),
-                "why" => Why(arguments),
-                "outdated" => Outdated(arguments),
-                "audit" => Audit(arguments),
-                "index_verify" => IndexVerify(arguments),
-                "index_catalog" => IndexCatalog(arguments),
-                "doctor" => Doctor(arguments),
-                "check" => Check(arguments),
-                "add" => RequireMutations(() => Add(arguments)),
-                "remove" => RequireMutations(() => Remove(arguments)),
-                "update" => RequireMutations(() => Update(arguments)),
-                "source_add" => RequireMutations(() => SourceAdd(arguments)),
-                "source_remove" => RequireMutations(() => SourceRemove(arguments)),
-                "config_set" => RequireMutations(() => ConfigSet(arguments)),
-                "cache_clean" => RequireMutations(() => CacheClean(arguments)),
-                "sync" => RequireMutations(() => Sync(arguments)),
-                "generation_list" => GenerationList(arguments),
-                "rollback" => RequireMutations(() => Rollback(arguments)),
-                "init" => RequireMutations(() => Init(arguments)),
-                _ => throw new SeikoException($"unknown tool '{name}'"),
-            };
+                throw new SeikoException(
+                    "mutations are disabled; start seiko-mcp with --allow-mutations"
+                );
+            }
+
+            var mode = ExecutionMode.ReadOnly;
+            if (definition.MutatesWhen is not null)
+            {
+                var dryRun = Bool(arguments, "dryRun");
+                _ = Bool(arguments, "offline");
+                if (definition.MutatesWhen(arguments))
+                {
+                    // Preview is read-only and needs no mutation permission;
+                    // only an actual write or delete does.
+                    if (!dryRun && !_allowMutations)
+                    {
+                        throw new SeikoException(
+                            "mutations are disabled; start seiko-mcp with --allow-mutations"
+                        );
+                    }
+
+                    mode = dryRun ? ExecutionMode.Preview : ExecutionMode.Apply;
+                }
+            }
+
+            var text = definition.Handler(arguments, mode);
             AuditText("ok", name, arguments, text);
             return ToolResult(text);
         }
@@ -740,13 +893,12 @@ public sealed class SeikoMcpServer
         };
     }
 
-    private string SourceAdd(JsonObject arguments)
+    private string SourceAdd(JsonObject arguments, ExecutionMode mode)
     {
         var root = Root(arguments, required: true);
         var id = RequiredString(arguments, "id");
         var index = RequiredString(arguments, "index");
-        var dryRun = Bool(arguments, "dryRun");
-        _ = Bool(arguments, "offline");
+        var dryRun = mode == ExecutionMode.Preview;
         var sources = _client.SourceAdd(
             root,
             id,
@@ -758,12 +910,11 @@ public sealed class SeikoMcpServer
         return SourcesJson(sources);
     }
 
-    private string SourceRemove(JsonObject arguments)
+    private string SourceRemove(JsonObject arguments, ExecutionMode mode)
     {
         var root = Root(arguments, required: true);
         var id = RequiredString(arguments, "id");
-        var dryRun = Bool(arguments, "dryRun");
-        _ = Bool(arguments, "offline");
+        var dryRun = mode == ExecutionMode.Preview;
         return SourcesJson(_client.SourceRemove(root, id, dryRun));
     }
 
@@ -774,13 +925,12 @@ public sealed class SeikoMcpServer
         return new JsonObject { ["rid"] = _client.ConfigGet(root, key) }.ToJsonString();
     }
 
-    private string ConfigSet(JsonObject arguments)
+    private string ConfigSet(JsonObject arguments, ExecutionMode mode)
     {
         var root = Root(arguments, required: true);
         var key = RequiredString(arguments, "key");
         var value = OptionalString(arguments, "value");
-        var dryRun = Bool(arguments, "dryRun");
-        _ = Bool(arguments, "offline");
+        var dryRun = mode == ExecutionMode.Preview;
         var stored = _client.ConfigSet(root, key, value, dryRun);
         return new JsonObject { ["rid"] = stored }.ToJsonString();
     }
@@ -818,11 +968,10 @@ public sealed class SeikoMcpServer
         return findings.ToJsonString();
     }
 
-    private string CacheClean(JsonObject arguments)
+    private string CacheClean(JsonObject arguments, ExecutionMode mode)
     {
         var root = Root(arguments, required: true);
-        var dryRun = Bool(arguments, "dryRun");
-        _ = Bool(arguments, "offline");
+        var dryRun = mode == ExecutionMode.Preview;
         var result = _client.CacheClean(root, StorePath(arguments), dryRun);
         return new JsonObject
         {
@@ -896,7 +1045,7 @@ public sealed class SeikoMcpServer
         return items.ToJsonString();
     }
 
-    private string Add(JsonObject arguments)
+    private string Add(JsonObject arguments, ExecutionMode mode)
     {
         var specs = StringArray(arguments, "specs");
         if (specs is null || specs.Count == 0)
@@ -911,7 +1060,7 @@ public sealed class SeikoMcpServer
         }
 
         var root = Root(arguments, required: true);
-        var dryRun = Bool(arguments, "dryRun");
+        var dryRun = mode == ExecutionMode.Preview;
         var diagnostics = Bool(arguments, "diagnostics");
         var result = _client.AddMany(
             root,
@@ -932,11 +1081,11 @@ public sealed class SeikoMcpServer
         return MutationResult(result, dryRun, diagnostics);
     }
 
-    private string Remove(JsonObject arguments)
+    private string Remove(JsonObject arguments, ExecutionMode mode)
     {
         var name = RequiredString(arguments, "name");
         var root = Root(arguments, required: true);
-        var dryRun = Bool(arguments, "dryRun");
+        var dryRun = mode == ExecutionMode.Preview;
         var diagnostics = Bool(arguments, "diagnostics");
         var result = _client.Remove(
             root,
@@ -956,10 +1105,10 @@ public sealed class SeikoMcpServer
         return MutationResult(result, dryRun, diagnostics);
     }
 
-    private string Update(JsonObject arguments)
+    private string Update(JsonObject arguments, ExecutionMode mode)
     {
         var root = Root(arguments, required: true);
-        var dryRun = Bool(arguments, "dryRun");
+        var dryRun = mode == ExecutionMode.Preview;
         var diagnostics = Bool(arguments, "diagnostics");
         var result = _client.Update(
             root,
@@ -1096,7 +1245,7 @@ public sealed class SeikoMcpServer
             ["packages"] = PackagesNode(result.Lock),
         }.ToJsonString();
 
-    private string Sync(JsonObject arguments)
+    private string Sync(JsonObject arguments, ExecutionMode mode)
     {
         var root = Root(arguments, required: true);
         var diagnostics = Bool(arguments, "diagnostics");
@@ -1107,16 +1256,16 @@ public sealed class SeikoMcpServer
             throw new SeikoException("frozen and locked are mutually exclusive");
         }
 
-        var mode =
+        var syncMode =
             frozen ? SyncMode.Frozen
             : locked ? SyncMode.Locked
             : SyncMode.Normal;
-        var dryRun = Bool(arguments, "dryRun");
+        var dryRun = mode == ExecutionMode.Preview;
         var result = _client.Sync(
             root,
             StorePath(arguments),
             Bool(arguments, "pre"),
-            mode,
+            syncMode,
             jobs: Int(arguments, "jobs") ?? DownloadSession.DefaultJobs,
             proxy: OptionalString(arguments, "proxy"),
             latestInstallable: Bool(arguments, "latestInstallable"),
@@ -1132,7 +1281,7 @@ public sealed class SeikoMcpServer
             return PreviewJson(result.Preview!, diagnostics);
         }
 
-        return SyncResultJson(result, mode, diagnostics);
+        return SyncResultJson(result, syncMode, diagnostics);
     }
 
     private string IndexVerify(JsonObject arguments)
@@ -1174,28 +1323,18 @@ public sealed class SeikoMcpServer
         }.ToJsonString();
     }
 
-    private string Init(JsonObject arguments)
+    private string Init(JsonObject arguments, ExecutionMode mode)
     {
         var root = Root(arguments, required: true);
-        var dryRun = Bool(arguments, "dryRun");
-        _ = Bool(arguments, "offline");
+        var dryRun = mode == ExecutionMode.Preview;
         var path = InitTemplate.Write(root, dryRun);
         return new JsonObject { ["created"] = path }.ToJsonString();
     }
 
-    private string Check(JsonObject arguments) => RunDoctor(arguments, clean: false);
-
-    // clean=true deletes .part files, so it needs the mutation gate; plain
-    // diagnostics stay available without it.
-    private string Doctor(JsonObject arguments) =>
-        Bool(arguments, "clean")
-            ? RequireMutations(() => RunDoctor(arguments, clean: true))
-            : RunDoctor(arguments, clean: false);
-
-    private string RunDoctor(JsonObject arguments, bool clean)
+    private string RunDoctor(JsonObject arguments, ExecutionMode mode)
     {
         var root = Root(arguments, required: true);
-        var result = new Doctor().Run(root, StorePath(arguments), clean);
+        var result = new Doctor().Run(root, StorePath(arguments), mode);
         var findings = new JsonArray();
         foreach (var finding in result.Findings)
         {
@@ -1219,10 +1358,10 @@ public sealed class SeikoMcpServer
         }.ToJsonString();
     }
 
-    private string Rollback(JsonObject arguments)
+    private string Rollback(JsonObject arguments, ExecutionMode mode)
     {
         var root = Root(arguments, required: true);
-        if (Bool(arguments, "dryRun"))
+        if (mode == ExecutionMode.Preview)
         {
             var preview = _client.PreviewRollback(
                 root,
@@ -1353,22 +1492,6 @@ public sealed class SeikoMcpServer
             },
             ["required"] = new JsonArray(),
         };
-
-    private void EnsureMutations()
-    {
-        if (!_allowMutations)
-        {
-            throw new SeikoException(
-                "mutations are disabled; start seiko-mcp with --allow-mutations"
-            );
-        }
-    }
-
-    private string RequireMutations(Func<string> action)
-    {
-        EnsureMutations();
-        return action();
-    }
 
     private string Root(JsonObject arguments, bool required)
     {
@@ -1592,6 +1715,20 @@ public sealed class SeikoMcpServer
             ["inputSchema"] = schema,
         };
 
+    // Every tool with a mutation branch declares dryRun/offline through this
+    // helper, so the schema cannot omit flags the dispatcher validates.
+    private static JsonObject MutationSchema(JsonObject properties, JsonArray required)
+    {
+        properties["dryRun"] = new JsonObject { ["type"] = "boolean" };
+        properties["offline"] = new JsonObject { ["type"] = "boolean" };
+        return new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = properties,
+            ["required"] = required,
+        };
+    }
+
     private static JsonObject RootSchema(bool required) =>
         new()
         {
@@ -1634,10 +1771,8 @@ public sealed class SeikoMcpServer
         };
 
     private static JsonObject SyncSchema() =>
-        new()
-        {
-            ["type"] = "object",
-            ["properties"] = new JsonObject
+        MutationSchema(
+            new JsonObject
             {
                 ["root"] = new JsonObject { ["type"] = "string" },
                 ["store"] = new JsonObject { ["type"] = "string" },
@@ -1646,17 +1781,15 @@ public sealed class SeikoMcpServer
                 ["pre"] = new JsonObject { ["type"] = "boolean" },
                 ["latestInstallable"] = new JsonObject { ["type"] = "boolean" },
                 ["allowCritical"] = new JsonObject { ["type"] = "boolean" },
-                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
                 ["adopt"] = new JsonObject { ["type"] = "boolean" },
                 ["force"] = new JsonObject { ["type"] = "boolean" },
                 ["resetPreserved"] = new JsonObject { ["type"] = "boolean" },
-                ["offline"] = new JsonObject { ["type"] = "boolean" },
                 ["diagnostics"] = new JsonObject { ["type"] = "boolean" },
                 ["jobs"] = new JsonObject { ["type"] = "integer" },
                 ["proxy"] = new JsonObject { ["type"] = "string" },
             },
-            ["required"] = new JsonArray(JsonValue.Create("root")),
-        };
+            new JsonArray(JsonValue.Create("root"))
+        );
 
     private static JsonObject ConfigGetSchema() =>
         new()
@@ -1679,10 +1812,8 @@ public sealed class SeikoMcpServer
         };
 
     private static JsonObject SourceAddSchema() =>
-        new()
-        {
-            ["type"] = "object",
-            ["properties"] = new JsonObject
+        MutationSchema(
+            new JsonObject
             {
                 ["root"] = new JsonObject { ["type"] = "string" },
                 ["id"] = new JsonObject { ["type"] = "string" },
@@ -1697,71 +1828,53 @@ public sealed class SeikoMcpServer
                     ["type"] = "array",
                     ["items"] = new JsonObject { ["type"] = "string" },
                 },
-                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
-                ["offline"] = new JsonObject { ["type"] = "boolean" },
             },
-            ["required"] = new JsonArray(
+            new JsonArray(
                 JsonValue.Create("root"),
                 JsonValue.Create("id"),
                 JsonValue.Create("index")
-            ),
-        };
+            )
+        );
 
     private static JsonObject SourceRemoveSchema() =>
-        new()
-        {
-            ["type"] = "object",
-            ["properties"] = new JsonObject
+        MutationSchema(
+            new JsonObject
             {
                 ["root"] = new JsonObject { ["type"] = "string" },
                 ["id"] = new JsonObject { ["type"] = "string" },
-                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
-                ["offline"] = new JsonObject { ["type"] = "boolean" },
             },
-            ["required"] = new JsonArray(JsonValue.Create("root"), JsonValue.Create("id")),
-        };
+            new JsonArray(JsonValue.Create("root"), JsonValue.Create("id"))
+        );
 
     private static JsonObject ConfigSetSchema() =>
-        new()
-        {
-            ["type"] = "object",
-            ["properties"] = new JsonObject
+        MutationSchema(
+            new JsonObject
             {
                 ["root"] = new JsonObject { ["type"] = "string" },
                 ["key"] = new JsonObject { ["type"] = "string" },
                 ["value"] = new JsonObject { ["type"] = "string" },
-                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
-                ["offline"] = new JsonObject { ["type"] = "boolean" },
             },
-            ["required"] = new JsonArray(JsonValue.Create("root"), JsonValue.Create("key")),
-        };
+            new JsonArray(JsonValue.Create("root"), JsonValue.Create("key"))
+        );
 
     private static JsonObject CacheCleanSchema() =>
-        new()
-        {
-            ["type"] = "object",
-            ["properties"] = new JsonObject
+        MutationSchema(
+            new JsonObject
             {
                 ["root"] = new JsonObject { ["type"] = "string" },
                 ["store"] = new JsonObject { ["type"] = "string" },
-                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
-                ["offline"] = new JsonObject { ["type"] = "boolean" },
             },
-            ["required"] = new JsonArray(JsonValue.Create("root")),
-        };
+            new JsonArray(JsonValue.Create("root"))
+        );
 
     private static JsonObject InitSchema() =>
-        new()
-        {
-            ["type"] = "object",
-            ["properties"] = new JsonObject
+        MutationSchema(
+            new JsonObject
             {
                 ["root"] = new JsonObject { ["type"] = "string" },
-                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
-                ["offline"] = new JsonObject { ["type"] = "boolean" },
             },
-            ["required"] = new JsonArray(JsonValue.Create("root")),
-        };
+            new JsonArray(JsonValue.Create("root"))
+        );
 
     private static JsonObject WhySchema() =>
         new()
@@ -1791,10 +1904,8 @@ public sealed class SeikoMcpServer
         };
 
     private static JsonObject AddSchema() =>
-        new()
-        {
-            ["type"] = "object",
-            ["properties"] = new JsonObject
+        MutationSchema(
+            new JsonObject
             {
                 ["root"] = new JsonObject { ["type"] = "string" },
                 ["specs"] = new JsonObject
@@ -1814,23 +1925,19 @@ public sealed class SeikoMcpServer
                 ["proxy"] = new JsonObject { ["type"] = "string" },
                 ["latestInstallable"] = new JsonObject { ["type"] = "boolean" },
                 ["allowCritical"] = new JsonObject { ["type"] = "boolean" },
-                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
                 ["adopt"] = new JsonObject { ["type"] = "boolean" },
                 ["force"] = new JsonObject { ["type"] = "boolean" },
                 ["resetPreserved"] = new JsonObject { ["type"] = "boolean" },
-                ["offline"] = new JsonObject { ["type"] = "boolean" },
                 ["diagnostics"] = new JsonObject { ["type"] = "boolean" },
             },
-            ["required"] = new JsonArray(JsonValue.Create("root")),
-        };
+            new JsonArray(JsonValue.Create("root"))
+        );
 
     private static JsonObject RemoveSchema() => SyncMutationSchema(requireSpec: false);
 
     private static JsonObject UpdateSchema() =>
-        new()
-        {
-            ["type"] = "object",
-            ["properties"] = new JsonObject
+        MutationSchema(
+            new JsonObject
             {
                 ["root"] = new JsonObject { ["type"] = "string" },
                 ["name"] = new JsonObject { ["type"] = "string" },
@@ -1839,17 +1946,15 @@ public sealed class SeikoMcpServer
                 ["pre"] = new JsonObject { ["type"] = "boolean" },
                 ["latestInstallable"] = new JsonObject { ["type"] = "boolean" },
                 ["allowCritical"] = new JsonObject { ["type"] = "boolean" },
-                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
                 ["adopt"] = new JsonObject { ["type"] = "boolean" },
                 ["force"] = new JsonObject { ["type"] = "boolean" },
                 ["resetPreserved"] = new JsonObject { ["type"] = "boolean" },
-                ["offline"] = new JsonObject { ["type"] = "boolean" },
                 ["diagnostics"] = new JsonObject { ["type"] = "boolean" },
                 ["jobs"] = new JsonObject { ["type"] = "integer" },
                 ["proxy"] = new JsonObject { ["type"] = "string" },
             },
-            ["required"] = new JsonArray(JsonValue.Create("root")),
-        };
+            new JsonArray(JsonValue.Create("root"))
+        );
 
     private static JsonObject SyncMutationSchema(bool requireSpec)
     {
@@ -1868,40 +1973,34 @@ public sealed class SeikoMcpServer
         }
 
         properties["allowCritical"] = new JsonObject { ["type"] = "boolean" };
-        properties["dryRun"] = new JsonObject { ["type"] = "boolean" };
         properties["adopt"] = new JsonObject { ["type"] = "boolean" };
         properties["force"] = new JsonObject { ["type"] = "boolean" };
         properties["resetPreserved"] = new JsonObject { ["type"] = "boolean" };
-        properties["offline"] = new JsonObject { ["type"] = "boolean" };
         properties["diagnostics"] = new JsonObject { ["type"] = "boolean" };
         if (!requireSpec)
         {
             properties["purge"] = new JsonObject { ["type"] = "boolean" };
         }
 
-        return new JsonObject
-        {
-            ["type"] = "object",
-            ["properties"] = properties,
-            ["required"] = new JsonArray(
+        return MutationSchema(
+            properties,
+            new JsonArray(
                 JsonValue.Create("root"),
                 JsonValue.Create(requireSpec ? "spec" : "name")
-            ),
-        };
+            )
+        );
     }
 
     private static JsonObject DoctorSchema() =>
-        new()
-        {
-            ["type"] = "object",
-            ["properties"] = new JsonObject
+        MutationSchema(
+            new JsonObject
             {
                 ["root"] = new JsonObject { ["type"] = "string" },
                 ["store"] = new JsonObject { ["type"] = "string" },
                 ["clean"] = new JsonObject { ["type"] = "boolean" },
             },
-            ["required"] = new JsonArray(JsonValue.Create("root")),
-        };
+            new JsonArray(JsonValue.Create("root"))
+        );
 
     private static JsonObject IndexVerifySchema() =>
         new()
@@ -1918,16 +2017,15 @@ public sealed class SeikoMcpServer
             ["required"] = new JsonArray(),
         };
 
-    private string IndexCatalog(JsonObject arguments)
+    private string IndexCatalog(JsonObject arguments, ExecutionMode mode)
     {
         var check = Bool(arguments, "check");
         var pathOption = OptionalString(arguments, "path");
         if (!check)
         {
-            // Writing is a mutation: it needs --allow-mutations, an explicit
-            // target, and the same directory boundary as other mutation tools
-            // (ADR-0015). Check mode stays read-only and unrestricted.
-            EnsureMutations();
+            // Writing is a mutation: it needs an explicit target and the same
+            // directory boundary as other mutation tools (ADR-0015). Check
+            // mode stays read-only and unrestricted.
             if (string.IsNullOrWhiteSpace(pathOption))
             {
                 throw new SeikoException("path is required when index_catalog writes", "usage");
@@ -1944,56 +2042,37 @@ public sealed class SeikoMcpServer
             }
         }
 
-        var path = Path.Combine(directory, CatalogFile.FileName);
-        var expected = CatalogFile.Build(CatalogFile.Load(directory));
-        var existing = CatalogFile.TryRead(path);
-        var stale =
-            existing is null
-            || JsonSerializer.Serialize(existing, SeikoJsonContext.Default.SeiCatalog)
-                != JsonSerializer.Serialize(expected, SeikoJsonContext.Default.SeiCatalog);
-        var wrote = false;
-        if (!check)
-        {
-            CatalogFile.Write(path, expected);
-            wrote = true;
-        }
-
+        var result = CatalogFile.Sync(directory, mode);
         return new JsonObject
         {
-            ["root"] = directory,
-            ["sei"] = expected.Sei.Count,
-            ["wrote"] = wrote,
-            ["stale"] = stale,
+            ["root"] = result.Root,
+            ["sei"] = result.Sei,
+            ["wrote"] = result.Wrote,
+            ["stale"] = result.Stale,
         }.ToJsonString();
     }
 
     private static JsonObject IndexCatalogSchema() =>
-        new()
-        {
-            ["type"] = "object",
-            ["properties"] = new JsonObject
+        MutationSchema(
+            new JsonObject
             {
                 ["path"] = new JsonObject { ["type"] = "string" },
                 ["check"] = new JsonObject { ["type"] = "boolean" },
             },
-            ["required"] = new JsonArray(),
-        };
+            []
+        );
 
     private static JsonObject RollbackSchema() =>
-        new()
-        {
-            ["type"] = "object",
-            ["properties"] = new JsonObject
+        MutationSchema(
+            new JsonObject
             {
                 ["root"] = new JsonObject { ["type"] = "string" },
                 ["store"] = new JsonObject { ["type"] = "string" },
                 ["to"] = new JsonObject { ["type"] = "integer" },
                 ["proxy"] = new JsonObject { ["type"] = "string" },
-                ["offline"] = new JsonObject { ["type"] = "boolean" },
-                ["dryRun"] = new JsonObject { ["type"] = "boolean" },
             },
-            ["required"] = new JsonArray(JsonValue.Create("root")),
-        };
+            new JsonArray(JsonValue.Create("root"))
+        );
 
     private static JsonObject ToolResult(string text) =>
         new()

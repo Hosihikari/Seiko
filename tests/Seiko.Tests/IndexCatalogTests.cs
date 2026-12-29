@@ -87,4 +87,30 @@ public sealed class IndexCatalogCommandTests
         Assert.Single(loaded);
         Assert.Equal("hello", loaded[0].Name);
     }
+
+    [Fact]
+    public void Sync_PreviewAndReadOnlyReportStaleWithoutWriting()
+    {
+        using var fixture = FixtureWithSei();
+        var path = Path.Combine(fixture.SourceDirectory, "catalog.json");
+        File.WriteAllText(path, "sentinel-catalog");
+
+        foreach (var mode in new[] { ExecutionMode.ReadOnly, ExecutionMode.Preview })
+        {
+            var result = CatalogFile.Sync(fixture.SourceDirectory, mode);
+
+            Assert.Equal(1, result.Sei);
+            Assert.True(result.Stale);
+            Assert.False(result.Wrote);
+            Assert.Equal("sentinel-catalog", File.ReadAllText(path));
+        }
+
+        var applied = CatalogFile.Sync(fixture.SourceDirectory, ExecutionMode.Apply);
+
+        Assert.Equal(1, applied.Sei);
+        Assert.True(applied.Stale);
+        Assert.True(applied.Wrote);
+        Assert.NotNull(CatalogFile.TryRead(path));
+        Assert.False(CatalogFile.Sync(fixture.SourceDirectory, ExecutionMode.Preview).Stale);
+    }
 }

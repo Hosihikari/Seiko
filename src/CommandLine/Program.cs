@@ -2215,28 +2215,10 @@ static int IndexVerifyCommand(
 static int IndexCatalogCommand(string? pathOption, bool check, bool json)
 {
     var directory = Path.GetFullPath(pathOption ?? Directory.GetCurrentDirectory());
-    var path = Path.Combine(directory, CatalogFile.FileName);
-    var expected = CatalogFile.Build(CatalogFile.Load(directory));
-    var stale = true;
-    if (File.Exists(path))
-    {
-        var existing = CatalogFile.TryRead(path);
-        stale =
-            existing is null
-            || existing.Sei.Count != expected.Sei.Count
-            || JsonSerializer.Serialize(existing, SeikoJsonContext.Default.SeiCatalog)
-                != JsonSerializer.Serialize(expected, SeikoJsonContext.Default.SeiCatalog);
-    }
-
-    var wrote = false;
-    if (!check || stale)
-    {
-        if (!check)
-        {
-            CatalogFile.Write(path, expected);
-            wrote = true;
-        }
-    }
+    var result = CatalogFile.Sync(
+        directory,
+        check ? ExecutionMode.ReadOnly : ExecutionMode.Apply
+    );
 
     if (json)
     {
@@ -2245,28 +2227,32 @@ static int IndexCatalogCommand(string? pathOption, bool check, bool json)
             new IndexCatalogEnvelope(
                 1,
                 "index_catalog",
-                new IndexCatalogData(expected.Sei.Count, wrote, stale)
+                new IndexCatalogData(result.Sei, result.Wrote, result.Stale)
             )
         );
-        return check && stale ? 1 : 0;
+        return check && result.Stale ? 1 : 0;
     }
 
     if (check)
     {
         Console.WriteLine(
-            stale ? "catalog.json is missing or stale" : "catalog.json is up to date"
+            result.Stale ? "catalog.json is missing or stale" : "catalog.json is up to date"
         );
-        return stale ? 1 : 0;
+        return result.Stale ? 1 : 0;
     }
 
-    Console.WriteLine($"wrote catalog.json with {expected.Sei.Count} sei");
+    Console.WriteLine($"wrote catalog.json with {result.Sei} sei");
     return 0;
 }
 
 static int RunDoctor(string command, string? rootOption, string? store, bool clean, bool json)
 {
     var root = ResolveRoot(rootOption);
-    var result = new Doctor().Run(root, store, clean);
+    var result = new Doctor().Run(
+        root,
+        store,
+        clean ? ExecutionMode.Apply : ExecutionMode.ReadOnly
+    );
     var hasError = result.Findings.Any(finding => finding.Severity == "error");
     if (json)
     {
