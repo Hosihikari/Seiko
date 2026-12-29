@@ -39,6 +39,12 @@ jobs:
       - name: Installer architecture detection
         if: runner.os == 'Linux'
         run: bash tests/installer-detect.sh
+      - name: Installer path handling
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File tests/installer-windows.ps1
+          powershell.exe -NoProfile -File tests/installer-windows.ps1
 
   aot:
     name: NativeAOT (${{ matrix.rid }})
