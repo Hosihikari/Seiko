@@ -58,6 +58,16 @@ internal static class StoreStaging
     public static ProcessLock? TryLock(string storePath, string artifact) =>
         ProcessLock.TryAcquire(Path.Combine(storePath, ".locks", artifact + ".lock"));
 
+    public static ProcessLock? TryLockExisting(
+        string storePath,
+        string artifact,
+        out bool busy
+    ) =>
+        ProcessLock.TryAcquireExisting(
+            Path.Combine(storePath, ".locks", artifact + ".lock"),
+            out busy
+        );
+
     public static bool TryDelete(string storePath, string directory)
     {
         if (!IsStagingName(Path.GetFileName(directory), out var artifact))

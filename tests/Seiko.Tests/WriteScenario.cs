@@ -100,8 +100,8 @@ internal sealed class WriteScenario : IDisposable
         );
     }
 
-    // Real payload/state writes are in scope; the internal process locks are
-    // F08's side effect and are deliberately ignored here.
+    // Real payload/state writes are in scope; persistent internal process
+    // locks are shared by successive real runs and deliberately ignored here.
     public string Signature() => Signature(Fixture.Root, Fixture.StoreDirectory);
 
     public static string Signature(string root, string store)
