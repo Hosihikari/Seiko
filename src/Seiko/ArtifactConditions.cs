@@ -1,5 +1,3 @@
-using NuGet.Versioning;
-
 namespace Seiko;
 
 // Two artifacts have the same resolution conditions when the resolver cannot
@@ -47,18 +45,10 @@ internal static class ArtifactConditions
             "\n",
             (prerequisites ?? [])
                 .Where(relation => relation is not null)
-                .Select(relation => $"{relation.Name}\n{NormalizeRange(relation.Version)}")
+                .Select(relation =>
+                    $"{relation.Name}\n{VersionIdentity.RangeKey(relation.Version)}"
+                )
                 .Distinct(StringComparer.Ordinal)
                 .OrderBy(text => text, StringComparer.Ordinal)
         );
-
-    private static string NormalizeRange(string? range)
-    {
-        if (string.IsNullOrWhiteSpace(range) || range.Trim() == "*")
-        {
-            return "*";
-        }
-
-        return VersionRange.TryParse(range, out var parsed) ? parsed.ToNormalizedString() : range;
-    }
 }

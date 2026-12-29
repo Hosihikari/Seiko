@@ -1820,7 +1820,7 @@ static int Info(
                 version == info.Versions[0]
                 || version.Yanked
                 || version.Advisory is not null
-                || string.Equals(version.Version, installed, StringComparison.Ordinal)
+                || VersionIdentity.Equivalent(version.Version, installed)
             )
             .ToList();
     if (!allVersions && shown.Count < info.Versions.Count)
@@ -1836,7 +1836,7 @@ static int Info(
             flags += " (by source)";
         }
 
-        if (string.Equals(version.Version, installed, StringComparison.Ordinal))
+        if (VersionIdentity.Equivalent(version.Version, installed))
         {
             flags += " installed";
         }

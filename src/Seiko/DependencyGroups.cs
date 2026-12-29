@@ -146,12 +146,12 @@ internal static class DependencyGroups
         var a = (left ?? [])
             .Where(relation => relation is not null)
             .OrderBy(relation => relation.Name, StringComparer.Ordinal)
-            .ThenBy(relation => relation.Version ?? "", StringComparer.Ordinal)
+            .ThenBy(relation => VersionIdentity.RangeKey(relation.Version), StringComparer.Ordinal)
             .ToList();
         var b = (right ?? [])
             .Where(relation => relation is not null)
             .OrderBy(relation => relation.Name, StringComparer.Ordinal)
-            .ThenBy(relation => relation.Version ?? "", StringComparer.Ordinal)
+            .ThenBy(relation => VersionIdentity.RangeKey(relation.Version), StringComparer.Ordinal)
             .ToList();
         return a.Count == (left ?? []).Count
             && b.Count == (right ?? []).Count
@@ -159,10 +159,9 @@ internal static class DependencyGroups
             && a.Zip(b)
                 .All(pair =>
                     string.Equals(pair.First.Name, pair.Second.Name, StringComparison.Ordinal)
-                    && string.Equals(
-                        pair.First.Version ?? "",
-                        pair.Second.Version ?? "",
-                        StringComparison.Ordinal
+                    && VersionIdentity.RangeEquivalent(
+                        pair.First.Version,
+                        pair.Second.Version
                     )
                 );
     }
