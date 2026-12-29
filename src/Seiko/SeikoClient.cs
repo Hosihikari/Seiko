@@ -364,8 +364,8 @@ public sealed class SeikoClient
             new SyncProgress(SyncPhase.Resolved, null, 0, totalBytes, 0, resolved.Count)
         );
 
-        // A plain preview never touches the store, and constructing one would
-        // create its directory before the run has decided anything.
+        // An offline preview checks that HTTP artifacts are cached; constructing
+        // or reading the store must not create its directory or lock files.
         Store? store = null;
         if (offline)
         {
@@ -2456,10 +2456,11 @@ public sealed class SeikoClient
         foreach (var directory in ArtifactDirectories(storePath))
         {
             var artifact = Path.GetFileName(directory);
-            using var artifactLock = ProcessLock.TryAcquire(
-                Path.Combine(storePath, ".locks", artifact + ".lock")
+            using var artifactLock = ProcessLock.TryAcquireExisting(
+                Path.Combine(storePath, ".locks", artifact + ".lock"),
+                out var busy
             );
-            if (artifactLock is null)
+            if (busy)
             {
                 findings.Add(
                     new CacheFinding(
@@ -2532,8 +2533,12 @@ public sealed class SeikoClient
                 continue;
             }
 
-            using var artifactLock = StoreStaging.TryLock(storePath, artifact);
-            if (artifactLock is null)
+            using var artifactLock = StoreStaging.TryLockExisting(
+                storePath,
+                artifact,
+                out var busy
+            );
+            if (busy)
             {
                 findings.Add(
                     new CacheFinding("warning", "cache-busy", "artifact is busy; skipped", staging)

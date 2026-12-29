@@ -47,6 +47,61 @@ public sealed class ProcessLockTests
     }
 
     [Fact]
+    public void TryAcquireExisting_LeavesAnAbsentLockUncreated()
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(),
+            "seiko-tests",
+            Guid.NewGuid().ToString("N")
+        );
+        var path = Path.Combine(directory, "absent.lock");
+        try
+        {
+            var lockFile = ProcessLock.TryAcquireExisting(path, out var busy);
+            Assert.Null(lockFile);
+            Assert.False(busy);
+            Assert.Null(ProcessLock.AcquireWaitingExisting(path, "test lock"));
+            Assert.False(Directory.Exists(directory));
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void TryAcquireExisting_ReportsBusyAndFreeExistingLocks()
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(),
+            "seiko-tests",
+            Guid.NewGuid().ToString("N")
+        );
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "test.lock");
+        try
+        {
+            using (ProcessLock.Acquire(path, "test lock"))
+            {
+                var busyLock = ProcessLock.TryAcquireExisting(path, out var busy);
+                Assert.Null(busyLock);
+                Assert.True(busy);
+            }
+
+            using var freeLock = ProcessLock.TryAcquireExisting(path, out var freeBusy);
+            Assert.NotNull(freeLock);
+            Assert.False(freeBusy);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task AcquireWaiting_WaitsForALockInUse()
     {
         var directory = Path.Combine(

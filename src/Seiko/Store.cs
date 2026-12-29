@@ -35,13 +35,12 @@ public sealed class Store
     public Store(string root)
     {
         Root = Path.GetFullPath(root);
-        Directory.CreateDirectory(Root);
     }
 
     public StoredSei? TryGet(string sha256)
     {
         sha256 = Hashing.NormalizeSha256(sha256);
-        using var artifactLock = ProcessLock.AcquireWaiting(
+        using var artifactLock = ProcessLock.AcquireWaitingExisting(
             Path.Combine(Root, ".locks", sha256 + ".lock"),
             $"artifact {sha256}"
         );

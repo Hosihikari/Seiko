@@ -34,10 +34,12 @@ public sealed class Doctor
     {
         root = Path.GetFullPath(root);
         var findings = new List<DoctorFinding>();
-        using var installLock = ProcessLock.TryAcquire(
-            Path.Combine(root, ".seiko", "install.lock")
+        using var installLock = TryLockForMode(
+            Path.Combine(root, ".seiko", "install.lock"),
+            mode,
+            out var rootBusy
         );
-        if (installLock is null)
+        if (rootBusy)
         {
             findings.Add(
                 new DoctorFinding(
@@ -57,7 +59,7 @@ public sealed class Doctor
         var lockFile = TryReadLock(root, findings);
         var storePath = Path.GetFullPath(storeRoot ?? SeikoClient.DefaultStorePath());
         CheckLockMatchesConfig(config, lockFile, findings);
-        CheckStore(lockFile, storePath, findings);
+        CheckStore(lockFile, storePath, mode, findings);
         CheckDeployment(root, lockFile, findings);
         CheckTransaction(root, findings);
         var cleanCount = mode switch
@@ -223,6 +225,7 @@ public sealed class Doctor
     private static void CheckStore(
         SeikoLock? lockFile,
         string storePath,
+        ExecutionMode mode,
         List<DoctorFinding> findings
     )
     {
@@ -251,10 +254,12 @@ public sealed class Doctor
             // Another root may be replacing this artifact under its artifact
             // lock. Hold the same lock so a transient missing manifest is not
             // reported as a corrupted store.
-            using var artifactLock = ProcessLock.TryAcquire(
-                Path.Combine(storePath, ".locks", digest! + ".lock")
+            using var artifactLock = TryLockForMode(
+                Path.Combine(storePath, ".locks", digest! + ".lock"),
+                mode,
+                out var artifactBusy
             );
-            if (artifactLock is null)
+            if (artifactBusy)
             {
                 findings.Add(
                     Warning(
@@ -570,14 +575,37 @@ public sealed class Doctor
                 continue;
             }
 
-            using var artifactLock = StoreStaging.TryLock(storePath, artifact);
-            if (artifactLock is not null)
+            using var artifactLock = StoreStaging.TryLockExisting(
+                storePath,
+                artifact,
+                out var busy
+            );
+            if (!busy)
             {
                 count++;
             }
         }
 
         return count;
+    }
+
+    // Read-only checks and previews open only lock files that already exist,
+    // so an absent root or store stays absent. A real clean keeps materializing
+    // and holding locks like any other mutation.
+    private static ProcessLock? TryLockForMode(
+        string path,
+        ExecutionMode mode,
+        out bool busy
+    )
+    {
+        if (mode == ExecutionMode.Apply)
+        {
+            var lockFile = ProcessLock.TryAcquire(path);
+            busy = lockFile is null;
+            return lockFile;
+        }
+
+        return ProcessLock.TryAcquireExisting(path, out busy);
     }
 
     private static int CleanPartials(

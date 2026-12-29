@@ -32,17 +32,70 @@ public sealed class ProcessLock : IDisposable
         }
     }
 
+    // A read-only check still needs to notice an existing lock without
+    // creating the lock directory or file. Busy reports a held or unreadable
+    // existing lock; an absent file is simply free.
+    public static ProcessLock? TryAcquireExisting(string path, out bool busy)
+    {
+        busy = false;
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            return new ProcessLock(
+                new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)
+            );
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            busy = true;
+            return null;
+        }
+    }
+
     public static ProcessLock AcquireWaiting(
         string path,
         string description,
         string code = "lock",
         CancellationToken cancellationToken = default
+    ) => AcquireWaitingCore(path, description, code, cancellationToken, create: true)!;
+
+    // A read-only reader must not create a lock file, but when one already
+    // exists it still waits for the writer holding it. An absent lock file
+    // means no writer has claimed the resource yet.
+    public static ProcessLock? AcquireWaitingExisting(
+        string path,
+        string description,
+        string code = "lock",
+        CancellationToken cancellationToken = default
+    ) => AcquireWaitingCore(path, description, code, cancellationToken, create: false);
+
+    private static ProcessLock? AcquireWaitingCore(
+        string path,
+        string description,
+        string code,
+        CancellationToken cancellationToken,
+        bool create
     )
     {
-        var directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory))
+        if (create)
         {
-            Directory.CreateDirectory(directory);
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+        }
+        else if (!File.Exists(path))
+        {
+            return null;
         }
 
         var deadline = DateTime.UtcNow + TimeSpan.FromMinutes(10);
@@ -55,11 +108,16 @@ public sealed class ProcessLock : IDisposable
                 acquired = new ProcessLock(
                     new FileStream(
                         path,
-                        FileMode.OpenOrCreate,
+                        create ? FileMode.OpenOrCreate : FileMode.Open,
                         FileAccess.ReadWrite,
                         FileShare.None
                     )
                 );
+            }
+            catch (Exception ex)
+                when (!create && ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return null;
             }
             catch (UnauthorizedAccessException ex)
             {
