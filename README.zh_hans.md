@@ -59,42 +59,42 @@ sk list            # 查看锁
 
 ### 项目与部署
 
-| 命令 | 说明 |
-| --- | --- |
-| `sk init` | 原子写入最小 `seiko.conf`，包含必填 `schemaVersion` 与官方索引源 `official`。 |
-| `sk sync [--frozen \| --locked]` | 读 `seiko.conf`，从配置的静态索引（本地或 HTTPS）解析 sei，按 `rid` 与构件前置条件选构件并校验 SHA-256，部署到安装根，写 `seiko.lock.json`，并显示解析到的安装根。`sk install` 是别名。 |
-| `sk add <name>[@range]... [--remove <name>]...` | 在同一事务里修改直接声明并同步。不带范围写入 `[版本, 下一主版本)`（`0.y.z` 为下一小版本）；重复 `add A` 在现有范围内重新解析 A。 |
-| `sk add <path>` | 改为安装本地 `.sei` 文件；见[本地 `.sei` 文件](#本地-sei-文件)。 |
-| `sk remove <name> [--purge]` | 移除直接声明并同步。`--purge` 把 `config/seiko/<name>.conf` 与 `data/seiko/<name>/` 移入事务 trash，提交后删除；默认保留 config/data。 |
-| `sk update [name] [--latest]` | 在同一事务里更新直接声明并同步。 |
-| `sk rollback [--to <n>] [--proxy <url>]` | 从存储恢复某一代的配置、锁与部署；目标代缺失的构件会重新下载。 |
+| 命令                                            | 说明                                                                                                                                                                                    |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sk init`                                       | 原子写入最小 `seiko.conf`，包含必填 `schemaVersion` 与官方索引源 `official`。                                                                                                           |
+| `sk sync [--frozen \| --locked]`                | 读 `seiko.conf`，从配置的静态索引（本地或 HTTPS）解析 sei，按 `rid` 与构件前置条件选构件并校验 SHA-256，部署到安装根，写 `seiko.lock.json`，并显示解析到的安装根。`sk install` 是别名。 |
+| `sk add <name>[@range]... [--remove <name>]...` | 在同一事务里修改直接声明并同步。不带范围写入 `[版本, 下一主版本)`（`0.y.z` 为下一小版本）；重复 `add A` 在现有范围内重新解析 A。                                                        |
+| `sk add <path>`                                 | 改为安装本地 `.sei` 文件；见[本地 `.sei` 文件](#本地-sei-文件)。                                                                                                                        |
+| `sk remove <name> [--purge]`                    | 移除直接声明并同步。`--purge` 把 `config/seiko/<name>.conf` 与 `data/seiko/<name>/` 移入事务 trash，提交后删除；默认保留 config/data。                                                  |
+| `sk update [name] [--latest]`                   | 在同一事务里更新直接声明并同步。                                                                                                                                                        |
+| `sk rollback [--to <n>] [--proxy <url>]`        | 从存储恢复某一代的配置、锁与部署；目标代缺失的构件会重新下载。                                                                                                                          |
 
 ### 查看
 
-| 命令 | 说明 |
-| --- | --- |
-| `sk list` | 读锁列出已安装的 sei。 |
-| `sk info <name>` | 显示版本、依赖与构件数。 |
-| `sk why <name>` | 显示到某个 sei 的依赖链。 |
-| `sk search <term>` | 在配置的索引里搜索 sei 名。 |
-| `sk outdated` | 显示范围内、整体与最新可安装版本。 |
+| 命令               | 说明                               |
+| ------------------ | ---------------------------------- |
+| `sk list`          | 读锁列出已安装的 sei。             |
+| `sk info <name>`   | 显示版本、依赖与构件数。           |
+| `sk why <name>`    | 显示到某个 sei 的依赖链。          |
+| `sk search <term>` | 在配置的索引里搜索 sei 名。        |
+| `sk outdated`      | 显示范围内、整体与最新可安装版本。 |
 
 ### 源与配置
 
-| 命令 | 说明 |
-| --- | --- |
+| 命令                          | 说明                                                                                                                                                                                                                                                                                                     |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sk source add\|remove\|list` | 管理源。`add` 可重复 `--token-host` 与 `--mirror <url>`（mirrors 仅新建时指定）；本地索引路径在写配置前先检查存在，http(s) 索引不探测，`add` 保持离线。`remove` 删除整个源及其镜像；已有源改镜像用手改 `seiko.conf` 或先删后加。`list --json` 含 `mirrors`，人类列为 `ID\tINDEX\tMIRRORS\tTOKEN HOSTS`。 |
-| `sk source status [id]` | 探测该源每个位置并输出 `selected` 与逐位置结果；任一位置可用即退出 0。 |
-| `sk config get\|set rid` | 读写平台覆盖。 |
+| `sk source status [id]`       | 探测该源每个位置并输出 `selected` 与逐位置结果；任一位置可用即退出 0。                                                                                                                                                                                                                                   |
+| `sk config get\|set rid`      | 读写平台覆盖。                                                                                                                                                                                                                                                                                           |
 
 ### 索引、缓存与健康
 
-| 命令 | 说明 |
-| --- | --- |
+| 命令                                                    | 说明                                                                                                                                                                                                              |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sk index verify [path] [--check-artifacts] [--strict]` | 校验索引目录的 schema、名称、版本、构件 URL 与 SHA-256。`--check-artifacts` 还会下载构件并校验字节与根级 `sei.json`；加 `--offline` 时仍校验本地构件，远端构件不联网而报为离线缺口；`--strict` 把警告也视为失败。 |
-| `sk cache status\|verify\|clean` | 查看存储、校验构件，或清理所有已注册安装根当前锁与保留的回滚代都未引用的构件。同步与回滚会重新下载摘要元数据或载荷缺失、损坏的构件。 |
-| `sk doctor [--clean]` | 检查锁、存储、部署状态与残留 `.part`，并把未完成事务报告为 error。`sk check` 是它的只读形式。 |
-| `sk completion bash\|zsh\|fish\|powershell` | 打印补全脚本，调用 `sk "[suggest]"`。 |
+| `sk cache status\|verify\|clean`                        | 查看存储、校验构件，或清理所有已注册安装根当前锁与保留的回滚代都未引用的构件。同步与回滚会重新下载摘要元数据或载荷缺失、损坏的构件。                                                                              |
+| `sk doctor [--clean]`                                   | 检查锁、存储、部署状态与残留 `.part`，并把未完成事务报告为 error。`sk check` 是它的只读形式。                                                                                                                     |
+| `sk completion bash\|zsh\|fish\|powershell`             | 打印补全脚本，调用 `sk "[suggest]"`。                                                                                                                                                                             |
 
 ## 行为
 
@@ -155,12 +155,12 @@ Claude Desktop（`claude_desktop_config.json`）：
 
 ```json
 {
-  "mcpServers": {
-    "seiko": {
-      "command": "seiko-mcp",
-      "args": ["--root", "/path/to/project"]
+    "mcpServers": {
+        "seiko": {
+            "command": "seiko-mcp",
+            "args": ["--root", "/path/to/project"]
+        }
     }
-  }
 }
 ```
 
@@ -188,4 +188,4 @@ dotnet publish src/McpServer/Seiko.McpServer.csproj -c Release -r win-x64 -p:Pub
 
 ## 许可证
 
-GPL-3.0，见 [LICENSE.md](LICENSE.md)。
+GPL-3.0-or-later，见 [LICENSE.md](LICENSE.md)。

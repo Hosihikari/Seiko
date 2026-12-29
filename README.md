@@ -59,42 +59,42 @@ sk list            # inspect the lock
 
 ### Project and deployment
 
-| Command | Description |
-| --- | --- |
-| `sk init` | Atomically writes a minimal `seiko.conf` with the required `schemaVersion` and the official index as source `official`. |
-| `sk sync [--frozen \| --locked]` | Reads `seiko.conf`, resolves sei from configured static indexes (local or HTTPS), selects an artifact by `rid` and artifact prerequisites, verifies SHA-256, deploys files into the install root, and writes `seiko.lock.json`. The resolved root is printed. `sk install` is an alias. |
-| `sk add <name>[@range]... [--remove <name>]...` | Edits direct declarations and syncs in one transaction. Adding without a range records `[version, next-major)` (or the next minor for `0.y.z`); repeating `add A` re-resolves A within its range. |
-| `sk add <path>` | Installs a local `.sei` file instead; see [Local `.sei` files](#local-sei-files). |
-| `sk remove <name> [--purge]` | Removes a direct declaration and syncs. `--purge` moves `config/seiko/<name>.conf` and `data/seiko/<name>/` into the transaction trash and deletes them on commit; config/data are kept by default. |
-| `sk update [name] [--latest]` | Updates direct declarations and syncs in one transaction. |
-| `sk rollback [--to <n>] [--proxy <url>]` | Restores a generation's config, lock, and deployment from the store; missing target artifacts are downloaded again. |
+| Command                                         | Description                                                                                                                                                                                                                                                                             |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sk init`                                       | Atomically writes a minimal `seiko.conf` with the required `schemaVersion` and the official index as source `official`.                                                                                                                                                                 |
+| `sk sync [--frozen \| --locked]`                | Reads `seiko.conf`, resolves sei from configured static indexes (local or HTTPS), selects an artifact by `rid` and artifact prerequisites, verifies SHA-256, deploys files into the install root, and writes `seiko.lock.json`. The resolved root is printed. `sk install` is an alias. |
+| `sk add <name>[@range]... [--remove <name>]...` | Edits direct declarations and syncs in one transaction. Adding without a range records `[version, next-major)` (or the next minor for `0.y.z`); repeating `add A` re-resolves A within its range.                                                                                       |
+| `sk add <path>`                                 | Installs a local `.sei` file instead; see [Local `.sei` files](#local-sei-files).                                                                                                                                                                                                       |
+| `sk remove <name> [--purge]`                    | Removes a direct declaration and syncs. `--purge` moves `config/seiko/<name>.conf` and `data/seiko/<name>/` into the transaction trash and deletes them on commit; config/data are kept by default.                                                                                     |
+| `sk update [name] [--latest]`                   | Updates direct declarations and syncs in one transaction.                                                                                                                                                                                                                               |
+| `sk rollback [--to <n>] [--proxy <url>]`        | Restores a generation's config, lock, and deployment from the store; missing target artifacts are downloaded again.                                                                                                                                                                     |
 
 ### Inspect
 
-| Command | Description |
-| --- | --- |
-| `sk list` | Lists installed sei from the lock. |
-| `sk info <name>` | Shows versions, dependencies, and artifact counts. |
-| `sk why <name>` | Shows the dependency chains to a sei. |
-| `sk search <term>` | Searches sei names in the configured indexes. |
-| `sk outdated` | Shows newer in-range, overall, and latest installable versions. |
+| Command            | Description                                                     |
+| ------------------ | --------------------------------------------------------------- |
+| `sk list`          | Lists installed sei from the lock.                              |
+| `sk info <name>`   | Shows versions, dependencies, and artifact counts.              |
+| `sk why <name>`    | Shows the dependency chains to a sei.                           |
+| `sk search <term>` | Searches sei names in the configured indexes.                   |
+| `sk outdated`      | Shows newer in-range, overall, and latest installable versions. |
 
 ### Sources and config
 
-| Command | Description |
-| --- | --- |
+| Command                       | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sk source add\|remove\|list` | Manages sources. `add` accepts repeatable `--token-host` and repeatable `--mirror <url>` (mirrors only when creating a source); a local index path is checked to exist before the config is written, while http(s) indexes are not probed so `add` stays offline. `remove` deletes the whole source with its mirrors; edit an existing source's mirrors in `seiko.conf` or remove and add it again. `list --json` includes `mirrors`; human output is `ID\tINDEX\tMIRRORS\tTOKEN HOSTS`. |
-| `sk source status [id]` | Probes every location of the source and reports `selected` plus per-location results; a source with any usable location exits 0. |
-| `sk config get\|set rid` | Reads or writes the platform override. |
+| `sk source status [id]`       | Probes every location of the source and reports `selected` plus per-location results; a source with any usable location exits 0.                                                                                                                                                                                                                                                                                                                                                         |
+| `sk config get\|set rid`      | Reads or writes the platform override.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 ### Index, cache, and health
 
-| Command | Description |
-| --- | --- |
+| Command                                                 | Description                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sk index verify [path] [--check-artifacts] [--strict]` | Validates an index directory: schema, names, versions, artifact URLs, and SHA-256. `--check-artifacts` also downloads artifact bytes and verifies the embedded `sei.json`; with `--offline` local artifacts are still verified and remote artifacts are reported as offline gaps without network access; `--strict` also fails on warnings. |
-| `sk cache status\|verify\|clean` | Inspects the store, verifies artifacts, or removes artifacts not referenced by any registered root's current lock or its retained rollback generations. Sync and rollback re-download artifacts whose digest metadata or payload is missing or corrupt. |
-| `sk doctor [--clean]` | Checks the lock, store, deployment, and residual partial downloads, and reports an unfinished transaction as an error; `sk check` is its read-only form. |
-| `sk completion bash\|zsh\|fish\|powershell` | Prints a completion script that calls `sk "[suggest]"`. |
+| `sk cache status\|verify\|clean`                        | Inspects the store, verifies artifacts, or removes artifacts not referenced by any registered root's current lock or its retained rollback generations. Sync and rollback re-download artifacts whose digest metadata or payload is missing or corrupt.                                                                                     |
+| `sk doctor [--clean]`                                   | Checks the lock, store, deployment, and residual partial downloads, and reports an unfinished transaction as an error; `sk check` is its read-only form.                                                                                                                                                                                    |
+| `sk completion bash\|zsh\|fish\|powershell`             | Prints a completion script that calls `sk "[suggest]"`.                                                                                                                                                                                                                                                                                     |
 
 ## Behavior
 
@@ -155,12 +155,12 @@ Claude Desktop (`claude_desktop_config.json`):
 
 ```json
 {
-  "mcpServers": {
-    "seiko": {
-      "command": "seiko-mcp",
-      "args": ["--root", "/path/to/project"]
+    "mcpServers": {
+        "seiko": {
+            "command": "seiko-mcp",
+            "args": ["--root", "/path/to/project"]
+        }
     }
-  }
 }
 ```
 
@@ -188,4 +188,4 @@ dotnet publish src/McpServer/Seiko.McpServer.csproj -c Release -r win-x64 -p:Pub
 
 ## License
 
-GPL-3.0. See [LICENSE.md](LICENSE.md).
+GPL-3.0-or-later. See [LICENSE.md](LICENSE.md).
