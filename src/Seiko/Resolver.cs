@@ -374,11 +374,7 @@ public sealed class Resolver
 
             var units = resolved
                 .Entry.Artifacts.Where(artifact =>
-                    artifact is not null
-                    && (
-                        string.IsNullOrWhiteSpace(artifact.Rid)
-                        || artifact.Rid.Equals(_rid, StringComparison.OrdinalIgnoreCase)
-                    )
+                    artifact is not null && RidIdentity.Matches(artifact.Rid, _rid)
                 )
                 .SelectMany(UnitsOf)
                 .ToList();
@@ -955,8 +951,7 @@ public sealed class Resolver
             AddDependencies(entry.Dependencies, requirement.Name, requirement.Name);
             var ridArtifacts = entry
                 .Artifacts.Where(artifact =>
-                    string.IsNullOrWhiteSpace(artifact.Rid)
-                    || artifact.Rid.Equals(_rid, StringComparison.OrdinalIgnoreCase)
+                    artifact is not null && RidIdentity.Matches(artifact.Rid, _rid)
                 )
                 .ToList();
             if (ridArtifacts.Count == 0)
@@ -1614,11 +1609,7 @@ public sealed class Resolver
         {
             var units = resolved
                 .Entry.Artifacts.Where(artifact =>
-                    artifact is not null
-                    && (
-                        string.IsNullOrWhiteSpace(artifact.Rid)
-                        || artifact.Rid.Equals(_rid, StringComparison.OrdinalIgnoreCase)
-                    )
+                    artifact is not null && RidIdentity.Matches(artifact.Rid, _rid)
                 )
                 .SelectMany(UnitsOf)
                 .ToList();

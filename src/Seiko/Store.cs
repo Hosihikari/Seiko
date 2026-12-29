@@ -669,13 +669,7 @@ public sealed class Store
             );
         }
 
-        if (
-            !string.Equals(
-                manifest.Artifact.Rid,
-                sei.Artifact.Rid,
-                StringComparison.OrdinalIgnoreCase
-            )
-        )
+        if (!RidIdentity.Equivalent(manifest.Artifact.Rid, sei.Artifact.Rid))
         {
             throw new SeikoException(
                 $"{sei.Name}: sei.json rid does not match the index artifact",

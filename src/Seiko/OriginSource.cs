@@ -555,11 +555,7 @@ internal sealed class OriginSource : ISeiSource
         for (var i = 0; i < spec.Paths.Count; i++)
         {
             var selector = spec.Selectors[i];
-            if (
-                string.IsNullOrWhiteSpace(selector.Rid)
-                || string.Equals(selector.Rid, "*", StringComparison.Ordinal)
-                || string.Equals(selector.Rid, _rid, StringComparison.OrdinalIgnoreCase)
-            )
+            if (RidIdentity.Matches(selector.Rid, _rid))
             {
                 matches.Add((spec.Paths[i], selector));
             }
