@@ -133,6 +133,7 @@ internal static partial class Loc
             ["doctor.invalid-range"] = ["invalid version range '{0}' for {1}"],
             ["doctor.lock-version"] = ["{0} locks {1}, which does not satisfy {2}"],
             ["doctor.lock-extra"] = ["{0} is direct in the lock but not declared"],
+            ["doctor.lock-target"] = ["lock targets rid '{0}', but the config selects '{1}'"],
             ["doctor.store-digest"] = ["{0} has an invalid artifact digest"],
             ["doctor.store-busy"] =
             [
@@ -269,6 +270,7 @@ internal static partial class Loc
             ["doctor.invalid-range"] = ["{1} 的版本范围 '{0}' 无效"],
             ["doctor.lock-version"] = ["{0} 锁定为 {1}，不满足 {2}"],
             ["doctor.lock-extra"] = ["{0} 在锁中是直接依赖但未声明"],
+            ["doctor.lock-target"] = ["锁的目标平台是 '{0}'，但配置选择的是 '{1}'"],
             ["doctor.store-digest"] = ["{0} 的构件摘要无效"],
             ["doctor.store-busy"] = ["{0} {1} 正被另一个进程更新；稍后重试 doctor"],
             ["doctor.store-missing"] = ["存储中没有 {0} {1}"],
@@ -454,6 +456,10 @@ internal static partial class Loc
             ["doctor.invalid-range"] = ["plage de versions '{0}' invalide pour {1}"],
             ["doctor.lock-version"] = ["{0} verrouille {1}, ce qui ne satisfait pas {2}"],
             ["doctor.lock-extra"] = ["{0} est direct dans le verrou mais non déclaré"],
+            ["doctor.lock-target"] =
+            [
+                "le verrou cible la rid '{0}', mais la configuration sélectionne '{1}'",
+            ],
             ["doctor.store-digest"] = ["l'empreinte de l'artefact de {0} est invalide"],
             ["doctor.store-busy"] =
             [
@@ -638,6 +644,10 @@ internal static partial class Loc
             ["doctor.invalid-range"] = ["недопустимый диапазон версий '{0}' для {1}"],
             ["doctor.lock-version"] = ["{0} закрепляет {1}, что не удовлетворяет {2}"],
             ["doctor.lock-extra"] = ["{0} является прямым в lock-файле, но не объявлен"],
+            ["doctor.lock-target"] =
+            [
+                "lock-файл нацелен на rid '{0}', но конфигурация выбирает '{1}'",
+            ],
             ["doctor.store-digest"] = ["у {0} недопустимый дайджест артефакта"],
             ["doctor.store-busy"] = ["{0} {1} обновляется другим процессом; повторите doctor"],
             ["doctor.store-missing"] = ["{0} {1} отсутствует в хранилище"],
@@ -859,6 +869,10 @@ internal static partial class Loc
             ["doctor.invalid-range"] = ["rango de versiones '{0}' no válido para {1}"],
             ["doctor.lock-version"] = ["{0} bloquea {1}, que no satisface {2}"],
             ["doctor.lock-extra"] = ["{0} es directo en el bloqueo pero no está declarado"],
+            ["doctor.lock-target"] =
+            [
+                "el bloqueo apunta a rid '{0}', pero la configuración selecciona '{1}'",
+            ],
             ["doctor.store-digest"] = ["{0} tiene un resumen de artefacto no válido"],
             ["doctor.store-busy"] =
             [
@@ -1017,6 +1031,7 @@ internal static partial class Loc
             ["doctor.invalid-range"] = ["نطاق الإصدارات '{0}' غير صالح لـ {1}"],
             ["doctor.lock-version"] = ["{0} يقفل {1}، وهو لا يلبي {2}"],
             ["doctor.lock-extra"] = ["{0} مباشر في القفل لكنه غير معلن"],
+            ["doctor.lock-target"] = ["القفل يستهدف rid '{0}'، لكن الإعداد يختار '{1}'"],
             ["doctor.store-digest"] = ["بصمة قطعة {0} غير صالحة"],
             ["doctor.store-busy"] = ["{0} {1} قيد التحديث بواسطة عملية أخرى؛ أعد تشغيل doctor"],
             ["doctor.store-missing"] = ["{0} {1} غير موجود في المخزن"],

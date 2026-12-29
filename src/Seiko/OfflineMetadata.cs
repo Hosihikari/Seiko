@@ -61,7 +61,7 @@ internal static class OfflineMetadata
         // verdicts. `--locked` resolves normally and takes the path below.
         if (frozenGraph is not null)
         {
-            var target = string.IsNullOrWhiteSpace(rid) ? SeikoClient.DefaultRid() : rid;
+            var target = string.IsNullOrWhiteSpace(rid) ? SeikoClient.TargetRid(config) : rid;
             using var replay = new ProbeSource(config, root, storePath, target);
             try
             {
@@ -90,7 +90,7 @@ internal static class OfflineMetadata
         // critical all come from one place. The source records every read
         // whose answer is missing, and the run collects every graph it
         // reaches, so one pass finds the gaps on all of them.
-        var targetRid = string.IsNullOrWhiteSpace(rid) ? SeikoClient.DefaultRid() : rid;
+        var targetRid = string.IsNullOrWhiteSpace(rid) ? SeikoClient.TargetRid(config) : rid;
         using var probe = new ProbeSource(config, root, storePath, targetRid);
         var resolver = new Resolver(
             [probe],
