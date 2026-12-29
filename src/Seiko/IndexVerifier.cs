@@ -1539,13 +1539,7 @@ public static class IndexVerifier
                 reference.Path
             );
         }
-        else if (
-            !string.Equals(
-                manifest.Artifact.Rid,
-                reference.Artifact.Rid,
-                StringComparison.OrdinalIgnoreCase
-            )
-        )
+        else if (!RidIdentity.Equivalent(manifest.Artifact.Rid, reference.Artifact.Rid))
         {
             context.Error(
                 "manifest-mismatch",

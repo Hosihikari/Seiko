@@ -182,9 +182,7 @@ public static class LockReplay
     )
     {
         var matches = candidates
-            .Where(artifact =>
-                string.Equals(artifact.Rid, locked.Artifact.Rid, StringComparison.OrdinalIgnoreCase)
-            )
+            .Where(artifact => RidIdentity.Equivalent(artifact.Rid, locked.Artifact.Rid))
             .Where(artifact =>
                 (artifact.DependencyGroups is { Count: > 0 }) == (locked.Artifact.Group is not null)
             )
@@ -228,13 +226,7 @@ public static class LockReplay
         // A lock is only valid for the platform it was produced on (ADR-0025).
         foreach (var locked in lockFile.Sei)
         {
-            if (
-                !string.IsNullOrWhiteSpace(locked.Artifact.Rid)
-                && !locked.Artifact.Rid.Equals(
-                    lockFile.Target.Rid,
-                    StringComparison.OrdinalIgnoreCase
-                )
-            )
+            if (!RidIdentity.Matches(locked.Artifact.Rid, lockFile.Target.Rid))
             {
                 throw Fail(
                     $"--frozen: artifact of {locked.Name} {locked.Version} targets rid '{locked.Artifact.Rid}', but the lock targets '{lockFile.Target.Rid}'"
@@ -417,7 +409,7 @@ public static class LockReplay
 
     public static string? Compare(SeikoLock existing, SeikoLock resolved)
     {
-        if (!string.Equals(existing.Target.Rid, resolved.Target.Rid, StringComparison.Ordinal))
+        if (!RidIdentity.TargetEquivalent(existing.Target.Rid, resolved.Target.Rid))
         {
             return $"rid {existing.Target.Rid} -> {resolved.Target.Rid}";
         }
@@ -448,11 +440,7 @@ public static class LockReplay
                     b.Artifact.Sha256,
                     StringComparison.OrdinalIgnoreCase
                 )
-                || !string.Equals(
-                    a.Artifact.Rid,
-                    b.Artifact.Rid,
-                    StringComparison.OrdinalIgnoreCase
-                )
+                || !RidIdentity.Equivalent(a.Artifact.Rid, b.Artifact.Rid)
                 || a.Artifact.Group != b.Artifact.Group
                 || !DependenciesEqual(a.Dependencies, b.Dependencies)
                 || !DependenciesEqual(a.Prerequisites, b.Prerequisites)

@@ -36,10 +36,7 @@ internal static class ArtifactConditions
     // Origin selectors carry the same shape as artifact conditions, so the
     // ambiguity test there uses this too (ADR-0044).
     public static string Key(string? rid, List<SeiDependency>? prerequisites) =>
-        NormalizeRid(rid) + "\n" + NormalizePrerequisites(prerequisites);
-
-    private static string NormalizeRid(string? rid) =>
-        string.IsNullOrWhiteSpace(rid) ? "*" : rid.Trim();
+        RidIdentity.Key(rid) + "\n" + NormalizePrerequisites(prerequisites);
 
     // Normalized text is deduplicated, not the raw entries: `[a]` and
     // `[a, a@*]` both normalize to the same line and must gate alike. Two

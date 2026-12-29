@@ -299,7 +299,7 @@ public sealed class SeikoClient
                 throw new SeikoException("--frozen requires seiko.lock.json", "lock");
             }
 
-            if (!string.Equals(existingLock.Target.Rid, rid, StringComparison.Ordinal))
+            if (!RidIdentity.TargetEquivalent(existingLock.Target.Rid, rid))
             {
                 throw new SeikoException(
                     $"--frozen: lock targets rid '{existingLock.Target.Rid}', but the config selects '{rid}'; generate a lock for this platform first",
@@ -3491,7 +3491,7 @@ public sealed class SeikoClient
         var configText = File.ReadAllText(configPath);
         var config = ConfigLoader.LoadPath(configPath);
         var rid = string.IsNullOrWhiteSpace(config.Rid) ? DefaultRid() : config.Rid;
-        if (!string.Equals(lockFile.Target.Rid, rid, StringComparison.Ordinal))
+        if (!RidIdentity.TargetEquivalent(lockFile.Target.Rid, rid))
         {
             throw new SeikoException(
                 $"generation {target} config selects rid '{rid}', but its lock targets '{lockFile.Target.Rid}'",
@@ -4420,8 +4420,7 @@ public sealed class SeikoClient
                     if (
                         latestEntry is not null
                         && latestEntry.Artifacts.All(artifact =>
-                            !string.IsNullOrWhiteSpace(artifact.Rid)
-                            && !artifact.Rid.Equals(rid, StringComparison.OrdinalIgnoreCase)
+                            !RidIdentity.Matches(artifact.Rid, rid)
                         )
                     )
                     {
@@ -4473,11 +4472,7 @@ public sealed class SeikoClient
                     current.Artifact.Source.Sha256,
                     StringComparison.OrdinalIgnoreCase
                 )
-                && string.Equals(
-                    locked.Artifact.Rid,
-                    current.Artifact.Rid,
-                    StringComparison.OrdinalIgnoreCase
-                )
+                && RidIdentity.Equivalent(locked.Artifact.Rid, current.Artifact.Rid)
                 && locked.Artifact.Group == current.GroupIndex
             )
             {
