@@ -37,6 +37,10 @@ internal static partial class Loc
             ["hint.config"] = ["fix seiko.conf, then run `sk sync`"],
             ["hint.lock"] = ["run `sk sync` to rebuild the lock"],
             ["hint.lock-mismatch"] = ["run `sk sync` so the lock matches the declaration"],
+            ["hint.lock-target"] =
+            [
+                "run `sk sync` to rebuild the lock for the configured rid",
+            ],
             ["hint.store"] = ["run `sk cache verify`, then `sk sync` to refetch"],
             ["hint.deploy"] =
             [
@@ -115,6 +119,7 @@ internal static partial class Loc
             ["hint.config"] = ["修正 seiko.conf，然后运行 `sk sync`"],
             ["hint.lock"] = ["运行 `sk sync` 重建锁"],
             ["hint.lock-mismatch"] = ["运行 `sk sync`，让锁与声明一致"],
+            ["hint.lock-target"] = ["运行 `sk sync`，为配置的平台重建锁"],
             ["hint.store"] = ["运行 `sk cache verify`，再 `sk sync` 重新获取"],
             ["hint.deploy"] = ["运行 `sk sync --force` 恢复部署，或 `sk rollback` 退回"],
             ["hint.transaction"] = ["运行 `sk sync` 或 `sk rollback` 结束未完成事务"],
@@ -172,6 +177,10 @@ internal static partial class Loc
             ["hint.config"] = ["corrigez seiko.conf, puis lancez `sk sync`"],
             ["hint.lock"] = ["lancez `sk sync` pour reconstruire le verrou"],
             ["hint.lock-mismatch"] = ["lancez `sk sync` pour aligner le verrou sur la déclaration"],
+            ["hint.lock-target"] =
+            [
+                "lancez `sk sync` pour reconstruire le verrou pour la rid configurée",
+            ],
             ["hint.store"] = ["lancez `sk cache verify`, puis `sk sync` pour retélécharger"],
             ["hint.deploy"] =
             [
@@ -247,6 +256,10 @@ internal static partial class Loc
             ["hint.config"] = ["исправьте seiko.conf и запустите `sk sync`"],
             ["hint.lock"] = ["запустите `sk sync`, чтобы пересоздать lock"],
             ["hint.lock-mismatch"] = ["запустите `sk sync`, чтобы lock совпал с объявлением"],
+            ["hint.lock-target"] =
+            [
+                "запустите `sk sync`, чтобы пересоздать lock для выбранной rid",
+            ],
             ["hint.store"] =
             [
                 "запустите `sk cache verify`, затем `sk sync` для повторной загрузки",
@@ -319,6 +332,10 @@ internal static partial class Loc
             [
                 "ejecute `sk sync` para alinear el bloqueo con la declaración",
             ],
+            ["hint.lock-target"] =
+            [
+                "ejecute `sk sync` para reconstruir el bloqueo para la rid configurada",
+            ],
             ["hint.store"] = ["ejecute `sk cache verify` y luego `sk sync` para redescargar"],
             ["hint.deploy"] = ["ejecute `sk sync --force` o `sk rollback`"],
             ["hint.transaction"] =
@@ -388,6 +405,7 @@ internal static partial class Loc
             ["hint.config"] = ["صحّح seiko.conf ثم شغّل `sk sync`"],
             ["hint.lock"] = ["شغّل `sk sync` لإعادة بناء القفل"],
             ["hint.lock-mismatch"] = ["شغّل `sk sync` ليطابق القفل الإعلان"],
+            ["hint.lock-target"] = ["شغّل `sk sync` لإعادة بناء القفل لـ rid المحددة"],
             ["hint.store"] = ["شغّل `sk cache verify` ثم `sk sync` لإعادة التنزيل"],
             ["hint.deploy"] = ["شغّل `sk sync --force` أو `sk rollback`"],
             ["hint.transaction"] = ["شغّل `sk sync` أو `sk rollback` لإكمال المعاملة"],

@@ -242,7 +242,7 @@ public sealed class SeikoClient
         // Recovery may restore or rewrite seiko.conf. Load the declaration
         // afterwards so this run resolves, locks and deploys what is on disk.
         var config = ConfigLoader.Load(root);
-        var rid = string.IsNullOrWhiteSpace(config.Rid) ? DefaultRid() : config.Rid;
+        var rid = TargetRid(config);
         var lockPath = Path.Combine(root, "seiko.lock.json");
         var existingLock = LockFile.Read(lockPath);
         var specs = specsOverride ?? config.Sei;
@@ -1310,7 +1310,7 @@ public sealed class SeikoClient
                 allowPrerelease: allowPrerelease,
                 allowCritical: allowCritical,
                 existing: existingLock,
-                rid: string.IsNullOrWhiteSpace(config.Rid) ? DefaultRid() : config.Rid,
+                rid: TargetRid(config),
                 latestInstallable: latestInstallable
             );
 
@@ -1385,7 +1385,7 @@ public sealed class SeikoClient
                 )
             )
             {
-                var rid = string.IsNullOrWhiteSpace(config.Rid) ? DefaultRid() : config.Rid;
+                var rid = TargetRid(config);
                 var resolved = new Resolver(
                     preloaded.Sources,
                     existingLock,
@@ -1879,7 +1879,7 @@ public sealed class SeikoClient
 
             if (preloaded is not null)
             {
-                var rid = string.IsNullOrWhiteSpace(config.Rid) ? DefaultRid() : config.Rid;
+                var rid = TargetRid(config);
                 var resolved = new Resolver(
                     preloaded.Sources,
                     existingLock,
@@ -3490,7 +3490,7 @@ public sealed class SeikoClient
         var configBytes = File.ReadAllBytes(configPath);
         var configText = File.ReadAllText(configPath);
         var config = ConfigLoader.LoadPath(configPath);
-        var rid = string.IsNullOrWhiteSpace(config.Rid) ? DefaultRid() : config.Rid;
+        var rid = TargetRid(config);
         if (!RidIdentity.TargetEquivalent(lockFile.Target.Rid, rid))
         {
             throw new SeikoException(
@@ -4233,6 +4233,7 @@ public sealed class SeikoClient
         }
 
         var config = ConfigLoader.Load(root);
+        var rid = TargetRid(config);
         var storePath = Path.GetFullPath(storeRoot ?? DefaultStorePath());
         using var session = new DownloadSession(
             DownloadSession.DefaultJobs,
@@ -4318,9 +4319,6 @@ public sealed class SeikoClient
 
             NuGetVersion? latest = null;
             NuGetVersion? latestInRange = null;
-            var rid = string.IsNullOrWhiteSpace(lockFile.Target.Rid)
-                ? DefaultRid()
-                : lockFile.Target.Rid;
             // A range that names a prerelease admits them, exactly as the
             // resolver decides; requiring --pre too would hide updates on a
             // prerelease line the user already chose (ADR-0004). Only direct
@@ -4648,7 +4646,7 @@ public sealed class SeikoClient
         {
             if (config.Origin.Count > 0)
             {
-                var rid = string.IsNullOrWhiteSpace(config.Rid) ? DefaultRid() : config.Rid;
+                var rid = TargetRid(config);
                 sources.Add(new OriginSource(config.Origin, root, rid, storePath));
             }
 
@@ -4692,6 +4690,13 @@ public sealed class SeikoClient
 
     public SeikoLock? ReadLock(string root) =>
         LockFile.Read(Path.Combine(Path.GetFullPath(root), "seiko.lock.json"));
+
+    // The configured rid selects the target platform; an absent or blank
+    // override follows the host. Every command resolves, checks, and reports
+    // against this target, while a lock's own target records the platform it
+    // was generated for.
+    internal static string TargetRid(SeikoConfig config) =>
+        string.IsNullOrWhiteSpace(config.Rid) ? DefaultRid() : config.Rid;
 
     public static string DefaultRid() =>
         DefaultRidFor(

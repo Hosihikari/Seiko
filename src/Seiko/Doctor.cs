@@ -116,6 +116,21 @@ public sealed class Doctor
             return;
         }
 
+        var targetRid = SeikoClient.TargetRid(config);
+        if (!RidIdentity.TargetEquivalent(lockFile.Target.Rid, targetRid))
+        {
+            findings.Add(
+                Error(
+                    "lock-target",
+                    $"lock targets rid '{lockFile.Target.Rid}', but the config selects '{targetRid}'",
+                    null,
+                    "doctor.lock-target",
+                    lockFile.Target.Rid,
+                    targetRid
+                )
+            );
+        }
+
         var specs = config.Sei;
         var names = new HashSet<string>(specs.Select(spec => spec.Name), StringComparer.Ordinal);
         foreach (var spec in specs)
@@ -676,6 +691,7 @@ public sealed class Doctor
             "config" => "hint.config",
             "lock" or "lock-missing" => "hint.lock",
             "lock-missing-entry" or "lock-direct" => "hint.lock-mismatch",
+            "lock-target" => "hint.lock-target",
             "store-missing" or "store-digest" or "store-manifest" => "hint.store",
             "deploy-missing-state" or "deploy-missing-file" or "deploy-hash" => "hint.deploy",
             "deploy-transaction" => "hint.transaction",
@@ -690,6 +706,7 @@ public sealed class Doctor
             "lock" or "lock-missing" => "run `sk sync` to rebuild the lock",
             "lock-missing-entry" or "lock-direct" =>
                 "run `sk sync` so the lock matches the declaration",
+            "lock-target" => "run `sk sync` to rebuild the lock for the configured rid",
             "store-missing" or "store-digest" or "store-manifest" =>
                 "run `sk cache verify`, then `sk sync` to refetch",
             "deploy-missing-state" or "deploy-missing-file" or "deploy-hash" =>
