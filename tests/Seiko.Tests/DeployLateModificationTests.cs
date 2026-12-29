@@ -361,14 +361,14 @@ public sealed class DeployLateModificationTests
         ]);
         Assert.Equal(0, install.ExitCode);
 
-        var files = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["zzzz-user.txt"] = "managed-v2",
-        };
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var i = 0; i < 1200; i++)
         {
             files[$"a{i:0000}.txt"] = $"new-{i}";
         }
+        // Keep the existing managed target last in archive/extraction order as
+        // well as sorted order, so Linux and Windows both observe the window.
+        files["zzzz-user.txt"] = "managed-v2";
 
         fixture.AddSei(
             "race",
@@ -400,7 +400,7 @@ public sealed class DeployLateModificationTests
             && DateTime.UtcNow < deadline
         )
         {
-            Thread.Sleep(1);
+            Thread.SpinWait(1000);
         }
 
         if (
