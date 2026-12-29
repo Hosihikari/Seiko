@@ -422,7 +422,7 @@ public sealed class Resolver
             }
 
             _forced[resolved.Name] = new ForcedPick(
-                resolved.Version,
+                resolved.ParsedVersion,
                 chosen.Artifact,
                 chosen.Group
             );
@@ -887,7 +887,9 @@ public sealed class Resolver
         if (_forced.TryGetValue(requirement.Name, out var forcedVersion))
         {
             candidates = candidates
-                .Where(candidate => candidate.Version.ToNormalizedString() == forcedVersion.Version)
+                .Where(candidate =>
+                    VersionIdentity.Equivalent(candidate.Version, forcedVersion.Version)
+                )
                 .ToList();
         }
 
@@ -985,11 +987,7 @@ public sealed class Resolver
                 artifactCandidates = artifactCandidates
                     .Where(candidate =>
                         SameCandidate(candidate, forced)
-                        && string.Equals(
-                            version.ToNormalizedString(),
-                            forced.Version,
-                            StringComparison.Ordinal
-                        )
+                        && VersionIdentity.Equivalent(version, forced.Version)
                     )
                     .ToList();
             }
@@ -1416,7 +1414,7 @@ public sealed class Resolver
             string.Equals(sei.Name, resolved.Name, StringComparison.Ordinal)
         );
         return locked is not null
-            && string.Equals(locked.Version, resolved.Version, StringComparison.Ordinal)
+            && VersionIdentity.Equivalent(locked.Version, resolved.ParsedVersion)
             && string.Equals(
                 locked.Artifact.Sha256,
                 resolved.Artifact.Source?.Sha256,
@@ -1703,7 +1701,7 @@ public sealed class Resolver
                 _openTies.Add(
                     (
                         resolved.Name,
-                        new ForcedPick(resolved.Version, item.Unit.Artifact, item.Unit.Group)
+                        new ForcedPick(resolved.ParsedVersion, item.Unit.Artifact, item.Unit.Group)
                     )
                 );
             }
@@ -1749,7 +1747,11 @@ public sealed class Resolver
     {
         var forced = new Dictionary<string, ForcedPick>(_forced, StringComparer.Ordinal)
         {
-            [owner.Name] = new ForcedPick(owner.Version, candidate.Artifact, candidate.Group),
+            [owner.Name] = new ForcedPick(
+                owner.ParsedVersion,
+                candidate.Artifact,
+                candidate.Group
+            ),
         };
         // The child explores alternative artifacts; its reads are real reads
         // of the same sources, so it reports gaps to the same listener and
@@ -1876,7 +1878,10 @@ public sealed class Resolver
             .Zip(right ?? [])
             .All(pair =>
                 string.Equals(pair.First.Name, pair.Second.Name, StringComparison.Ordinal)
-                && string.Equals(pair.First.Version, pair.Second.Version, StringComparison.Ordinal)
+                && VersionIdentity.RangeEquivalent(
+                    pair.First.Version,
+                    pair.Second.Version
+                )
             );
 
     private bool ValidateRelations(
@@ -2083,7 +2088,7 @@ public sealed class Resolver
         private long _used;
     }
 
-    private sealed record ForcedPick(string Version, ArtifactEntry Artifact, int? Group);
+    private sealed record ForcedPick(NuGetVersion Version, ArtifactEntry Artifact, int? Group);
 
     // One (artifact, group) resolution unit. Group is the position in the
     // artifact's DependencyGroups, or null when it declares none. The four

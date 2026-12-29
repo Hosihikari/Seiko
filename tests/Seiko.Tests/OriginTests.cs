@@ -6247,6 +6247,74 @@ public sealed class OriginTests
         return rest.Split("; ", StringSplitOptions.None);
     }
 
+    [Fact]
+    public void Add_AcceptsOriginFilesWithSemanticallyEqualVersions()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "lib",
+            new VersionFixture { Version = "1.0.0", Artifacts = [new ArtifactFixture()] },
+            new VersionFixture { Version = "2.0.0", Artifacts = [new ArtifactFixture()] }
+        );
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin("hello", "1.0", "hello.txt", "from-a", fileName: "hello-a.sei");
+        fixture.WriteOrigin(
+            "hello",
+            "1.0.0",
+            "hello.txt",
+            "from-b",
+            fileName: "hello-b.sei"
+        );
+        WriteOriginConfig(
+            fixture,
+            "hello",
+            "\"dist/hello-a.sei\", \"dist/hello-b.sei\"",
+            "selectors = [ { rid = \"*\", prerequisites = [ { name = \"lib\", version = \"[1.0.0]\" } ] }, "
+                + "{ rid = \"*\", prerequisites = [ { name = \"lib\", version = \"[2.0.0]\" } ] } ]",
+            "lib@[2.0.0]"
+        );
+
+        var client = new SeikoClient();
+        client.Add(
+            fixture.Root,
+            fixture.Rel("dist/hello-b.sei"),
+            storeRoot: fixture.StoreDirectory
+        );
+
+        Assert.Equal(
+            "1.0.0",
+            Assert.Single(client.ReadLock(fixture.Root)!.Sei, item => item.Name == "hello").Version
+        );
+        Assert.Equal("from-b", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+    }
+
+    [Fact]
+    public void Sync_RejectsRebuiltOriginBytesWhenLockedVersionSpellingDiffers()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one");
+        WriteOriginConfig(fixture, "hello", "dist/hello.sei", "selectors = [ { rid = \"*\" } ]");
+        var client = new SeikoClient();
+        client.Add(
+            fixture.Root,
+            fixture.Rel("dist/hello.sei"),
+            storeRoot: fixture.StoreDirectory
+        );
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockFile = LockFile.Read(lockPath)!;
+        lockFile.Sei.Single().Version = "1.0";
+        LockFile.Write(lockPath, lockFile);
+        fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "two");
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Sync(fixture.Root, fixture.StoreDirectory)
+        );
+
+        Assert.Equal("checksum", error.Code);
+        Assert.Contains("still declares the locked version", error.Message);
+    }
+
     // Two http sources in order; each fixture serves its own directory.
     private static void WriteTwoSourceConfig(
         Fixture fixture,

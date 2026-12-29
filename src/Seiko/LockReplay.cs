@@ -432,7 +432,7 @@ public static class LockReplay
             var b = right[i];
             if (
                 !string.Equals(a.Name, b.Name, StringComparison.Ordinal)
-                || !string.Equals(a.Version, b.Version, StringComparison.Ordinal)
+                || !VersionIdentity.Equivalent(a.Version, b.Version)
                 || !string.Equals(a.Source, b.Source, StringComparison.Ordinal)
                 || a.Direct != b.Direct
                 || !string.Equals(
@@ -465,20 +465,19 @@ public static class LockReplay
     {
         var a = (left ?? [])
             .OrderBy(d => d.Name, StringComparer.Ordinal)
-            .ThenBy(d => d.Version ?? "", StringComparer.Ordinal)
+            .ThenBy(d => VersionIdentity.RangeKey(d.Version), StringComparer.Ordinal)
             .ToList();
         var b = (right ?? [])
             .OrderBy(d => d.Name, StringComparer.Ordinal)
-            .ThenBy(d => d.Version ?? "", StringComparer.Ordinal)
+            .ThenBy(d => VersionIdentity.RangeKey(d.Version), StringComparer.Ordinal)
             .ToList();
         return a.Count == b.Count
             && a.Zip(b)
                 .All(pair =>
                     string.Equals(pair.First.Name, pair.Second.Name, StringComparison.Ordinal)
-                    && string.Equals(
-                        pair.First.Version ?? "",
-                        pair.Second.Version ?? "",
-                        StringComparison.Ordinal
+                    && VersionIdentity.RangeEquivalent(
+                        pair.First.Version,
+                        pair.Second.Version
                     )
                 );
     }

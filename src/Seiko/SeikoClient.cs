@@ -703,7 +703,7 @@ public sealed class SeikoClient
             var groupChanged = old is not null && old.Artifact.Group != sei.GroupIndex;
             var action =
                 old is null ? "add"
-                : old.Version == sei.Version
+                : VersionIdentity.Equivalent(old.Version, sei.Version)
                 && string.Equals(
                     old.Artifact.Sha256,
                     sei.Artifact.Source.Sha256,
@@ -1661,7 +1661,7 @@ public sealed class SeikoClient
                 sei.Source is not OriginSource
                 || !locked.TryGetValue(sei.Name, out var previous)
                 || previous.Source != OriginPaths.SourceId
-                || !string.Equals(previous.Version, sei.Version, StringComparison.Ordinal)
+                || !VersionIdentity.Equivalent(previous.Version, sei.Version)
                 || string.Equals(
                     previous.Artifact.Sha256,
                     sei.Artifact.Source.Sha256,
@@ -3364,7 +3364,7 @@ public sealed class SeikoClient
                 changes.Add($"+ sei: {name} {locked.Version}");
             }
             else if (
-                !string.Equals(old.Version, locked.Version, StringComparison.Ordinal)
+                !VersionIdentity.Equivalent(old.Version, locked.Version)
                 || !string.Equals(
                     old.Artifact.Sha256,
                     locked.Artifact.Sha256,
@@ -4156,8 +4156,14 @@ public sealed class SeikoClient
                 continue;
             }
 
+            if (!VersionIdentity.TryParse(locked.Version, out var installedVersion))
+            {
+                unknown.Add(locked.Name);
+                continue;
+            }
+
             var entry = index.Versions.FirstOrDefault(item =>
-                string.Equals(item.Version, locked.Version, StringComparison.Ordinal)
+                VersionIdentity.Equivalent(item.Version, installedVersion)
             );
             if (entry is null)
             {
@@ -4169,8 +4175,8 @@ public sealed class SeikoClient
                 .Versions.Where(item =>
                     !item.Yanked
                     && item.Advisory is null
-                    && NuGetVersion.TryParse(item.Version, out var parsed)
-                    && parsed.CompareTo(locked.Version) > 0
+                    && VersionIdentity.TryParse(item.Version, out var parsed)
+                    && parsed.CompareTo(installedVersion) > 0
                 )
                 .OrderByDescending(item => NuGetVersion.Parse(item.Version))
                 .Select(item => item.Version)
@@ -4466,7 +4472,7 @@ public sealed class SeikoClient
             // The group is part of the candidate: two selections can share
             // version, digest and rid and still install different sei.
             if (
-                string.Equals(locked.Version, current.Version, StringComparison.Ordinal)
+                VersionIdentity.Equivalent(locked.Version, current.Version)
                 && string.Equals(
                     locked.Artifact.Sha256,
                     current.Artifact.Source.Sha256,

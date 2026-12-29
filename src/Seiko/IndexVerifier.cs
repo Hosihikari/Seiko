@@ -1770,13 +1770,15 @@ public static class IndexVerifier
 
         var left = (manifestDependencies ?? [])
             .OrderBy(dependency => dependency.Name, StringComparer.Ordinal)
-            .Select(dependency => $"{dependency.Name}|{dependency.Version}")
+            .ThenBy(dependency => VersionIdentity.RangeKey(dependency.Version), StringComparer.Ordinal)
+            .Select(dependency => (dependency.Name, Range: VersionIdentity.RangeKey(dependency.Version)))
             .ToList();
         var right = indexDependencies
             .OrderBy(dependency => dependency.Name, StringComparer.Ordinal)
-            .Select(dependency => $"{dependency.Name}|{dependency.Version}")
+            .ThenBy(dependency => VersionIdentity.RangeKey(dependency.Version), StringComparer.Ordinal)
+            .Select(dependency => (dependency.Name, Range: VersionIdentity.RangeKey(dependency.Version)))
             .ToList();
-        return left.SequenceEqual(right, StringComparer.Ordinal);
+        return left.SequenceEqual(right);
     }
 
     private static bool ModesEqual(

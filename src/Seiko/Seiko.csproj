@@ -12,5 +12,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Seiko.Tests" />
     <InternalsVisibleTo Include="seiko-mcp" />
+    <InternalsVisibleTo Include="sk" />
   </ItemGroup>
 </Project>

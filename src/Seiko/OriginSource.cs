@@ -418,7 +418,7 @@ internal sealed class OriginSource : ISeiSource
             {
                 first = manifest;
             }
-            else if (!string.Equals(first.Version, manifest.Version, StringComparison.Ordinal))
+            else if (!VersionIdentity.Equivalent(first.Version, manifest.Version))
             {
                 throw new SeikoException(
                     $"{spec.Name}: origin files declare different versions "
@@ -484,20 +484,19 @@ internal sealed class OriginSource : ISeiSource
     {
         var a = (left ?? [])
             .OrderBy(item => item.Name, StringComparer.Ordinal)
-            .ThenBy(item => item.Version ?? "", StringComparer.Ordinal)
+            .ThenBy(item => VersionIdentity.RangeKey(item.Version), StringComparer.Ordinal)
             .ToList();
         var b = (right ?? [])
             .OrderBy(item => item.Name, StringComparer.Ordinal)
-            .ThenBy(item => item.Version ?? "", StringComparer.Ordinal)
+            .ThenBy(item => VersionIdentity.RangeKey(item.Version), StringComparer.Ordinal)
             .ToList();
         return a.Count == b.Count
             && a.Zip(b)
                 .All(pair =>
                     string.Equals(pair.First.Name, pair.Second.Name, StringComparison.Ordinal)
-                    && string.Equals(
-                        pair.First.Version ?? "",
-                        pair.Second.Version ?? "",
-                        StringComparison.Ordinal
+                    && VersionIdentity.RangeEquivalent(
+                        pair.First.Version,
+                        pair.Second.Version
                     )
                 );
     }
@@ -516,7 +515,7 @@ internal sealed class OriginSource : ISeiSource
         {
             var index = result.FindIndex(candidate =>
                 string.Equals(candidate.Name, relation.Name, StringComparison.Ordinal)
-                && string.Equals(candidate.Version, relation.Version, StringComparison.Ordinal)
+                && VersionIdentity.RangeEquivalent(candidate.Version, relation.Version)
             );
             if (index >= 0)
             {

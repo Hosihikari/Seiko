@@ -628,15 +628,7 @@ public sealed class Store
             throw new SeikoException($"{sei.Name}: sei.json has an invalid dependency list", "io");
         }
 
-        var manifestDeps = dependencies
-            .OrderBy(d => d.Name, StringComparer.Ordinal)
-            .Select(d => $"{d.Name}|{d.Version}")
-            .ToList();
-        var indexDeps = sei
-            .Entry.Dependencies.OrderBy(d => d.Name, StringComparer.Ordinal)
-            .Select(d => $"{d.Name}|{d.Version}")
-            .ToList();
-        if (!manifestDeps.SequenceEqual(indexDeps, StringComparer.Ordinal))
+        if (!RelationsEqual(dependencies, sei.Entry.Dependencies))
         {
             throw new SeikoException(
                 $"{sei.Name}: sei.json dependencies do not match the index",
@@ -764,20 +756,19 @@ public sealed class Store
     {
         var a = (left ?? [])
             .OrderBy(item => item.Name, StringComparer.Ordinal)
-            .ThenBy(item => item.Version ?? "", StringComparer.Ordinal)
+            .ThenBy(item => VersionIdentity.RangeKey(item.Version), StringComparer.Ordinal)
             .ToList();
         var b = (right ?? [])
             .OrderBy(item => item.Name, StringComparer.Ordinal)
-            .ThenBy(item => item.Version ?? "", StringComparer.Ordinal)
+            .ThenBy(item => VersionIdentity.RangeKey(item.Version), StringComparer.Ordinal)
             .ToList();
         return a.Count == b.Count
             && a.Zip(b)
                 .All(pair =>
                     string.Equals(pair.First.Name, pair.Second.Name, StringComparison.Ordinal)
-                    && string.Equals(
-                        pair.First.Version ?? "",
-                        pair.Second.Version ?? "",
-                        StringComparison.Ordinal
+                    && VersionIdentity.RangeEquivalent(
+                        pair.First.Version,
+                        pair.Second.Version
                     )
                 );
     }
