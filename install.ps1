@@ -40,6 +40,16 @@ function Fail([string]$Message) {
     exit 1
 }
 
+function Assert-InstalledBinary([string]$Path, [string]$ExpectedHash, [string]$Label) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "$Label was not installed at $Path"
+    }
+    $actualHash = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualHash -ne $ExpectedHash) {
+        throw "$Label at $Path does not match the verified archive"
+    }
+}
+
 if ($env:OS -ne "Windows_NT") {
     Fail "this script is for Windows; use install.sh on Linux or macOS"
 }
@@ -103,7 +113,7 @@ $target = Join-Path $Dir "sk.exe"
 $mcpTarget = Join-Path $Dir "seiko-mcp.exe"
 
 foreach ($path in @($target, $mcpTarget)) {
-    if (Test-Path -Path $path -PathType Container) {
+    if (Test-Path -LiteralPath $path -PathType Container) {
         Fail "install target is a directory: $path"
     }
 }
@@ -113,7 +123,7 @@ New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
     $sumsFile = Join-Path $tmp "SHA256SUMS"
     Invoke-WebRequest -Uri $sumsUrl -OutFile $sumsFile -UseBasicParsing
-    $expected = Get-Content $sumsFile | ForEach-Object {
+    $expected = Get-Content -LiteralPath $sumsFile | ForEach-Object {
         $parts = $_ -split '\s+', 2
         if ($parts.Count -eq 2 -and ($parts[1] -eq $asset -or $parts[1] -eq "*$asset")) {
             $parts[0]
@@ -136,56 +146,75 @@ try {
 
     $archive = Join-Path $tmp $asset
     Invoke-WebRequest -Uri $assetUrl -OutFile $archive -UseBasicParsing
-    $actual = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actual -ne $expected.ToLowerInvariant()) {
         Fail "checksum mismatch for $asset"
     }
 
     $extract = Join-Path $tmp "extract"
-    Expand-Archive -Path $archive -DestinationPath $extract -Force
+    Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
     $binary = Join-Path $extract "sk.exe"
-    if (-not (Test-Path $binary)) {
+    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
         Fail "archive does not contain sk.exe"
     }
     $mcpBinary = Join-Path $extract "seiko-mcp.exe"
-    if (-not (Test-Path $mcpBinary)) {
+    if (-not (Test-Path -LiteralPath $mcpBinary -PathType Leaf)) {
         Fail "archive does not contain seiko-mcp.exe"
     }
+    $skHash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
+    $mcpHash = (Get-FileHash -LiteralPath $mcpBinary -Algorithm SHA256).Hash.ToLowerInvariant()
 
     New-Item -ItemType Directory -Path $Dir -Force | Out-Null
     $skTmp = Join-Path $Dir (".sk.tmp." + $PID + ".exe")
     $mcpTmp = Join-Path $Dir (".seiko-mcp.tmp." + $PID + ".exe")
     $skBackup = Join-Path $Dir (".sk.bak." + $PID + ".exe")
     $mcpBackup = Join-Path $Dir (".seiko-mcp.bak." + $PID + ".exe")
+    $hadSk = Test-Path -LiteralPath $target -PathType Leaf
+    $hadMcp = Test-Path -LiteralPath $mcpTarget -PathType Leaf
 
     try {
-        Copy-Item -Path $binary -Destination $skTmp -Force
-        Copy-Item -Path $mcpBinary -Destination $mcpTmp -Force
-        if (Test-Path $target) {
-            Copy-Item -Path $target -Destination $skBackup -Force
+        Copy-Item -LiteralPath $binary -Destination $skTmp -Force
+        Copy-Item -LiteralPath $mcpBinary -Destination $mcpTmp -Force
+        if ($hadSk) {
+            Copy-Item -LiteralPath $target -Destination $skBackup -Force
         }
-        if (Test-Path $mcpTarget) {
-            Copy-Item -Path $mcpTarget -Destination $mcpBackup -Force
+        if ($hadMcp) {
+            Copy-Item -LiteralPath $mcpTarget -Destination $mcpBackup -Force
         }
 
-        Move-Item -Path $skTmp -Destination $target -Force
-        try {
-            Move-Item -Path $mcpTmp -Destination $mcpTarget -Force
-        }
-        catch {
-            if (Test-Path $skBackup) {
-                Move-Item -Path $skBackup -Destination $target -Force
-            } else {
-                Remove-Item -Path $target -Force -ErrorAction SilentlyContinue
-            }
-            throw
-        }
+        Move-Item -LiteralPath $skTmp -Destination $target -Force
+        Move-Item -LiteralPath $mcpTmp -Destination $mcpTarget -Force
+        Assert-InstalledBinary $target $skHash "sk"
+        Assert-InstalledBinary $mcpTarget $mcpHash "seiko-mcp"
 
         Write-Output "installed sk $versionNumber ($rid) to $target"
         Write-Output "installed seiko-mcp $versionNumber ($rid) to $mcpTarget"
     }
+    catch {
+        $installError = $_
+        try {
+            if ($hadSk) {
+                if (Test-Path -LiteralPath $skBackup -PathType Leaf) {
+                    Move-Item -LiteralPath $skBackup -Destination $target -Force
+                }
+            } else {
+                Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+            }
+            if ($hadMcp) {
+                if (Test-Path -LiteralPath $mcpBackup -PathType Leaf) {
+                    Move-Item -LiteralPath $mcpBackup -Destination $mcpTarget -Force
+                }
+            } else {
+                Remove-Item -LiteralPath $mcpTarget -Force -ErrorAction SilentlyContinue
+            }
+        }
+        catch {
+            Write-Warning "sk-install: failed to restore previous binaries: $_"
+        }
+        throw $installError
+    }
     finally {
-        Remove-Item -Path $skTmp, $mcpTmp, $skBackup, $mcpBackup -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $skTmp, $mcpTmp, $skBackup, $mcpBackup -Force -ErrorAction SilentlyContinue
     }
 
     $pathEntries = [Environment]::GetEnvironmentVariable("Path", "User") -split ";"
@@ -200,5 +229,5 @@ try {
         }
     }
 } finally {
-    Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
