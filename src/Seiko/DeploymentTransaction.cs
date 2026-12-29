@@ -26,11 +26,13 @@ internal sealed class DeploymentTransaction
     private readonly string _journalPath;
     private readonly string _backupDirectory;
     private readonly string _versionsDirectory;
+    private readonly string _conflictsDirectory;
     private readonly string _ownershipDirectory;
     private readonly DeploymentJournal _journal = new();
     private readonly Dictionary<string, DeploymentJournalEntry> _entries = new(
         StringComparer.Ordinal
     );
+    private readonly HashSet<string> _detachedEntries = new(StringComparer.Ordinal);
 
     // Set once the journal reached the disk. Later additions (a temporary for
     // a path that only appeared mid-deployment) persist themselves instead of
@@ -43,6 +45,7 @@ internal sealed class DeploymentTransaction
         _journalPath = Path.Combine(stateDirectory, JournalName);
         _backupDirectory = Path.Combine(stateDirectory, BackupName);
         _versionsDirectory = Path.Combine(stateDirectory, VersionsName);
+        _conflictsDirectory = Path.Combine(stateDirectory, ConflictsName);
         _ownershipDirectory = Path.Combine(stateDirectory, OwnershipName);
         Directory.CreateDirectory(_backupDirectory);
         Directory.CreateDirectory(_ownershipDirectory);
@@ -256,6 +259,8 @@ internal sealed class DeploymentTransaction
             return;
         }
 
+        _detachedEntries.Add(normalized);
+
         string relativeTemporary;
         if (temporaryName is null)
         {
@@ -387,6 +392,75 @@ internal sealed class DeploymentTransaction
         }
     }
 
+    // A successful non-force detach may have captured more than one external
+    // save when the path changed again before its copy was published. The
+    // newest version ends up at the target; earlier distinct captures are
+    // permanent user versions, written to content-addressed conflict files
+    // before commit deletes the transaction versions. An ordinary detach whose
+    // only capture is the target content writes nothing.
+    private void PreserveDetachedCaptures(IEnumerable<string> relatives)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var relative in relatives)
+        {
+            var normalized = Normalize(relative);
+            if (!seen.Add(normalized))
+            {
+                continue;
+            }
+
+            if (
+                !_entries.TryGetValue(normalized, out var entry)
+                || entry.Captures is not { Count: > 0 }
+            )
+            {
+                continue;
+            }
+
+            var destination = Resolve(_root, normalized);
+            string? targetSha =
+                File.Exists(destination) && !Directory.Exists(destination)
+                    ? Hashing.Sha256File(destination)
+                    : null;
+            var sources = new List<RestoreSource>();
+            foreach (var capture in entry.Captures)
+            {
+                var full = Resolve(_root, Normalize(capture.Path));
+                if (!File.Exists(full) || Directory.Exists(full))
+                {
+                    continue;
+                }
+
+                var sha256 = Hashing.Sha256File(full);
+                if (
+                    targetSha is not null
+                    && string.Equals(sha256, targetSha, StringComparison.Ordinal)
+                )
+                {
+                    continue;
+                }
+
+                sources.Add(new RestoreSource(full, sha256, capture.UnixMode));
+            }
+
+            if (sources.Count == 0)
+            {
+                continue;
+            }
+
+            PreserveRestoreSidecars(
+                _root,
+                _conflictsDirectory,
+                normalized,
+                sources,
+                targetSha ?? "",
+                entry,
+                _journal,
+                _journalPath
+            );
+        }
+    }
+
     public void SetNewGeneration(string relative)
     {
         var normalized = Normalize(relative);
@@ -455,6 +529,7 @@ internal sealed class DeploymentTransaction
 
     public void Commit()
     {
+        PreserveDetachedCaptures(_detachedEntries);
         _journal.Committed = true;
         try
         {

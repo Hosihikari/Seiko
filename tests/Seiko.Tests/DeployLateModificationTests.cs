@@ -979,6 +979,135 @@ public sealed class DeployLateModificationTests
     }
 
     [Fact]
+    public void Sync_FirstPreserveDetachWithoutRaceWritesNoConflictCopy()
+    {
+        const string path = "config/server.properties";
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { [path] = "old-content" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.1.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files = { [path] = "old-content" },
+                        Preserve = [path],
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.1.0]"));
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal("old-content", File.ReadAllText(Path.Combine(fixture.Root, path)));
+        Assert.Empty(ConflictContents(fixture));
+        Assert.Equal("1.1.0", client.ReadLock(fixture.Root)!.Sei.Single().Version);
+        Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "transaction.json")));
+        Assert.False(
+            Directory.Exists(Path.Combine(fixture.Root, ".seiko", "transaction-versions"))
+        );
+    }
+
+    [Fact]
+    public void Sync_FirstPreserveDetachSuccessKeepsEarlierCapturedSaveAndLatestVersion()
+    {
+        const string path = "config/server.properties";
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files =
+                        {
+                            [path] = "old-content",
+                            ["trigger.txt"] = "old-trigger",
+                        },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.1.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files =
+                        {
+                            [path] = "old-content",
+                            ["trigger.txt"] = "new-trigger",
+                        },
+                        Preserve = [path],
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.1.0]"));
+        var target = Path.Combine(fixture.Root, path);
+        try
+        {
+            Deployer.AppliedForTests.Value = count =>
+            {
+                if (count == 1)
+                {
+                    ReplaceContent(fixture.Root, path, "external-A-first");
+                }
+            };
+            Deployer.BeforeFirstDetachMoveForTests.Value = () =>
+                ReplaceContent(fixture.Root, path, "external-B-second");
+            client.Sync(fixture.Root, fixture.StoreDirectory);
+        }
+        finally
+        {
+            Deployer.AppliedForTests.Value = null;
+            Deployer.BeforeFirstDetachMoveForTests.Value = null;
+        }
+
+        Assert.Equal("external-B-second", File.ReadAllText(target));
+        Assert.Equal(new[] { "external-A-first" }, ConflictContents(fixture));
+        Assert.True(
+            File.Exists(
+                Path.Combine(
+                    fixture.Root,
+                    ".seiko",
+                    "conflicts",
+                    "config",
+                    "server.properties",
+                    Hashing.Sha256Bytes("external-A-first"u8)
+                )
+            )
+        );
+        Assert.Equal("1.1.0", client.ReadLock(fixture.Root)!.Sei.Single().Version);
+        Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "transaction.json")));
+    }
+
+    [Fact]
     public void TransactionDetach_KeepsExternalSaveAndPreservesEarlierVersionOnRollback()
     {
         using var fixture = new Fixture();
@@ -1016,6 +1145,51 @@ public sealed class DeployLateModificationTests
 
         Assert.Equal("external-save", File.ReadAllText(target));
         Assert.Contains("old-content", ConflictContents(fixture));
+        Assert.False(File.Exists(Path.Combine(stateDirectory, "transaction.json")));
+        Assert.False(Directory.Exists(Path.Combine(stateDirectory, "transaction-versions")));
+    }
+
+    [Fact]
+    public void TransactionDetach_CommitKeepsEarlierCapturedSaveAndLatestVersion()
+    {
+        using var fixture = new Fixture();
+        var root = fixture.Root;
+        var stateDirectory = Path.Combine(root, ".seiko");
+        Directory.CreateDirectory(stateDirectory);
+        var target = Path.Combine(root, "file.txt");
+        File.WriteAllText(target, "old-content");
+        var transaction = DeploymentTransaction.Begin(root, stateDirectory);
+        transaction.WillChange(
+            "file.txt",
+            sha256: Hashing.Sha256Bytes("old-content"u8)
+        );
+        transaction.WriteJournal();
+        ReplaceContent(fixture.Root, "file.txt", "external-A-first");
+        try
+        {
+            Deployer.BeforeFirstDetachMoveForTests.Value = () =>
+                ReplaceContent(fixture.Root, "file.txt", "external-B-second");
+            transaction.Detach("file.txt");
+        }
+        finally
+        {
+            Deployer.BeforeFirstDetachMoveForTests.Value = null;
+        }
+
+        transaction.Commit();
+
+        Assert.Equal("external-B-second", File.ReadAllText(target));
+        Assert.Equal(new[] { "external-A-first" }, ConflictContents(fixture));
+        Assert.True(
+            File.Exists(
+                Path.Combine(
+                    stateDirectory,
+                    "conflicts",
+                    "file.txt",
+                    Hashing.Sha256Bytes("external-A-first"u8)
+                )
+            )
+        );
         Assert.False(File.Exists(Path.Combine(stateDirectory, "transaction.json")));
         Assert.False(Directory.Exists(Path.Combine(stateDirectory, "transaction-versions")));
     }
@@ -1078,6 +1252,159 @@ public sealed class DeployLateModificationTests
         Assert.Equal(
             (UnixFileMode)Convert.ToInt32("755", 8),
             File.GetUnixFileMode(target)
+        );
+        Assert.Equal("1.1.0", client.ReadLock(fixture.Root)!.Sei.Single().Version);
+        Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "transaction.json")));
+    }
+
+    [Fact]
+    public void Sync_ModeOnlyDetachWithoutRaceWritesNoConflictCopy()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        const string path = "bin/tool.sh";
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { [path] = "same-content" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.1.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files = { [path] = "same-content" },
+                        Modes = new Dictionary<string, string> { [path] = "0755" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.1.0]"));
+        var target = Path.Combine(fixture.Root, path);
+        File.SetUnixFileMode(
+            target,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead
+        );
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal("same-content", File.ReadAllText(target));
+        Assert.Equal(
+            (UnixFileMode)Convert.ToInt32("755", 8),
+            File.GetUnixFileMode(target)
+        );
+        Assert.Empty(ConflictContents(fixture));
+        Assert.Equal("1.1.0", client.ReadLock(fixture.Root)!.Sei.Single().Version);
+        Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "transaction.json")));
+    }
+
+    [Fact]
+    public void Sync_ModeOnlyDetachSuccessKeepsEarlierCapturedSaveAndLatestVersion()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        const string path = "bin/tool.sh";
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files =
+                        {
+                            [path] = "same-content",
+                            ["trigger.txt"] = "old-trigger",
+                        },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        fixture.AddSei(
+            "app",
+            new VersionFixture
+            {
+                Version = "1.1.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files =
+                        {
+                            [path] = "same-content",
+                            ["trigger.txt"] = "new-trigger",
+                        },
+                        Modes = new Dictionary<string, string> { [path] = "0755" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.1.0]"));
+        var target = Path.Combine(fixture.Root, path);
+        File.SetUnixFileMode(
+            target,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead
+        );
+        try
+        {
+            Deployer.AppliedForTests.Value = count =>
+            {
+                if (count == 1)
+                {
+                    ReplaceContent(fixture.Root, path, "external-A-first");
+                }
+            };
+            Deployer.BeforeFirstDetachMoveForTests.Value = () =>
+                ReplaceContent(fixture.Root, path, "external-B-second");
+            client.Sync(fixture.Root, fixture.StoreDirectory);
+        }
+        finally
+        {
+            Deployer.AppliedForTests.Value = null;
+            Deployer.BeforeFirstDetachMoveForTests.Value = null;
+        }
+
+        Assert.Equal("external-B-second", File.ReadAllText(target));
+        Assert.Equal(
+            (UnixFileMode)Convert.ToInt32("755", 8),
+            File.GetUnixFileMode(target)
+        );
+        Assert.Equal(new[] { "external-A-first" }, ConflictContents(fixture));
+        Assert.True(
+            File.Exists(
+                Path.Combine(
+                    fixture.Root,
+                    ".seiko",
+                    "conflicts",
+                    "bin",
+                    "tool.sh",
+                    Hashing.Sha256Bytes("external-A-first"u8)
+                )
+            )
         );
         Assert.Equal("1.1.0", client.ReadLock(fixture.Root)!.Sei.Single().Version);
         Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "transaction.json")));
