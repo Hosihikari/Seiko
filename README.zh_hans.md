@@ -61,7 +61,7 @@ sk list            # 查看锁
 
 | 命令                                            | 说明                                                                                                                                                                                    |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sk init`                                       | 原子写入最小 `seiko.conf`，包含必填 `schemaVersion` 与默认源 `official`；可删除或替换该源以使用自建或其他索引。                                                                                                           |
+| `sk init`                                       | 原子写入最小 `seiko.conf`，包含必填 `schemaVersion` 与默认源 `official`；可保留、删除或替换它，也可同时配置多个源（包括自建源）。                                                                                                           |
 | `sk sync [--frozen \| --locked]`                | 读 `seiko.conf`，从配置的静态索引（本地或 HTTPS）解析 sei，按 `rid` 与构件前置条件选构件并校验 SHA-256，部署到安装根，写 `seiko.lock.json`，并显示解析到的安装根。`sk install` 是别名。 |
 | `sk add <name>[@range]... [--remove <name>]...` | 在同一事务里修改直接声明并同步。不带范围写入 `[版本, 下一主版本)`（`0.y.z` 为下一小版本）；重复 `add A` 在现有范围内重新解析 A。                                                        |
 | `sk add <path>`                                 | 改为安装本地 `.sei` 文件；见[本地 `.sei` 文件](#本地-sei-文件)。                                                                                                                        |
@@ -119,7 +119,7 @@ sk list            # 查看锁
 
 ### 源与认证
 
-源可以是本地路径或 http(s) 索引；本地源可以写成目录，由目录内的 `index.json` 作索引。默认索引是 `https://raw.githubusercontent.com/Hosihikari/SeiIndex/main/index.json`，它只是 `sk init` 写入的便利默认值，并不是唯一来源；任何同布局的静态 HTTPS 索引或本地目录都可以作为源，也支持自建或私有源。HTTP(S) 源还可以配置同源 `mirrors`：每个命令按主索引与镜像的声明顺序尝试，选中第一个给出有效根 `index.json` 的位置并保持不变，相对构件 URL 按该位置解析。`--offline` 同样选择第一个有有效缓存根索引的位置。每个位置使用自己 host 的 token。
+源可以是本地路径或 http(s) 索引；本地源可以写成目录，由目录内的 `index.json` 作索引。默认索引是 `https://raw.githubusercontent.com/Hosihikari/SeiIndex/main/index.json`，它只是 `sk init` 写入的便利默认值，并不是唯一来源；可以同时配置多个源，解析按声明顺序进行。任何同布局的静态 HTTPS 索引或本地目录都可以作为源，也支持自建或私有源。HTTP(S) 源还可以配置同源 `mirrors`：每个命令按主索引与镜像的声明顺序尝试，选中第一个给出有效根 `index.json` 的位置并保持不变，相对构件 URL 按该位置解析。`--offline` 同样选择第一个有有效缓存根索引的位置。每个位置使用自己 host 的 token。
 
 私有源用按主机名派生的 bearer token：设置 `SEIKO_TOKEN_<HOST>`，ASCII 字母与数字转大写，其余字符的每个 UTF-8 字节写成 `_XX`，例如 `packages.example.com` 对应 `SEIKO_TOKEN_PACKAGES_2EEXAMPLE_2ECOM`。token 只通过 HTTPS 发给索引主机或该源 `tokenHosts` 中列出的主机；项目配置不能指定任意环境变量。
 
@@ -172,7 +172,7 @@ Claude Desktop（`claude_desktop_config.json`）：
 
 ## 默认源
 
-默认静态索引维护在 [Hosihikari/SeiIndex](https://github.com/Hosihikari/SeiIndex)。`sk init` 默认把它写成源 `official`；这只是便利默认值，删除或替换该条目即可改用其他索引。Seiko 不依赖这个仓库：任何同布局的静态 HTTPS 索引或本地目录都可以作为源，支持自建或自托管的源，私有源使用同一套机制。
+默认静态索引维护在 [Hosihikari/SeiIndex](https://github.com/Hosihikari/SeiIndex)。`sk init` 默认把它写成源 `official`；这只是便利默认值，不是唯一来源，也不排斥其他源。你可以保留、删除或替换它，也可以同时添加多个源；Seiko 不依赖这个仓库，任何同布局的静态 HTTPS 索引或本地目录都可以作为源，支持自建或自托管源，私有源使用同一套机制。
 
 ## 构建与测试
 
