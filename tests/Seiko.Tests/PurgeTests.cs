@@ -92,12 +92,7 @@ public sealed class PurgeTests
         var sync = client.Sync(fixture.Root, fixture.StoreDirectory);
         Assert.Equal(2, sync.SeiInstalled);
 
-        client.Remove(
-            fixture.Root,
-            "hello",
-            storeRoot: fixture.StoreDirectory,
-            purge: true
-        );
+        client.Remove(fixture.Root, "hello", storeRoot: fixture.StoreDirectory, purge: true);
 
         Assert.False(File.Exists(ConfigFile(fixture)));
         Assert.False(File.Exists(DataFile(fixture)));

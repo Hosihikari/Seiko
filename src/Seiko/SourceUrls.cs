@@ -84,11 +84,7 @@ internal static class SourceUrls
 
             if (!seen.Add(parsed!.AbsoluteUri))
             {
-                throw Fail(
-                    source,
-                    context,
-                    $"duplicate source address '{Urls.Redact(parsed)}'"
-                );
+                throw Fail(source, context, $"duplicate source address '{Urls.Redact(parsed)}'");
             }
         }
     }

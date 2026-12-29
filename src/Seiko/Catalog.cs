@@ -117,8 +117,7 @@ public static class CatalogFile
 
     internal static SeiCatalog? TryParse(byte[] bytes)
     {
-        return IndexDocument.TryParseCatalog(bytes, out var catalog, out _)
-            && IsValid(catalog)
+        return IndexDocument.TryParseCatalog(bytes, out var catalog, out _) && IsValid(catalog)
             ? catalog
             : null;
     }

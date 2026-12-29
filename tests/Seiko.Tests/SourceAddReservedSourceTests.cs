@@ -74,11 +74,7 @@ public sealed class SourceAddReservedSourceTests
             error["message"]!.GetValue<string>(),
             StringComparison.Ordinal
         );
-        Assert.Contains(
-            "rename",
-            error["hint"]!.GetValue<string>(),
-            StringComparison.Ordinal
-        );
+        Assert.Contains("rename", error["hint"]!.GetValue<string>(), StringComparison.Ordinal);
         Assert.Equal(before, File.ReadAllText(configPath));
         Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "install.lock")));
 

@@ -37,15 +37,14 @@ public sealed class SourceAddBoundaryTests
             add.ExitCode == 0,
             $"exit {add.ExitCode}\nstderr:\n{add.Stderr}\nstdout:\n{add.Stdout}"
         );
-        var added = JsonNode
-            .Parse(add.Stdout)!["data"]!.AsArray()
+        var added = JsonNode.Parse(add.Stdout)!["data"]!
+            .AsArray()
             .Single(item => item!["id"]!.GetValue<string>() == "extra")!;
         Assert.Equal(index, added["index"]!.GetValue<string>());
         Assert.True(added.AsObject().ContainsKey("mirrors"));
         Assert.Null(added["mirrors"]);
-        var stored = Assert.Single(
-            ConfigLoader.Load(fixture.Root).Sources,
-            source => source.Id == "extra"
+        var stored = Assert.Single(ConfigLoader.Load(fixture.Root).Sources, source =>
+            source.Id == "extra"
         );
         Assert.Null(stored.Mirrors);
         Assert.DoesNotContain(
@@ -111,7 +110,8 @@ public sealed class SourceAddBoundaryTests
         Assert.False(empty["isError"]!.GetValue<bool>(), ToolText(empty));
 
         var addedEmpty = JsonNode
-            .Parse(ToolText(empty))!.AsArray()
+            .Parse(ToolText(empty))!
+            .AsArray()
             .Single(item => item!["id"]!.GetValue<string>() == "empty")!;
         Assert.True(addedEmpty.AsObject().ContainsKey("mirrors"));
         Assert.Null(addedEmpty["mirrors"]);

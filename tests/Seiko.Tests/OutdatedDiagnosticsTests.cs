@@ -50,11 +50,7 @@ public sealed class OutdatedDiagnosticsTests
         return fixture;
     }
 
-    private static void AssertLibBlockedBy(
-        Fixture fixture,
-        string relation,
-        string targetRange
-    )
+    private static void AssertLibBlockedBy(Fixture fixture, string relation, string targetRange)
     {
         var item = Assert.Single(
             new SeikoClient().Outdated(fixture.Root, storeRoot: fixture.StoreDirectory),
@@ -118,9 +114,7 @@ public sealed class OutdatedDiagnosticsTests
                         Files = { ["app.txt"] = "app" },
                         DependencyGroups =
                         [
-                            new GroupFixture(
-                                Prerequisites: [new DepFixture("lib", "[1.0.0]")]
-                            ),
+                            new GroupFixture(Prerequisites: [new DepFixture("lib", "[1.0.0]")]),
                         ],
                     },
                 ],

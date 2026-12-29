@@ -38,14 +38,7 @@ public static class IndexVerifier
         var full = Path.GetFullPath(path);
         return File.Exists(full)
             ? VerifyPackageFile(full, checkArtifacts, proxy, log, offline, cancellationToken)
-            : Verify(
-                full,
-                checkArtifacts,
-                proxy,
-                log,
-                cancellationToken,
-                offline: offline
-            );
+            : Verify(full, checkArtifacts, proxy, log, cancellationToken, offline: offline);
     }
 
     private static IndexVerifyResult VerifyPackageFile(
@@ -317,11 +310,7 @@ public static class IndexVerifier
             }
             else
             {
-                context.Error(
-                    "index-invalid",
-                    $"invalid index.json: {problem}",
-                    "index.json"
-                );
+                context.Error("index-invalid", $"invalid index.json: {problem}", "index.json");
             }
 
             return null;

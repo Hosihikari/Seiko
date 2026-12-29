@@ -99,10 +99,7 @@ public sealed class OriginSnapshotBindingTests
 
         Assert.Equal(1, result.SeiInstalled);
         Assert.Equal("one", File.ReadAllText(Path.Combine(first.Root, "hello.txt")));
-        Assert.Equal(
-            "1.0.0",
-            Assert.Single(client.ReadLock(first.Root)!.Sei).Version
-        );
+        Assert.Equal("1.0.0", Assert.Single(client.ReadLock(first.Root)!.Sei).Version);
 
         var frozen = client.Sync(first.Root, first.StoreDirectory, mode: SyncMode.Frozen);
         Assert.Equal(1, frozen.SeiInstalled);
@@ -123,9 +120,7 @@ public sealed class OriginSnapshotBindingTests
         var client = new SeikoClient();
         client.Add(first.Root, first.Rel(path), storeRoot: first.StoreDirectory);
         client.Add(second.Root, second.Rel(path), storeRoot: first.StoreDirectory);
-        Assert.Single(
-            Directory.GetFiles(Path.Combine(first.StoreDirectory, "origin"), "*.sei")
-        );
+        Assert.Single(Directory.GetFiles(Path.Combine(first.StoreDirectory, "origin"), "*.sei"));
 
         File.Delete(Path.Combine(first.Root, path));
         File.Delete(Path.Combine(second.Root, path));
@@ -152,15 +147,15 @@ public sealed class OriginSnapshotBindingTests
 
         var client = new SeikoClient();
         await Task.WhenAll(
-            Task.Run(() => client.Add(first.Root, first.Rel(path), storeRoot: first.StoreDirectory)),
+            Task.Run(() =>
+                client.Add(first.Root, first.Rel(path), storeRoot: first.StoreDirectory)
+            ),
             Task.Run(() =>
                 client.Add(second.Root, second.Rel(path), storeRoot: first.StoreDirectory)
             )
         );
 
-        Assert.Single(
-            Directory.GetFiles(Path.Combine(first.StoreDirectory, "origin"), "*.sei")
-        );
+        Assert.Single(Directory.GetFiles(Path.Combine(first.StoreDirectory, "origin"), "*.sei"));
         File.Delete(Path.Combine(first.Root, path));
         File.Delete(Path.Combine(second.Root, path));
 
@@ -180,9 +175,7 @@ public sealed class OriginSnapshotBindingTests
         var client = new SeikoClient();
         var otherPath = second.WriteOrigin("hello", "2.0.0", "hello.txt", "two");
         client.Add(second.Root, second.Rel(otherPath), storeRoot: first.StoreDirectory);
-        Assert.Single(
-            Directory.GetFiles(Path.Combine(first.StoreDirectory, "origin"), "*.sei")
-        );
+        Assert.Single(Directory.GetFiles(Path.Combine(first.StoreDirectory, "origin"), "*.sei"));
 
         // first never locked hello at this path; the only snapshot in the store
         // belongs to second and must not be chosen merely by its name.
@@ -233,9 +226,7 @@ public sealed class OriginSnapshotBindingTests
     {
         fixture.WriteConfig("win-x64");
         var configPath = Path.Combine(fixture.Root, "seiko.conf");
-        var text = File
-            .ReadAllText(configPath)
-            .Replace("sei = []", "", StringComparison.Ordinal);
+        var text = File.ReadAllText(configPath).Replace("sei = []", "", StringComparison.Ordinal);
         text +=
             $"origin = [ {{ name = \"hello\", paths = [{paths}], selectors = [ {{ rid = \"*\" }} ] }} ]\n"
             + "sei = [ { name = \"hello\" } ]\n";

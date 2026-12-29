@@ -31,10 +31,7 @@ public sealed class LocalSource : ISeiSource
             )
         )
         {
-            throw new SeikoException(
-                $"source '{config.Id}': invalid index: {problem}",
-                "source"
-            );
+            throw new SeikoException($"source '{config.Id}': invalid index: {problem}", "source");
         }
 
         Index = index!;
@@ -53,13 +50,7 @@ public sealed class LocalSource : ISeiSource
             return null;
         }
 
-        if (
-            !IndexDocument.TryParseSei(
-                File.ReadAllBytes(path),
-                out var sei,
-                out var problem
-            )
-        )
+        if (!IndexDocument.TryParseSei(File.ReadAllBytes(path), out var sei, out var problem))
         {
             throw new SeikoException(
                 $"source '{Config.Id}': invalid sei index for {name}: {problem}",

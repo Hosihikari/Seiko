@@ -135,7 +135,8 @@ public static class ConfigLoader
         try
         {
             var root = HoconParser.Parse(File.ReadAllText(path), null);
-            return root.TryGetValue("sources", out var value)
+            return
+                root.TryGetValue("sources", out var value)
                 && value.TryGetObjectList(out var sources)
                 ? sources
                 : null;

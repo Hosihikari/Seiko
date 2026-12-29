@@ -7,7 +7,11 @@ namespace Seiko.Tests;
 
 public sealed class CliMcpOutputContractTests
 {
-    private static void AddHello(Fixture fixture, string version = "1.0.0", string content = "hello")
+    private static void AddHello(
+        Fixture fixture,
+        string version = "1.0.0",
+        string content = "hello"
+    )
     {
         fixture.AddSei(
             "hello",

@@ -61,31 +61,32 @@ public sealed class MirrorTests
 
         void Load(string primary, params string[] mirrors)
         {
-            WriteSourcesConfig(
-                fixture,
-                [SourceBlock("src", primary, mirrors)]
-            );
+            WriteSourcesConfig(fixture, [SourceBlock("src", primary, mirrors)]);
             ConfigLoader.Load(fixture.Root);
         }
 
         var duplicatePrimaryMirror = Assert.Throws<SeikoException>(() =>
-            Load(
-                "https://EXAMPLE.invalid:443/index.json",
-                "https://example.invalid/index.json"
-            )
+            Load("https://EXAMPLE.invalid:443/index.json", "https://example.invalid/index.json")
         );
         Assert.Equal("config", duplicatePrimaryMirror.Code);
         Assert.Contains("duplicate", duplicatePrimaryMirror.Message);
 
         var duplicate = Assert.Throws<SeikoException>(() =>
-            Load("https://a.example/index.json", "https://B.example/index.json", "HTTPS://b.example:443/index.json")
+            Load(
+                "https://a.example/index.json",
+                "https://B.example/index.json",
+                "HTTPS://b.example:443/index.json"
+            )
         );
         Assert.Equal("config", duplicate.Code);
         Assert.Contains("duplicate", duplicate.Message);
         Assert.Contains("https://b.example/index.json", duplicate.Message);
 
         var userinfo = Assert.Throws<SeikoException>(() =>
-            Load("https://example.invalid/index.json", "https://user:secret@mirror.example/index.json")
+            Load(
+                "https://example.invalid/index.json",
+                "https://user:secret@mirror.example/index.json"
+            )
         );
         Assert.Equal("config", userinfo.Code);
         Assert.Contains("userinfo", userinfo.Message);
@@ -125,7 +126,10 @@ public sealed class MirrorTests
             "https://example.invalid/index.json/"
         );
         Assert.Equal(
-            ["https://example.invalid/index.json?signature=1", "https://example.invalid/index.json/"],
+            [
+                "https://example.invalid/index.json?signature=1",
+                "https://example.invalid/index.json/",
+            ],
             Assert.Single(ConfigLoader.Load(fixture.Root).Sources).Mirrors
         );
     }
@@ -150,7 +154,10 @@ public sealed class MirrorTests
         );
         var source = Assert.Single(client.ListSources(fixture.Root), item => item.Id == "remote");
         Assert.Equal(
-            ["https://mirror1.example.invalid/index.json", "https://mirror2.example.invalid/index.json"],
+            [
+                "https://mirror1.example.invalid/index.json",
+                "https://mirror2.example.invalid/index.json",
+            ],
             source.Mirrors
         );
         Assert.Contains("mirrors = [", File.ReadAllText(Path.Combine(fixture.Root, "seiko.conf")));
@@ -184,9 +191,8 @@ public sealed class MirrorTests
             Path.Combine(fixture.SourceDirectory, "index.json"),
             mirrors: []
         );
-        var localEmptyMirrors = Assert.Single(
-            client.ListSources(fixture.Root),
-            item => item.Id == "local-empty"
+        var localEmptyMirrors = Assert.Single(client.ListSources(fixture.Root), item =>
+            item.Id == "local-empty"
         );
         Assert.Null(localEmptyMirrors.Mirrors);
         Assert.DoesNotContain(
@@ -209,13 +215,7 @@ public sealed class MirrorTests
         using var mirror = new TestHttpServer(fixture.SourceDirectory);
         WriteSourcesConfig(
             fixture,
-            [
-                SourceBlock(
-                    "src",
-                    primary.BaseUrl + "index.json",
-                    [mirror.BaseUrl + "index.json"]
-                ),
-            ],
+            [SourceBlock("src", primary.BaseUrl + "index.json", [mirror.BaseUrl + "index.json"])],
             new SpecFixture("hello", "[1.0.0]")
         );
 
@@ -308,13 +308,7 @@ public sealed class MirrorTests
         using var mirror = new TestHttpServer(fixture.SourceDirectory);
         WriteSourcesConfig(
             fixture,
-            [
-                SourceBlock(
-                    "src",
-                    primary.BaseUrl + "index.json",
-                    [mirror.BaseUrl + "index.json"]
-                ),
-            ],
+            [SourceBlock("src", primary.BaseUrl + "index.json", [mirror.BaseUrl + "index.json"])],
             new SpecFixture("hello", "[1.0.0]")
         );
 
@@ -338,13 +332,7 @@ public sealed class MirrorTests
         using var mirror = new TestHttpServer(fixture.SourceDirectory);
         WriteSourcesConfig(
             fixture,
-            [
-                SourceBlock(
-                    "src",
-                    primary.BaseUrl + "index.json",
-                    [mirror.BaseUrl + "index.json"]
-                ),
-            ],
+            [SourceBlock("src", primary.BaseUrl + "index.json", [mirror.BaseUrl + "index.json"])],
             new SpecFixture("hello", "[1.0.0]")
         );
 
@@ -573,10 +561,7 @@ public sealed class MirrorTests
         fixture.WriteConfig("win-x64");
         var primaryUrl = server.BaseUrl + "missing/index.json";
         var mirrorUrl = server.BaseUrl + "index.json";
-        var env = new Dictionary<string, string>
-        {
-            ["SEIKO_STORE"] = fixture.StoreDirectory,
-        };
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
 
         var add = Cli.Run(
             [
@@ -593,15 +578,15 @@ public sealed class MirrorTests
             env
         );
         Assert.Equal(0, add.ExitCode);
-        var added = JsonNode
-            .Parse(add.Stdout)!["data"]!.AsArray()
+        var added = JsonNode.Parse(add.Stdout)!["data"]!
+            .AsArray()
             .Single(item => item!["id"]!.GetValue<string>() == "src")!;
         Assert.Equal(mirrorUrl, added["mirrors"]![0]!.GetValue<string>());
 
         var list = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
         Assert.Equal(0, list.ExitCode);
-        var listed = JsonNode
-            .Parse(list.Stdout)!["data"]!.AsArray()
+        var listed = JsonNode.Parse(list.Stdout)!["data"]!
+            .AsArray()
             .Single(item => item!["id"]!.GetValue<string>() == "src")!;
         Assert.Equal(mirrorUrl, listed["mirrors"]![0]!.GetValue<string>());
         var humanList = Cli.Run(["source", "list", "--root", fixture.Root], env);
@@ -611,15 +596,14 @@ public sealed class MirrorTests
 
         var jsonStatus = Cli.Run(["source", "status", "--root", fixture.Root, "--json"], env);
         Assert.Equal(0, jsonStatus.ExitCode);
-        var row = JsonNode
-            .Parse(jsonStatus.Stdout)!["data"]!.AsArray()
+        var row = JsonNode.Parse(jsonStatus.Stdout)!["data"]!
+            .AsArray()
             .Single(item => item!["id"]!.GetValue<string>() == "src")!;
         Assert.True(row["reachable"]!.GetValue<bool>());
         Assert.Equal(mirrorUrl, row["selected"]!.GetValue<string>());
         Assert.Equal(2, row["locations"]!.AsArray().Count);
-        Assert.Contains(
-            row["problems"]!.AsArray(),
-            problem => problem!.GetValue<string>().Contains(primaryUrl)
+        Assert.Contains(row["problems"]!.AsArray(), problem =>
+            problem!.GetValue<string>().Contains(primaryUrl)
         );
 
         var humanStatus = Cli.Run(["source", "status", "--root", fixture.Root], env);
@@ -656,18 +640,16 @@ public sealed class MirrorTests
         );
         Assert.False(add["isError"]!.GetValue<bool>());
         var added = JsonNode
-            .Parse(ToolText(add))!.AsArray()
+            .Parse(ToolText(add))!
+            .AsArray()
             .Single(item => item!["id"]!.GetValue<string>() == "src")!;
         Assert.Equal(mirrorUrl, added["mirrors"]![0]!.GetValue<string>());
 
-        var status = CallTool(
-            mcp,
-            "source_status",
-            new JsonObject { ["root"] = fixture.Root }
-        );
+        var status = CallTool(mcp, "source_status", new JsonObject { ["root"] = fixture.Root });
         Assert.False(status["isError"]!.GetValue<bool>());
         var row = JsonNode
-            .Parse(ToolText(status))!.AsArray()
+            .Parse(ToolText(status))!
+            .AsArray()
             .Single(item => item!["id"]!.GetValue<string>() == "src")!;
         Assert.True(row["reachable"]!.GetValue<bool>());
         Assert.Equal(mirrorUrl, row["selected"]!.GetValue<string>());
@@ -775,8 +757,7 @@ public sealed class MirrorTests
         var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
         var cli = Cli.Run(["source", "list", "--root", fixture.Root, "--json"], env);
         Assert.Equal(0, cli.ExitCode);
-        var cliRow = JsonNode
-            .Parse(cli.Stdout)!["data"]!
+        var cliRow = JsonNode.Parse(cli.Stdout)!["data"]!
             .AsArray()
             .Single(item => item!["id"]!.GetValue<string>() == "local")!
             .AsObject();
@@ -865,5 +846,4 @@ public sealed class MirrorTests
             return Task.FromResult(_respond(request.RequestUri!));
         }
     }
-
 }
