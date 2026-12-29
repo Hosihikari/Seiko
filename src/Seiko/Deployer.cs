@@ -29,6 +29,16 @@ public static class Deployer
     // the path: the moment a kill would leave the temporary behind.
     internal static AsyncLocal<Action?> BeforeFirstDetachMoveForTests { get; } = new();
 
+    // Runs immediately before an existing managed target is moved into the
+    // transaction's captured versions, for tests that inject a save in the
+    // plan-to-capture window.
+    internal static AsyncLocal<Action<string>?> BeforeExistingCaptureForTests { get; } = new();
+
+    // Runs immediately after an existing managed target was moved into the
+    // transaction's captured versions and before its replacement is published:
+    // the window where the original path can be saved again.
+    internal static AsyncLocal<Action<string>?> AfterExistingCaptureForTests { get; } = new();
+
     public static void Recover(string root, string stateDirectory) =>
         DeploymentTransaction.Recover(root, stateDirectory);
 
@@ -246,11 +256,8 @@ public static class Deployer
             }
 
             var record = state.Files[oldFile];
-            var edited = !string.Equals(
-                Hashing.Sha256File(Native(root, oldFile)),
-                record.Sha256,
-                StringComparison.Ordinal
-            );
+            var actual = Hashing.Sha256File(Native(root, oldFile));
+            var edited = !string.Equals(actual, record.Sha256, StringComparison.Ordinal);
             if (edited && !record.Adopted && !force && !adopt)
             {
                 throw new SeikoException(
@@ -268,7 +275,14 @@ public static class Deployer
                 continue;
             }
 
-            mutations.Add(new Mutation(oldFile, null));
+            mutations.Add(
+                new Mutation(
+                    oldFile,
+                    null,
+                    OverwriteAllowed: force,
+                    PlannedSha256: actual
+                )
+            );
         }
 
         foreach (var (relative, file) in desired)
@@ -317,9 +331,11 @@ public static class Deployer
             // Every other collision keeps the usual rule.
             var reset = resetPreserved && preservedPaths.Contains(relative);
             var unchanged = false;
+            string? plannedSha256 = null;
             if (exists)
             {
                 var actual = Hashing.Sha256File(destination);
+                plannedSha256 = actual;
                 if (!managedHere && !adopt && !force && !reset)
                 {
                     throw new SeikoException(
@@ -375,7 +391,15 @@ public static class Deployer
 
             if (!unchanged)
             {
-                mutations.Add(new Mutation(relative, file, CreatedHere: !exists));
+                mutations.Add(
+                    new Mutation(
+                        relative,
+                        file,
+                        CreatedHere: !exists,
+                        OverwriteAllowed: force || reset,
+                        PlannedSha256: plannedSha256
+                    )
+                );
             }
         }
 
@@ -480,7 +504,8 @@ public static class Deployer
                     mutation.RelativePath,
                     allowDirectory: mutation.File is not null
                         && replaceable.Contains(mutation.RelativePath),
-                    sha256: mutation.File?.Sha256
+                    sha256: mutation.File?.Sha256,
+                    deleted: mutation.File is null
                 );
             }
 
@@ -549,7 +574,12 @@ public static class Deployer
 
             foreach (var relative in modeChanges)
             {
-                transaction.WillChange(relative);
+                // A mode-only change leaves the content unchanged, so its
+                // postimage is the file's current bytes.
+                transaction.WillChange(
+                    relative,
+                    sha256: Hashing.Sha256File(Native(root, relative))
+                );
             }
 
             foreach (var relative in retained)
@@ -560,7 +590,10 @@ public static class Deployer
                 // another would leave the real file behind on recovery.
                 var temporary = DetachTemporaryName(relative);
                 detachTemporaries[relative] = temporary;
-                transaction.WillChange(relative);
+                transaction.WillChange(
+                    relative,
+                    sha256: Hashing.Sha256File(Native(root, relative))
+                );
                 transaction.WillCreateTemporary(temporary);
             }
 
@@ -576,7 +609,29 @@ public static class Deployer
             {
                 if (mutation.File is null)
                 {
-                    File.Delete(Native(root, mutation.RelativePath));
+                    // Moving the file into an append-only version is the
+                    // delete: the path is removed atomically and a later save
+                    // at the same path is never deleted by a check-then-delete.
+                    BeforeExistingCaptureForTests.Value?.Invoke(mutation.RelativePath);
+                    var captured = transaction.CaptureExisting(mutation.RelativePath);
+                    RunAfterExistingCaptureHook(mutation.RelativePath);
+                    if (
+                        captured is not null
+                        && mutation.PlannedSha256 is not null
+                        && !string.Equals(
+                            captured,
+                            mutation.PlannedSha256,
+                            StringComparison.Ordinal
+                        )
+                        && !mutation.OverwriteAllowed
+                    )
+                    {
+                        throw new SeikoException(
+                            $"deployment conflict: managed file {mutation.RelativePath} was modified during the deployment; pass --force to delete it or --adopt to keep it",
+                            "deploy"
+                        );
+                    }
+
                     AppliedForTests.Value?.Invoke(++applied);
                     continue;
                 }
@@ -586,6 +641,32 @@ public static class Deployer
                 if (!string.IsNullOrEmpty(parent))
                 {
                     EnsureDirectory(parent, createdDirectories);
+                }
+
+                if (!mutation.CreatedHere)
+                {
+                    // Capture the existing target immediately before replacing
+                    // it: the rename itself is the takeover, so the recorded
+                    // preimage can no longer change without being seen.
+                    BeforeExistingCaptureForTests.Value?.Invoke(mutation.RelativePath);
+                    var captured = transaction.CaptureExisting(mutation.RelativePath);
+                    RunAfterExistingCaptureHook(mutation.RelativePath);
+                    if (
+                        captured is not null
+                        && mutation.PlannedSha256 is not null
+                        && !string.Equals(
+                            captured,
+                            mutation.PlannedSha256,
+                            StringComparison.Ordinal
+                        )
+                        && !mutation.OverwriteAllowed
+                    )
+                    {
+                        throw new SeikoException(
+                            $"deployment conflict: managed file {mutation.RelativePath} was modified during the deployment; pass --force to overwrite it or --adopt to keep it",
+                            "deploy"
+                        );
+                    }
                 }
 
                 // The plan saw no file here. A late arrival is someone else's
@@ -675,9 +756,30 @@ public static class Deployer
                             modes.Remove(mutation.RelativePath);
                         }
                     }
+                    else if (mutation.CreatedHere)
+                    {
+                        // A force run after a late arrival still captures the
+                        // late file before publishing so a second appearance
+                        // or a later failure keeps the newest saved version.
+                        PublishCaptured(
+                            temp,
+                            destination,
+                            mutation.RelativePath,
+                            transaction,
+                            allowOverwrite: true,
+                            conflictMessage: null
+                        );
+                    }
                     else
                     {
-                        File.Move(temp, destination, overwrite: true);
+                        PublishCaptured(
+                            temp,
+                            destination,
+                            mutation.RelativePath,
+                            transaction,
+                            mutation.OverwriteAllowed,
+                            $"deployment conflict: managed file {mutation.RelativePath} was modified during the deployment; pass --force to overwrite it or --adopt to keep it"
+                        );
                     }
                 }
                 finally
@@ -702,7 +804,7 @@ public static class Deployer
                     transaction.WillCreateTemporary(temporary);
                 }
 
-                DetachFromShare(root, relative, temporary);
+                DetachFromShare(root, relative, temporary, transaction);
             }
 
             foreach (var relative in modes.Keys.OrderBy(key => key, StringComparer.Ordinal))
@@ -764,6 +866,94 @@ public static class Deployer
 
         PruneGenerations(stateDirectory, newState.Generation);
         return new DeployResult { FileCount = desired.Count };
+    }
+
+    private static void RunAfterExistingCaptureHook(string relative)
+    {
+        AfterExistingCaptureForTests.Value?.Invoke(relative);
+    }
+
+    // Publish a target whose previous content was already captured. The
+    // non-overwriting move is the conflict check; if somebody saved at the
+    // path again in the meantime, capture that newer version into its own
+    // append-only version instead of overwriting it. Without explicit
+    // overwrite permission the newer version wins and the caller reports a
+    // conflict; with it, the non-overwriting move is retried.
+    private static void PublishCaptured(
+        string temp,
+        string destination,
+        string relative,
+        DeploymentTransaction transaction,
+        bool allowOverwrite,
+        string? conflictMessage
+    )
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.Move(temp, destination);
+                return;
+            }
+            catch (IOException)
+                when (attempt < 8
+                    && !File.Exists(destination)
+                    && !Directory.Exists(destination)
+                )
+            {
+                continue;
+            }
+            catch (IOException) { }
+
+            if (!File.Exists(destination))
+            {
+                if (Directory.Exists(destination))
+                {
+                    throw new SeikoException(
+                        $"deployment path is a directory: {relative}",
+                        "deploy"
+                    );
+                }
+
+                if (attempt < 8)
+                {
+                    continue;
+                }
+
+                File.Move(temp, destination);
+                return;
+            }
+
+            if (transaction.CaptureExisting(relative) is null)
+            {
+                if (attempt < 8)
+                {
+                    continue;
+                }
+
+                throw new SeikoException(
+                    $"deployment conflict: could not publish {relative} because the path kept changing",
+                    "deploy"
+                );
+            }
+
+            if (!allowOverwrite)
+            {
+                throw new SeikoException(
+                    conflictMessage
+                        ?? $"deployment conflict: managed file {relative} was modified during the deployment; pass --force to overwrite it or --adopt to keep it",
+                    "deploy"
+                );
+            }
+
+            if (attempt >= 8)
+            {
+                throw new SeikoException(
+                    $"deployment conflict: could not publish {relative} because the path kept changing",
+                    "deploy"
+                );
+            }
+        }
     }
 
     // Publish a target that the plan recorded as absent without overwriting:
@@ -845,7 +1035,14 @@ public static class Deployer
                 return true;
             }
 
-            File.Move(temp, destination, overwrite: true);
+            PublishCaptured(
+                temp,
+                destination,
+                relative,
+                transaction,
+                allowOverwrite: true,
+                conflictMessage: null
+            );
             return false;
         }
     }
@@ -860,7 +1057,12 @@ public static class Deployer
     // Replace the file with a private copy when it still shares its bytes
     // with the store. One link means a plain copy already; more than one
     // means the store (or another root) still shares the inode.
-    private static void DetachFromShare(string root, string relative, string temporaryName)
+    private static void DetachFromShare(
+        string root,
+        string relative,
+        string temporaryName,
+        DeploymentTransaction transaction
+    )
     {
         var destination = Native(root, relative);
         if (LinkCount(destination) <= 1)
@@ -868,25 +1070,7 @@ public static class Deployer
             return;
         }
 
-        var temporary = Native(root, temporaryName);
-        try
-        {
-            ReadableFile.Copy(destination, temporary, overwrite: false);
-            if (BeforeFirstDetachMoveForTests.Value is { } beforeMove)
-            {
-                BeforeFirstDetachMoveForTests.Value = null;
-                beforeMove();
-            }
-
-            File.Move(temporary, destination, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporary))
-            {
-                File.Delete(temporary);
-            }
-        }
+        transaction.Detach(relative, temporaryName);
     }
 
     private static int LinkCount(string path)
@@ -1416,7 +1600,9 @@ public static class Deployer
     private sealed record Mutation(
         string RelativePath,
         DesiredFile? File,
-        bool CreatedHere = false
+        bool CreatedHere = false,
+        bool OverwriteAllowed = false,
+        string? PlannedSha256 = null
     );
 
     private static string HashStoredFile(DeployedSei sei, string file, string relative)

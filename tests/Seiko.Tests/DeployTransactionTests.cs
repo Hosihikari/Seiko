@@ -1079,7 +1079,7 @@ public sealed class DeployTransactionTests
     }
 
     [Fact]
-    public void Recover_RejectsDeletingAChangedUnreadableFile()
+    public void Recover_KeepsAChangedUnreadableCreatedFileAsUserVersion()
     {
         if (OperatingSystem.IsWindows())
         {
@@ -1097,18 +1097,16 @@ public sealed class DeployTransactionTests
         File.WriteAllText(created, "changed");
         File.SetUnixFileMode(created, UnixFileMode.None);
 
-        var error = Assert.Throws<SeikoException>(() =>
-            DeploymentTransaction.Recover(root, stateDirectory)
-        );
+        DeploymentTransaction.Recover(root, stateDirectory);
 
-        Assert.Contains("not a file created", error.Message);
         Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(created));
         File.SetUnixFileMode(created, UnixFileMode.UserRead);
         Assert.Equal("changed", File.ReadAllText(created));
+        Assert.False(File.Exists(Path.Combine(stateDirectory, "transaction.json")));
     }
 
     [Fact]
-    public void Recover_RejectsDeletingAChangedCreatedFile()
+    public void Recover_KeepsAChangedCreatedFileAsUserVersion()
     {
         using var fixture = new Fixture();
         var root = fixture.Root;
@@ -1120,12 +1118,10 @@ public sealed class DeployTransactionTests
         transaction.WriteJournal();
         File.WriteAllText(created, "changed");
 
-        var error = Assert.Throws<SeikoException>(() =>
-            DeploymentTransaction.Recover(root, stateDirectory)
-        );
+        DeploymentTransaction.Recover(root, stateDirectory);
 
-        Assert.Contains("not a file created", error.Message);
         Assert.Equal("changed", File.ReadAllText(created));
+        Assert.False(File.Exists(Path.Combine(stateDirectory, "transaction.json")));
     }
 
     [Fact]

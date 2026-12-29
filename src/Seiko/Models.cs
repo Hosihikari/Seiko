@@ -428,6 +428,31 @@ public sealed class DeploymentJournalEntry
     public bool Existed { get; set; }
     public string? Sha256 { get; set; }
     public int? UnixMode { get; set; }
+    public bool Deleted { get; set; }
+    public List<DeploymentJournalCapture>? Captures { get; set; }
+    public List<DeploymentJournalPreserved>? Preserved { get; set; }
+}
+
+// A version atomically moved out of a target path after the journal was
+// written. Versions are append-only: a later capture never replaces an
+// earlier one, so failed deployments can preserve every saved version.
+public sealed class DeploymentJournalCapture
+{
+    public string Path { get; set; } = "";
+    public string? Sha256 { get; set; }
+    public int? UnixMode { get; set; }
+
+    // False only for a transaction-written postimage displaced while restoring.
+    public bool External { get; set; } = true;
+}
+
+// A saved version copied to the permanent conflict area because another
+// version was restored to the target path.
+public sealed class DeploymentJournalPreserved
+{
+    public string Path { get; set; } = "";
+    public string Sha256 { get; set; } = "";
+    public int? UnixMode { get; set; }
 }
 
 public sealed class PartialArtifactState
