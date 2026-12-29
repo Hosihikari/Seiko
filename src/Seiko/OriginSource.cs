@@ -214,12 +214,7 @@ internal sealed class OriginSource : ISeiSource
     // current declaration, so a declaration edited since cannot shift it.
     private SeiIndex BuildLocked(OriginSpec spec, LockedOrigin locked)
     {
-        var path = LockedFile(
-            spec.Name,
-            locked.Path,
-            locked.Digest,
-            locked.SnapshotOnMismatch
-        );
+        var path = LockedFile(spec.Name, locked.Path, locked.Digest, locked.SnapshotOnMismatch);
         var manifest = ReadManifest(path, spec.Name);
         var artifact = manifest.Artifact!;
 
@@ -341,12 +336,7 @@ internal sealed class OriginSource : ISeiSource
     // exactly that digest (ADR-0044). Rollback restoring an authorized old
     // generation may also use that snapshot when the path now holds newer
     // bytes; frozen keeps rejecting a rewritten original.
-    private string LockedFile(
-        string name,
-        string stored,
-        string digest,
-        bool snapshotOnMismatch
-    )
+    private string LockedFile(string name, string stored, string digest, bool snapshotOnMismatch)
     {
         var path = OriginPaths.Resolve(stored, Root);
         if (File.Exists(path))
@@ -408,9 +398,8 @@ internal sealed class OriginSource : ISeiSource
                         + (
                             _preferred.TryGetValue(spec.Name, out var wanted)
                                 ? $"; {wanted} has no snapshot"
-                                : expected is not null
-                                    ? $"; {expected} has no snapshot"
-                                    : "; add it again"
+                            : expected is not null ? $"; {expected} has no snapshot"
+                            : "; add it again"
                         ),
                     "checksum"
                 );

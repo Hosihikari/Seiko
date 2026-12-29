@@ -510,8 +510,10 @@ internal sealed class DeploymentTransaction
 
     private static string TrashPrefix(string backupFull, string rootFull)
     {
-        var relative = Path
-            .GetRelativePath(Path.GetFullPath(rootFull), Path.GetFullPath(backupFull))
+        var relative = Path.GetRelativePath(
+                Path.GetFullPath(rootFull),
+                Path.GetFullPath(backupFull)
+            )
             .Replace('\\', '/');
         return relative + "/" + TrashName + "/";
     }

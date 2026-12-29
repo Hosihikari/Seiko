@@ -20,10 +20,7 @@ public sealed class RollbackOriginSnapshotTests
         var current = Assert.Single(client.ReadLock(fixture.Root)!.Sei);
         Assert.Equal("2.0.0", current.Version);
         Assert.NotEqual(oldSha, current.Artifact.Sha256);
-        Assert.Equal(
-            2,
-            Directory.GetFiles(Path.Combine(fixture.StoreDirectory, "origin")).Length
-        );
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(fixture.StoreDirectory, "origin")).Length);
         return fixture;
     }
 

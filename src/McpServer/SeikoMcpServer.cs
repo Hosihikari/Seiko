@@ -228,13 +228,7 @@ public sealed class SeikoMcpServer
                     RollbackSchema()
                 )
             );
-            tools.Add(
-                (JsonNode)Tool(
-                    "init",
-                    "Write a minimal seiko.conf.",
-                    InitSchema()
-                )
-            );
+            tools.Add((JsonNode)Tool("init", "Write a minimal seiko.conf.", InitSchema()));
         }
 
         return new JsonObject { ["tools"] = tools };

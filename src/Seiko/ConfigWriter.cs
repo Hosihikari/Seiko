@@ -41,10 +41,7 @@ public static class ConfigWriter
     internal static void ValidateSources(string root, IReadOnlyList<SourceConfig> sources) =>
         _ = PrepareSources(root, sources);
 
-    private static List<string> PrepareSources(
-        string root,
-        IReadOnlyList<SourceConfig> sources
-    )
+    private static List<string> PrepareSources(string root, IReadOnlyList<SourceConfig> sources)
     {
         var lines = ReadLines(root);
         var original = string.Join("\n", lines);
@@ -329,11 +326,7 @@ public static class ConfigWriter
         return lines;
     }
 
-    private static void AddStringList(
-        List<string> parts,
-        string key,
-        IReadOnlyList<string>? values
-    )
+    private static void AddStringList(List<string> parts, string key, IReadOnlyList<string>? values)
     {
         if (values is { Count: > 0 })
         {

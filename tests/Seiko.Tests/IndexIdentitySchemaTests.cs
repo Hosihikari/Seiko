@@ -199,8 +199,7 @@ public sealed class IndexIdentitySchemaTests
         Assert.Equal(1, data["errors"]!.GetValue<int>());
         Assert.Contains(data["findings"]!.AsArray(), finding =>
             finding!["code"]!.GetValue<string>() == "sei-schema"
-            && finding["message"]!.GetValue<string>()
-                .Contains("unsupported sei schemaVersion 99")
+            && finding["message"]!.GetValue<string>().Contains("unsupported sei schemaVersion 99")
         );
     }
 
@@ -223,8 +222,7 @@ public sealed class IndexIdentitySchemaTests
         Assert.True(data["failed"]!.GetValue<bool>());
         Assert.Contains(data["findings"]!.AsArray(), finding =>
             finding!["code"]!.GetValue<string>() == "sei-schema"
-            && finding!["message"]!.GetValue<string>()
-                .Contains("schemaVersion")
+            && finding!["message"]!.GetValue<string>().Contains("schemaVersion")
         );
     }
 
@@ -232,9 +230,7 @@ public sealed class IndexIdentitySchemaTests
     public void IndexVerifier_DirectoryRejectsSeiFileWithoutSchemaVersion()
     {
         using var fixture = DemoFixture();
-        RemoveSchemaVersion(
-            Path.Combine(fixture.SourceDirectory, "sei", "demo.json")
-        );
+        RemoveSchemaVersion(Path.Combine(fixture.SourceDirectory, "sei", "demo.json"));
         fixture.RefreshCatalog();
 
         var result = IndexVerifier.Verify(fixture.SourceDirectory);
@@ -267,7 +263,8 @@ public sealed class IndexIdentitySchemaTests
         var data = JsonNode.Parse(stdout)!["data"]!.AsObject();
         Assert.Contains(data["findings"]!.AsArray(), finding =>
             finding!["code"]!.GetValue<string>() == "index-schema"
-            && finding!["message"]!.GetValue<string>()
+            && finding!["message"]!
+                .GetValue<string>()
                 .Contains("index has no integer schemaVersion")
         );
     }
@@ -284,8 +281,7 @@ public sealed class IndexIdentitySchemaTests
 
         using var server = new TestHttpServer(fixture.SourceDirectory);
         var config = Path.Combine(fixture.Root, "seiko.conf");
-        var localIndex = Path.Combine(fixture.SourceDirectory, "index.json")
-            .Replace('\\', '/');
+        var localIndex = Path.Combine(fixture.SourceDirectory, "index.json").Replace('\\', '/');
         File.WriteAllText(
             config,
             File.ReadAllText(config).Replace(localIndex, server.BaseUrl + "index.json")
@@ -342,9 +338,7 @@ public sealed class IndexIdentitySchemaTests
     public void Sync_LocalSourceRejectsSeiFileWithoutSchemaVersion()
     {
         using var fixture = DemoFixture();
-        RemoveSchemaVersion(
-            Path.Combine(fixture.SourceDirectory, "sei", "demo.json")
-        );
+        RemoveSchemaVersion(Path.Combine(fixture.SourceDirectory, "sei", "demo.json"));
         fixture.RefreshCatalog();
 
         var error = Assert.Throws<SeikoException>(() =>
@@ -369,14 +363,8 @@ public sealed class IndexIdentitySchemaTests
             }
         );
         using var server = new TestHttpServer(fixture.SourceDirectory);
-        fixture.WriteHttpConfig(
-            server.BaseUrl,
-            "win-x64",
-            new SpecFixture("demo", "[1.0.0]")
-        );
-        RemoveSchemaVersion(
-            Path.Combine(fixture.SourceDirectory, "sei", "demo.json")
-        );
+        fixture.WriteHttpConfig(server.BaseUrl, "win-x64", new SpecFixture("demo", "[1.0.0]"));
+        RemoveSchemaVersion(Path.Combine(fixture.SourceDirectory, "sei", "demo.json"));
         fixture.RefreshCatalog();
 
         var error = Assert.Throws<SeikoException>(() =>
@@ -403,10 +391,7 @@ public sealed class IndexIdentitySchemaTests
     {
         using var fixture = DemoFixture();
         var original = Path.Combine(fixture.SourceDirectory, "sei", "demo.json");
-        File.Copy(
-            original,
-            Path.Combine(fixture.SourceDirectory, "sei", "alias.json")
-        );
+        File.Copy(original, Path.Combine(fixture.SourceDirectory, "sei", "alias.json"));
         var bad = JsonNode.Parse(File.ReadAllText(original))!.AsObject();
         bad["name"] = "../bad";
         File.WriteAllText(
@@ -544,9 +529,7 @@ public sealed class IndexIdentitySchemaTests
                 storeRoot: fixture.StoreDirectory
             )
         );
-        Assert.Single(
-            client.Search(fixture.Root, "demo", storeRoot: fixture.StoreDirectory)
-        );
+        Assert.Single(client.Search(fixture.Root, "demo", storeRoot: fixture.StoreDirectory));
     }
 
     [Fact]
@@ -567,9 +550,7 @@ public sealed class IndexIdentitySchemaTests
             )
         );
         Assert.Contains(server.Requests, request => request.Path == "/sei/demo.json");
-        Assert.Single(
-            client.Search(fixture.Root, "demo", storeRoot: fixture.StoreDirectory)
-        );
+        Assert.Single(client.Search(fixture.Root, "demo", storeRoot: fixture.StoreDirectory));
     }
 
     [Fact]
@@ -598,11 +579,12 @@ public sealed class IndexIdentitySchemaTests
 
     private static void AssertCatalogOnlyContainsDemo(Fixture fixture)
     {
-        var node = JsonNode.Parse(
-            File.ReadAllText(Path.Combine(fixture.SourceDirectory, CatalogFile.FileName))
-        )!.AsObject();
+        var node = JsonNode
+            .Parse(File.ReadAllText(Path.Combine(fixture.SourceDirectory, CatalogFile.FileName)))!
+            .AsObject();
         Assert.Equal(SeiCatalog.CurrentSchemaVersion, node["schemaVersion"]!.GetValue<int>());
-        var names = node["sei"]!.AsArray()
+        var names = node["sei"]!
+            .AsArray()
             .Select(entry => entry!["name"]!.GetValue<string>())
             .ToList();
         Assert.Equal(["demo"], names);

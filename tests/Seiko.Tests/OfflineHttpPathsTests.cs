@@ -142,18 +142,10 @@ public sealed class OfflineHttpPathsTests
         var primary = server.BaseUrl + "missing/index.json";
         var mirror = server.BaseUrl + "mirror/index.json";
         var source = Fixture.SourceBlock("http", primary, mirrors: [mirror]);
-        fixture.WriteSourcesConfig(
-            [source],
-            "win-x64",
-            new SpecFixture("hello", "[1.0.0]")
-        );
+        fixture.WriteSourcesConfig([source], "win-x64", new SpecFixture("hello", "[1.0.0]"));
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
-        fixture.WriteSourcesConfig(
-            [source],
-            "win-x64",
-            new SpecFixture("hello", "[2.0.0]")
-        );
+        fixture.WriteSourcesConfig([source], "win-x64", new SpecFixture("hello", "[2.0.0]"));
         client.Sync(fixture.Root, fixture.StoreDirectory);
         var versionOneLock = LockFile.Read(
             Path.Combine(fixture.Root, ".seiko", "generations", "1", "lock.json")
@@ -165,12 +157,7 @@ public sealed class OfflineHttpPathsTests
         var requestsBefore = server.Requests.Count;
 
         var error = Assert.Throws<SeikoException>(() =>
-            client.Rollback(
-                fixture.Root,
-                fixture.StoreDirectory,
-                toGeneration: 1,
-                offline: true
-            )
+            client.Rollback(fixture.Root, fixture.StoreDirectory, toGeneration: 1, offline: true)
         );
 
         Assert.Equal("source", error.Code);
@@ -195,11 +182,8 @@ public sealed class OfflineHttpPathsTests
 
         Assert.Equal(1, result.Generation);
         Assert.Equal("v1", File.ReadAllText(Path.Combine(harness.Fixture.Root, "hello.txt")));
-        Assert.Contains(
-            harness.Requests.Skip(requestsBefore),
-            request =>
-                request.Method == "GET"
-                && request.Path.Contains("artifacts/", StringComparison.Ordinal)
+        Assert.Contains(harness.Requests.Skip(requestsBefore), request =>
+            request.Method == "GET" && request.Path.Contains("artifacts/", StringComparison.Ordinal)
         );
     }
 
@@ -227,7 +211,11 @@ public sealed class OfflineHttpPathsTests
         var envelope = JsonNode.Parse(stdout)!.AsObject();
         var error = envelope["error"]!.AsObject();
         Assert.Equal("source", error["code"]!.GetValue<string>());
-        Assert.Contains("offline", error["message"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(
+            "offline",
+            error["message"]!.GetValue<string>(),
+            StringComparison.OrdinalIgnoreCase
+        );
         Assert.Contains("missing cached artifacts", error["message"]!.GetValue<string>());
         Assert.True(string.IsNullOrEmpty(stderr));
         Assert.Equal(requestsBefore, harness.RequestCount);
@@ -258,14 +246,10 @@ public sealed class OfflineHttpPathsTests
         ]);
 
         Assert.True(exitCode == 0, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
-        Assert.True(
-            string.IsNullOrEmpty(stderr),
-            $"stderr:\n{stderr}\nstdout:\n{stdout}"
-        );
+        Assert.True(string.IsNullOrEmpty(stderr), $"stderr:\n{stderr}\nstdout:\n{stdout}");
         var data = JsonNode.Parse(stdout)!["data"]!.AsObject();
-        Assert.Contains(
-            data["missingStore"]!.AsArray(),
-            value => value!.GetValue<string>() == "hello.txt"
+        Assert.Contains(data["missingStore"]!.AsArray(), value =>
+            value!.GetValue<string>() == "hello.txt"
         );
         Assert.Equal(requestsBefore, harness.RequestCount);
         Assert.Equal(treeBefore, TreeSignature(harness.Fixture.Root));
@@ -396,9 +380,8 @@ public sealed class OfflineHttpPathsTests
 
         Assert.False(result["isError"]!.GetValue<bool>(), ToolText(result));
         var data = JsonNode.Parse(ToolText(result))!.AsObject();
-        Assert.Contains(
-            data["missingStore"]!.AsArray(),
-            value => value!.GetValue<string>() == "hello.txt"
+        Assert.Contains(data["missingStore"]!.AsArray(), value =>
+            value!.GetValue<string>() == "hello.txt"
         );
         Assert.Equal(requestsBefore, harness.RequestCount);
         Assert.Equal(treeBefore, TreeSignature(harness.Fixture.Root));
@@ -476,13 +459,12 @@ public sealed class OfflineHttpPathsTests
         var data = JsonNode.Parse(stdout)!["data"]!.AsObject();
         Assert.Equal(0, data["checkedArtifacts"]!.GetValue<int>());
         Assert.True(data["errors"]!.GetValue<int>() > 0);
-        Assert.Contains(
-            data["findings"]!.AsArray(),
-            finding =>
-                finding!["severity"]!.GetValue<string>() == "error"
-                && finding["code"]!.GetValue<string>() == "artifact-offline"
-                && finding["message"]!.GetValue<string>()
-                    .Contains("offline", StringComparison.OrdinalIgnoreCase)
+        Assert.Contains(data["findings"]!.AsArray(), finding =>
+            finding!["severity"]!.GetValue<string>() == "error"
+            && finding["code"]!.GetValue<string>() == "artifact-offline"
+            && finding["message"]!
+                .GetValue<string>()
+                .Contains("offline", StringComparison.OrdinalIgnoreCase)
         );
         Assert.Equal(requestsBefore, server.Requests.Count);
     }
@@ -520,11 +502,9 @@ public sealed class OfflineHttpPathsTests
         var data = JsonNode.Parse(ToolText(result))!.AsObject();
         Assert.Equal(0, data["checkedArtifacts"]!.GetValue<int>());
         Assert.True(data["failed"]!.GetValue<bool>());
-        Assert.Contains(
-            data["findings"]!.AsArray(),
-            finding =>
-                finding!["severity"]!.GetValue<string>() == "error"
-                && finding["code"]!.GetValue<string>() == "artifact-offline"
+        Assert.Contains(data["findings"]!.AsArray(), finding =>
+            finding!["severity"]!.GetValue<string>() == "error"
+            && finding["code"]!.GetValue<string>() == "artifact-offline"
         );
         Assert.Equal(requestsBefore, server.Requests.Count);
     }
@@ -556,18 +536,12 @@ public sealed class OfflineHttpPathsTests
         ]);
 
         Assert.True(exitCode == 0, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
-        Assert.True(
-            string.IsNullOrEmpty(stderr),
-            $"stderr:\n{stderr}\nstdout:\n{stdout}"
-        );
+        Assert.True(string.IsNullOrEmpty(stderr), $"stderr:\n{stderr}\nstdout:\n{stdout}");
         var data = JsonNode.Parse(stdout)!["data"]!.AsObject();
         Assert.Equal(1, data["checkedArtifacts"]!.GetValue<int>());
         Assert.Equal(0, data["errors"]!.GetValue<int>());
-        Assert.Contains(
-            server.Requests.Skip(requestsBefore),
-            request =>
-                request.Method == "GET"
-                && request.Path.Contains("artifacts/", StringComparison.Ordinal)
+        Assert.Contains(server.Requests.Skip(requestsBefore), request =>
+            request.Method == "GET" && request.Path.Contains("artifacts/", StringComparison.Ordinal)
         );
     }
 
@@ -597,10 +571,7 @@ public sealed class OfflineHttpPathsTests
         ]);
 
         Assert.True(exitCode == 0, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
-        Assert.True(
-            string.IsNullOrEmpty(stderr),
-            $"stderr:\n{stderr}\nstdout:\n{stdout}"
-        );
+        Assert.True(string.IsNullOrEmpty(stderr), $"stderr:\n{stderr}\nstdout:\n{stdout}");
         var data = JsonNode.Parse(stdout)!["data"]!.AsObject();
         Assert.Equal(1, data["checkedArtifacts"]!.GetValue<int>());
         Assert.Equal(0, data["errors"]!.GetValue<int>());
@@ -651,17 +622,10 @@ public sealed class OfflineHttpPathsTests
         fixture.WriteConfig("win-x64");
         using var server = PointArtifactAtLoopback(fixture);
         var packagePath = Path.Combine(fixture.Root, "sei-index.json");
-        File.Copy(
-            Path.Combine(fixture.SourceDirectory, "sei", "hello.json"),
-            packagePath
-        );
+        File.Copy(Path.Combine(fixture.SourceDirectory, "sei", "hello.json"), packagePath);
         var requestsBefore = server.Requests.Count;
 
-        var result = IndexVerifier.VerifyPath(
-            packagePath,
-            checkArtifacts: true,
-            offline: true
-        );
+        var result = IndexVerifier.VerifyPath(packagePath, checkArtifacts: true, offline: true);
 
         var finding = Assert.Single(result.Findings);
         Assert.Equal("error", finding.Severity);
@@ -760,11 +724,8 @@ public sealed class OfflineHttpPathsTests
 
         Assert.Empty(result.Findings);
         Assert.Equal(1, result.CheckedArtifacts);
-        Assert.Contains(
-            server.Requests.Skip(requestsBefore),
-            request =>
-                request.Method == "GET"
-                && request.Path.Contains("artifacts/", StringComparison.Ordinal)
+        Assert.Contains(server.Requests.Skip(requestsBefore), request =>
+            request.Method == "GET" && request.Path.Contains("artifacts/", StringComparison.Ordinal)
         );
     }
 
@@ -792,10 +753,7 @@ public sealed class OfflineHttpPathsTests
         var mirror = Path.Combine(sourceDirectory, "mirror");
         Directory.CreateDirectory(Path.Combine(mirror, "sei"));
         Directory.CreateDirectory(Path.Combine(mirror, "artifacts"));
-        File.Copy(
-            Path.Combine(sourceDirectory, "index.json"),
-            Path.Combine(mirror, "index.json")
-        );
+        File.Copy(Path.Combine(sourceDirectory, "index.json"), Path.Combine(mirror, "index.json"));
         File.Copy(
             Path.Combine(sourceDirectory, "catalog.json"),
             Path.Combine(mirror, "catalog.json")
@@ -807,9 +765,7 @@ public sealed class OfflineHttpPathsTests
             File.Copy(file, Path.Combine(mirror, "sei", Path.GetFileName(file)));
         }
 
-        foreach (
-            var file in Directory.EnumerateFiles(Path.Combine(sourceDirectory, "artifacts"))
-        )
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(sourceDirectory, "artifacts")))
         {
             File.Copy(file, Path.Combine(mirror, "artifacts", Path.GetFileName(file)));
         }

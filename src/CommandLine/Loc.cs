@@ -397,10 +397,7 @@ internal static partial class Loc
             [
                 "أعد البناء بإصدار جديد أو شغّل `sk remove` ثم أضف الملف من جديد",
             ],
-            ["hint.origin-reserved"] =
-            [
-                "غيّر اسم المصدر؛ `origin` محجوز لملفات .sei المحلية",
-            ],
+            ["hint.origin-reserved"] = ["غيّر اسم المصدر؛ `origin` محجوز لملفات .sei المحلية"],
             ["hint.source-path"] = ["مرّر ملف الفهرس أو المجلد الذي يحتويه"],
             ["hint.resolve"] = ["وسّع نطاق الإصدارات أو أضف مصدرًا"],
             ["cache.artifacts"] = ["العناصر: {0}"],

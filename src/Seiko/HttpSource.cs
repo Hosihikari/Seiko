@@ -267,14 +267,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
             return null;
         }
 
-        if (
-            IndexDocument.TryParseSei(
-                bytes,
-                out var stored,
-                out var problem,
-                out var failure
-            )
-        )
+        if (IndexDocument.TryParseSei(bytes, out var stored, out var problem, out var failure))
         {
             return stored;
         }
@@ -978,10 +971,7 @@ public sealed class HttpSource : ISeiSource, IDisposable
     {
         if (_offline)
         {
-            var (location, cached) = SourceUrls.FindFirstCachedLocation(
-                _metadataRoot,
-                locations
-            );
+            var (location, cached) = SourceUrls.FindFirstCachedLocation(_metadataRoot, locations);
             return new SelectedLocation(location, cached ?? ReadOfflineFallbackRoot(location));
         }
 

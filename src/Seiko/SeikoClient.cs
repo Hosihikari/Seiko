@@ -2248,9 +2248,10 @@ public sealed class SeikoClient
         // An omitted array option arrives as an empty collection. Normalize it
         // before validation so local sources treat it like an omitted mirrors
         // list instead of rejecting a declared-but-empty list.
-        var mirrorList = mirrors is null || mirrors.Count == 0
-            ? null
-            : mirrors.Select(mirror => mirror.Trim()).ToList();
+        var mirrorList =
+            mirrors is null || mirrors.Count == 0
+                ? null
+                : mirrors.Select(mirror => mirror.Trim()).ToList();
         var added = new SourceConfig
         {
             Id = id,
@@ -2289,11 +2290,7 @@ public sealed class SeikoClient
         return config.Sources;
     }
 
-    public IReadOnlyList<SourceConfig> SourceRemove(
-        string root,
-        string id,
-        bool dryRun = false
-    )
+    public IReadOnlyList<SourceConfig> SourceRemove(string root, string id, bool dryRun = false)
     {
         root = Path.GetFullPath(root);
         using var rootLock = dryRun
@@ -2687,11 +2684,7 @@ public sealed class SeikoClient
         }
     }
 
-    public CacheCleanResult CacheClean(
-        string root,
-        string? storeRoot = null,
-        bool dryRun = false
-    )
+    public CacheCleanResult CacheClean(string root, string? storeRoot = null, bool dryRun = false)
     {
         root = RootRegistry.Resolve(root);
         var storePath = Path.GetFullPath(storeRoot ?? DefaultStorePath());
@@ -2705,10 +2698,7 @@ public sealed class SeikoClient
         // leaves no lock files behind, matching the other dry-run paths.
         using var registryLock = dryRun
             ? null
-            : ProcessLock.Acquire(
-                Path.Combine(storePath, "roots.lock"),
-                "store root registry"
-            );
+            : ProcessLock.Acquire(Path.Combine(storePath, "roots.lock"), "store root registry");
         var roots = RootRegistry
             .Read(storePath)
             .Append(root)
@@ -2788,9 +2778,7 @@ public sealed class SeikoClient
                 ProcessLock? artifactLock = null;
                 if (dryRun)
                 {
-                    if (
-                        !ProcessLock.IsFree(Path.Combine(storePath, ".locks", name + ".lock"))
-                    )
+                    if (!ProcessLock.IsFree(Path.Combine(storePath, ".locks", name + ".lock")))
                     {
                         continue;
                     }
@@ -4236,12 +4224,8 @@ public sealed class SeikoClient
                 group => group.Select(spec => spec.Version).ToList(),
                 StringComparer.Ordinal
             );
-        var relations = new List<(
-            LockedSei Owner,
-            SeiDependency Edge,
-            string Relation,
-            bool Exclusion
-        )>();
+        var relations =
+            new List<(LockedSei Owner, SeiDependency Edge, string Relation, bool Exclusion)>();
         foreach (var owner in lockFile.Sei)
         {
             foreach (var (edge, relation, exclusion) in LockedRelations(owner))
@@ -4499,9 +4483,11 @@ public sealed class SeikoClient
     // relation kind that constrains a target is listed here so outdated's
     // ranges and blockers stay aligned with resolution and replay (ADR-0027,
     // ADR-0045).
-    private static IEnumerable<(SeiDependency Edge, string Relation, bool Exclusion)> LockedRelations(
-        LockedSei owner
-    )
+    private static IEnumerable<(
+        SeiDependency Edge,
+        string Relation,
+        bool Exclusion
+    )> LockedRelations(LockedSei owner)
     {
         foreach (var edge in owner.Dependencies.Concat(owner.Artifact.Dependencies))
         {

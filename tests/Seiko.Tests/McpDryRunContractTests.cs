@@ -30,10 +30,7 @@ public sealed class McpDryRunContractTests
 
         foreach (var name in mutationTools)
         {
-            var tool = Assert.Single(
-                tools,
-                item => item!["name"]!.GetValue<string>() == name
-            )!;
+            var tool = Assert.Single(tools, item => item!["name"]!.GetValue<string>() == name)!;
             var properties = tool["inputSchema"]!["properties"]!.AsObject();
             Assert.True(
                 properties.TryGetPropertyValue("dryRun", out var dryRun),
@@ -220,10 +217,7 @@ public sealed class McpDryRunContractTests
         var data = JsonNode.Parse(ToolText(result))!.AsArray();
         var remaining = Assert.Single(data)!;
         Assert.Equal("first", remaining["id"]!.GetValue<string>());
-        Assert.Equal(
-            2,
-            ConfigLoader.Load(fixture.Root, requireSources: false).Sources.Count
-        );
+        Assert.Equal(2, ConfigLoader.Load(fixture.Root, requireSources: false).Sources.Count);
         Assert.Equal(before, TreeSignature(fixture.Root));
     }
 
@@ -316,11 +310,7 @@ public sealed class McpDryRunContractTests
         var orphanDirectory = Path.Combine(fixture.StoreDirectory, orphanDigest);
         Directory.CreateDirectory(orphanDirectory);
         File.WriteAllText(Path.Combine(orphanDirectory, "junk.bin"), "0123456789");
-        var orphanMeta = Path.Combine(
-            fixture.StoreDirectory,
-            ".meta",
-            orphanDigest + ".json"
-        );
+        var orphanMeta = Path.Combine(fixture.StoreDirectory, ".meta", orphanDigest + ".json");
         Directory.CreateDirectory(Path.GetDirectoryName(orphanMeta)!);
         File.WriteAllText(orphanMeta, "{}");
 
@@ -329,10 +319,7 @@ public sealed class McpDryRunContractTests
         var snapshotName = "orphan-" + new string('b', 64) + ".sei";
         var orphanSnapshot = Path.Combine(origin, snapshotName);
         File.WriteAllText(orphanSnapshot, "orphan-bytes");
-        var tempSnapshot = Path.Combine(
-            origin,
-            snapshotName + ".tmp-" + new string('c', 32)
-        );
+        var tempSnapshot = Path.Combine(origin, snapshotName + ".tmp-" + new string('c', 32));
         File.WriteAllText(tempSnapshot, "temp-bytes");
 
         var stagingDigest = new string('d', 64);
@@ -499,11 +486,7 @@ public sealed class McpDryRunContractTests
                 ["id"] = "extra",
                 ["index"] = "https://example.invalid/index.json",
             },
-            "source_remove" => new JsonObject
-            {
-                ["root"] = fixture.Root,
-                ["id"] = "second",
-            },
+            "source_remove" => new JsonObject { ["root"] = fixture.Root, ["id"] = "second" },
             "config_set" => new JsonObject
             {
                 ["root"] = fixture.Root,

@@ -135,8 +135,10 @@ internal static class Urls
     public static string RedactAddress(string value)
     {
         if (
-            (value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            (
+                value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            )
             && Uri.TryCreate(value, UriKind.Absolute, out var uri)
             && !string.IsNullOrEmpty(uri.Host)
         )

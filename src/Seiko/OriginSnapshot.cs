@@ -54,11 +54,7 @@ internal static class OriginSnapshot
         }
 
         var markerStart = guidStart - TempSuffix.Length;
-        if (
-            !fileName
-                .AsSpan(markerStart, TempSuffix.Length)
-                .SequenceEqual(TempSuffix.AsSpan())
-        )
+        if (!fileName.AsSpan(markerStart, TempSuffix.Length).SequenceEqual(TempSuffix.AsSpan()))
         {
             return false;
         }
@@ -102,12 +98,7 @@ internal static class OriginSnapshot
     {
         try
         {
-            using var _ = new FileStream(
-                tempPath,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.None
-            );
+            using var _ = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.None);
             return false;
         }
         catch (IOException)

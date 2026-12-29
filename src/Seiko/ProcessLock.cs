@@ -132,12 +132,7 @@ public sealed class ProcessLock : IDisposable
 
         try
         {
-            using var _ = new FileStream(
-                path,
-                FileMode.Open,
-                FileAccess.ReadWrite,
-                FileShare.None
-            );
+            using var _ = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

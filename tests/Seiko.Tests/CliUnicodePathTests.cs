@@ -89,13 +89,11 @@ public sealed class CliUnicodePathTests
         Assert.True(exitCode == 1, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
         var data = JsonNode.Parse(stdout)!["data"]!.AsObject();
         Assert.Equal(1, data["errors"]!.GetValue<int>());
-        Assert.Contains(
-            data["findings"]!.AsArray(),
-            finding =>
-                finding!["code"]!.GetValue<string>() == "artifact-path"
-                && finding["message"]!
-                    .GetValue<string>()
-                    .Contains("Unicode normalization", StringComparison.Ordinal)
+        Assert.Contains(data["findings"]!.AsArray(), finding =>
+            finding!["code"]!.GetValue<string>() == "artifact-path"
+            && finding["message"]!
+                .GetValue<string>()
+                .Contains("Unicode normalization", StringComparison.Ordinal)
         );
     }
 
@@ -137,15 +135,9 @@ public sealed class CliUnicodePathTests
         ]);
 
         Assert.True(exitCode == 0, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
-        Assert.Equal(
-            "nfc",
-            File.ReadAllText(Path.Combine(fixture.Root, "caf\u00e9.txt"))
-        );
+        Assert.Equal("nfc", File.ReadAllText(Path.Combine(fixture.Root, "caf\u00e9.txt")));
         Assert.Equal("plain", File.ReadAllText(Path.Combine(fixture.Root, "cafe.txt")));
-        Assert.Equal(
-            "ligature",
-            File.ReadAllText(Path.Combine(fixture.Root, "\ufb01.txt"))
-        );
+        Assert.Equal("ligature", File.ReadAllText(Path.Combine(fixture.Root, "\ufb01.txt")));
         Assert.Equal("ascii", File.ReadAllText(Path.Combine(fixture.Root, "fi.txt")));
     }
 
@@ -161,11 +153,7 @@ public sealed class CliUnicodePathTests
                 [
                     new ArtifactFixture
                     {
-                        Files =
-                        {
-                            ["caf\u00e9.txt"] = "nfc",
-                            ["cafe\u0301.txt"] = "nfd",
-                        },
+                        Files = { ["caf\u00e9.txt"] = "nfc", ["cafe\u0301.txt"] = "nfd" },
                     },
                 ],
             }

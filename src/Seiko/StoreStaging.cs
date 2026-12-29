@@ -83,8 +83,6 @@ internal static class StoreStaging
         }
 
         return Directory.Exists(directory)
-            && ProcessLock.IsFree(
-                Path.Combine(storePath, ".locks", artifact + ".lock")
-            );
+            && ProcessLock.IsFree(Path.Combine(storePath, ".locks", artifact + ".lock"));
     }
 }
