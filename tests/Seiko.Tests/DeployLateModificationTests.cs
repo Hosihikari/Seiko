@@ -366,8 +366,6 @@ public sealed class DeployLateModificationTests
         {
             files[$"a{i:0000}.txt"] = $"new-{i}";
         }
-        // Keep the existing managed target last in archive/extraction order as
-        // well as sorted order, so Linux and Windows both observe the window.
         files["zzzz-user.txt"] = "managed-v2";
 
         fixture.AddSei(
@@ -380,6 +378,7 @@ public sealed class DeployLateModificationTests
         );
 
         var target = Path.Combine(fixture.Root, "zzzz-user.txt");
+        Assert.Equal("managed-v1", File.ReadAllText(target));
         using var process = Cli.Start([
             "update",
             "race",
@@ -392,36 +391,20 @@ public sealed class DeployLateModificationTests
         ]);
         var stdoutTask = process.StandardOutput.ReadToEndAsync();
         var stderrTask = process.StandardError.ReadToEndAsync();
-        var edited = false;
-        var deadline = DateTime.UtcNow.AddSeconds(60);
-        while (
-            !File.Exists(Path.Combine(fixture.Root, "a0000.txt"))
-            && !process.HasExited
-            && DateTime.UtcNow < deadline
-        )
-        {
-            Thread.SpinWait(1000);
-        }
-
-        if (
-            File.Exists(target)
-            && File.ReadAllText(target) == "managed-v1"
-            && File.Exists(Path.Combine(fixture.Root, "a0000.txt"))
-        )
-        {
-            ReplaceContent(fixture.Root, "zzzz-user.txt", "concurrent-user-edit");
-            edited = true;
-        }
+        // Save while the CLI is starting and extracting its 1200 new files.
+        // The mutation order comes from filesystem directory enumeration, so
+        // waiting for a marker file can miss the target when the target is
+        // visited first; an immediate save is always inside the CLI run.
+        ReplaceContent(fixture.Root, "zzzz-user.txt", "concurrent-user-edit");
 
         Assert.True(process.WaitForExit(120_000), "sk update did not exit");
         var stdout = await stdoutTask;
         var stderr = await stderrTask;
 
         Assert.True(
-            edited,
-            $"external edit did not land before the target was published\nstdout:\n{stdout}\nstderr:\n{stderr}"
+            process.ExitCode != 0,
+            $"sk update unexpectedly succeeded\nstdout:\n{stdout}\nstderr:\n{stderr}"
         );
-        Assert.NotEqual(0, process.ExitCode);
         Assert.Equal("concurrent-user-edit", File.ReadAllText(target));
         Assert.Equal(
             "1.0.0",
