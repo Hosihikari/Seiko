@@ -45,7 +45,7 @@ public static class InitTemplate
 # Seiko install root
 schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
 
-# The official index; remove it or add sources to use other sei.
+# Default source; remove or replace it to use a self-hosted or other index.
 sources = [
   { id = "{{OfficialSourceId}}", index = "{{OfficialIndex}}" }
 ]
