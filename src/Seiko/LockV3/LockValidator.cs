@@ -150,7 +150,7 @@ public static class LockValidator
                     throw Invalid($"{package.Name}: origin artifact requires originPath");
                 }
 
-                OriginPaths.EnsureStored(
+                LockText.EnsureStoredOriginPath(
                     artifact.OriginPath,
                     $"{package.Name} originPath"
                 );

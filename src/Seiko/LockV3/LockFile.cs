@@ -367,7 +367,7 @@ public static class LockFile
                 throw Invalid(label, $"{packageName}: artifact originPath must not be empty");
             }
 
-            OriginPaths.EnsureStored(originPath, $"{packageName} originPath");
+            LockText.EnsureStoredOriginPath(originPath, $"{packageName} originPath");
         }
 
         if (isOrigin && originPath is null)

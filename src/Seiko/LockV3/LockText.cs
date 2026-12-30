@@ -127,6 +127,23 @@ internal static class LockText
         return normalized;
     }
 
+    // The lock writer and reader must agree on stored origin paths across
+    // hosts: `/x` is absolute on Unix, `C:\x` on Windows, and `\\host` is
+    // UNC everywhere. Path.IsPathRooted alone depends on the current OS.
+    public static void EnsureStoredOriginPath(string path, string what)
+    {
+        var rooted =
+            path.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith('/')
+            || path.StartsWith('\\')
+            || (path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':')
+            || Path.IsPathRooted(path);
+        if (rooted)
+        {
+            throw Invalid($"{what} '{path}' must be relative to the install root");
+        }
+    }
+
     public static string VersionKey(string? version)
     {
         if (string.IsNullOrWhiteSpace(version))

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using V3 = Seiko.LockV3;
 using Xunit;
@@ -833,8 +834,21 @@ public sealed class LockV3Tests
         var parsed = V3.LockFile.Parse(V3.LockFile.Serialize(value));
         var artifact = Assert.Single(Assert.Single(parsed.Sei).Artifacts);
         Assert.Equal("./demo.sei", artifact.OriginPath);
+    }
 
-        var invalid = new V3.SeikoLock
+    [Theory]
+    [InlineData("/demo.sei")]
+    [InlineData("\\demo.sei")]
+    [InlineData("C:/demo.sei")]
+    [InlineData("C:\\demo.sei")]
+    [InlineData("C:demo.sei")]
+    [InlineData("\\\\server\\share\\demo.sei")]
+    [InlineData("//server/share/demo.sei")]
+    [InlineData("file:///demo.sei")]
+    [InlineData("FILE:demo.sei")]
+    public void OriginArtifactsRejectHostDependentAbsolutePathsOnEveryPlatform(string originPath)
+    {
+        var value = new V3.SeikoLock
         {
             Direct = ["demo"],
             Sei =
@@ -842,12 +856,33 @@ public sealed class LockV3Tests
                 Package(
                     "demo",
                     source: "origin",
-                    artifacts: [Artifact(originPath: "C:/demo.sei")]
+                    artifacts: [Artifact(originPath: originPath)]
                 ),
             ],
         };
-        var error = Assert.Throws<SeikoException>(() => V3.LockValidator.Validate(invalid));
+        var error = Assert.Throws<SeikoException>(() => V3.LockValidator.Validate(value));
+        Assert.Equal("lock", error.Code);
         Assert.Contains("originPath", error.Message);
+
+        var json = $$"""
+            {
+              "schemaVersion": 3,
+              "direct": ["demo"],
+              "sei": [
+                {
+                  "name": "demo",
+                  "version": "1.0.0",
+                  "source": "origin",
+                  "artifacts": [
+                    { "originPath": {{JsonSerializer.Serialize(originPath)}}, "sha256": "{{ShaA}}" }
+                  ]
+                }
+              ]
+            }
+            """;
+        var parsed = Assert.Throws<SeikoException>(() => V3.LockFile.Parse(json));
+        Assert.Equal("lock", parsed.Code);
+        Assert.Contains("originPath", parsed.Message);
     }
 
     [Fact]
