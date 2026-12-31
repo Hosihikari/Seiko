@@ -245,6 +245,34 @@ internal static class LockDiff
             null => "uncovered",
         };
 
+    // Complete artifact identity shared by substantive comparison and the
+    // structured preview: digest, original RID condition, selected dependency
+    // group and local origin path. The origin path is part of the identity
+    // because frozen replay and snapshot binding read that declared file.
+    internal readonly record struct ArtifactIdentity(
+        string Sha256,
+        string Rid,
+        int? Group,
+        string OriginPath
+    )
+    {
+        public static ArtifactIdentity Of(V3.LockSlicePackage package) =>
+            new(
+                package.Artifact.Sha256,
+                LockComposer.NormalizedArtifactRid(package.Artifact.Rid) ?? "",
+                package.Artifact.Group,
+                package.Artifact.OriginPath ?? ""
+            );
+
+        public bool ShaRidOrGroupDiffers(ArtifactIdentity other) =>
+            !string.Equals(Sha256, other.Sha256, StringComparison.Ordinal)
+            || !string.Equals(Rid, other.Rid, StringComparison.Ordinal)
+            || Group != other.Group;
+
+        public bool OriginPathDiffers(ArtifactIdentity other) =>
+            !string.Equals(OriginPath, other.OriginPath, StringComparison.Ordinal);
+    }
+
     private static string SliceKey(V3.SeikoLock lockFile, ResolutionTarget target)
     {
         var slice = lockFile.Slice(target);
@@ -252,6 +280,7 @@ internal static class LockDiff
         var direct = DirectSet(lockFile);
         foreach (var package in slice.Packages)
         {
+            var artifact = ArtifactIdentity.Of(package);
             builder
                 .Append('\n')
                 .Append(package.Name)
@@ -290,15 +319,13 @@ internal static class LockDiff
                     )
                 )
                 .Append('\u001f')
-                .Append(
-                    LockComposer.NormalizedArtifactRid(package.Artifact.Rid) ?? ""
-                )
+                .Append(artifact.Rid)
                 .Append('\u001f')
-                .Append(package.Artifact.Sha256)
+                .Append(artifact.Sha256)
                 .Append('\u001f')
-                .Append(package.Artifact.Group?.ToString() ?? "")
+                .Append(artifact.Group?.ToString() ?? "")
                 .Append('\u001f')
-                .Append(package.Artifact.OriginPath ?? "")
+                .Append(artifact.OriginPath)
                 .Append('\u001f')
                 .Append(
                     LockComposer.RelationsKey(
@@ -374,17 +401,7 @@ internal static class LockDiff
             }
             else if (
                 !string.Equals(oldPackage.Source, newPackage.Source, StringComparison.Ordinal)
-                || !string.Equals(
-                    oldPackage.Artifact.Sha256,
-                    newPackage.Artifact.Sha256,
-                    StringComparison.Ordinal
-                )
-                || !string.Equals(
-                    LockComposer.NormalizedArtifactRid(oldPackage.Artifact.Rid) ?? "",
-                    LockComposer.NormalizedArtifactRid(newPackage.Artifact.Rid) ?? "",
-                    StringComparison.Ordinal
-                )
-                || oldPackage.Artifact.Group != newPackage.Artifact.Group
+                || ArtifactIdentity.Of(oldPackage) != ArtifactIdentity.Of(newPackage)
             )
             {
                 details.Add($"{name} differs");

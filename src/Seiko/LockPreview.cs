@@ -218,20 +218,16 @@ internal static class LockPreview
                 reasons.Add("source differs");
             }
 
-            if (!string.Equals(
-                    oldPackage.Artifact.Sha256,
-                    newPackage.Artifact.Sha256,
-                    StringComparison.OrdinalIgnoreCase
-                )
-                || !string.Equals(
-                    V3.LockComposer.NormalizedArtifactRid(oldPackage.Artifact.Rid) ?? "",
-                    V3.LockComposer.NormalizedArtifactRid(newPackage.Artifact.Rid) ?? "",
-                    StringComparison.Ordinal
-                )
-                || oldPackage.Artifact.Group != newPackage.Artifact.Group
-            )
+            var oldArtifact = LockDiff.ArtifactIdentity.Of(oldPackage);
+            var newArtifact = LockDiff.ArtifactIdentity.Of(newPackage);
+            if (oldArtifact.ShaRidOrGroupDiffers(newArtifact))
             {
                 reasons.Add("artifact differs");
+            }
+
+            if (oldArtifact.OriginPathDiffers(newArtifact))
+            {
+                reasons.Add("origin path differs");
             }
 
             if (!RelationsEqual(oldPackage, newPackage))

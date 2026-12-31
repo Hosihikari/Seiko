@@ -860,6 +860,47 @@ public sealed class OriginTests
     }
 
     [Fact]
+    public void LockDryRun_ReportsCopiedOriginAtANewPathAndCheckRejects()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var oldPath = fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "same");
+        WriteOriginConfig(fixture, "demo", oldPath, "selectors = [ { rid = \"*\" } ]");
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["win-x64"]);
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var oldLock = V3.LockFile.Read(lockPath)!;
+        Assert.Equal(oldPath, oldLock.Slice("win-x64").Find("demo")!.Artifact.OriginPath);
+
+        var newPath = "dist/moved/demo.sei";
+        Directory.CreateDirectory(Path.Combine(fixture.Root, "dist", "moved"));
+        File.Copy(Path.Combine(fixture.Root, oldPath), Path.Combine(fixture.Root, newPath));
+        WriteOriginConfig(fixture, "demo", newPath, "selectors = [ { rid = \"*\" } ]");
+        var oldBytes = File.ReadAllBytes(lockPath);
+
+        var preview = client.Lock(fixture.Root, fixture.StoreDirectory, dryRun: true);
+
+        Assert.True(preview.Changed);
+        Assert.False(preview.Written);
+        var update = Assert.Single(
+            preview.LockChanges,
+            change => change.Action == "update" && change.Name == "demo"
+        );
+        Assert.Equal("win-x64", update.Platform);
+        Assert.Equal("1.0.0", update.From);
+        Assert.Equal("1.0.0", update.To);
+        Assert.Equal("origin path differs", update.Message);
+        Assert.DoesNotContain(preview.LockChanges, change => change.Action == "representation");
+        Assert.Equal(oldBytes, File.ReadAllBytes(lockPath));
+        Assert.NotEmpty(LockDiff.SubstantiveChanges(oldLock, preview.Lock));
+
+        var check = Assert.Throws<SeikoException>(() =>
+            client.Lock(fixture.Root, fixture.StoreDirectory, check: true)
+        );
+        Assert.Equal("lock", check.Code);
+    }
+
+    [Fact]
     public void OfflineProbe_AllowsDuplicateOriginVersionNodesWithDifferentRelations()
     {
         using var fixture = new Fixture();

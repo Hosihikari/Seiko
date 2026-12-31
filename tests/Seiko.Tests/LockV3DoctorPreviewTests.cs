@@ -1066,4 +1066,58 @@ public sealed class LockV3DoctorPreviewTests
         );
         Assert.DoesNotContain(changes, change => change.Action is "update" or "remove");
     }
+
+    private static V3.SeikoLock OriginPathLock(string originPath, string bVersion = "1.0.0") =>
+        LockV3Fixture.Parse(
+            new V3.SeikoLock
+            {
+                Direct = ["demo", "b"],
+                Sei =
+                [
+                    LockV3Fixture.Package(
+                        "demo",
+                        source: OriginPaths.SourceId,
+                        artifacts: [LockV3Fixture.Artifact(originPath: originPath)]
+                    ),
+                    LockV3Fixture.Package("b", bVersion),
+                ],
+            }
+        );
+
+    [Fact]
+    public void DiffLock_OriginPathChange_ReportsPackageUpdateInsteadOfRepresentation()
+    {
+        var oldLock = OriginPathLock("dist/old/demo.sei");
+        var newLock = OriginPathLock("dist/new/demo.sei");
+
+        var changes = LockPreview.DiffLock(oldLock, newLock);
+
+        var update = Assert.Single(changes);
+        Assert.Equal("update", update.Action);
+        Assert.Equal("demo", update.Name);
+        Assert.Equal("1.0.0", update.From);
+        Assert.Equal("1.0.0", update.To);
+        Assert.Equal(PlatformViews.OtherLabel, update.Platform);
+        Assert.Equal("origin path differs", update.Message);
+        var described = Assert.Single(LockDiff.SubstantiveChanges(oldLock, newLock));
+        Assert.Contains("demo differs", described, StringComparison.Ordinal);
+        Assert.DoesNotContain("demo relations differ", described, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DiffLock_OriginPathChange_IsStillReportedAlongsideOtherUpdates()
+    {
+        var oldLock = OriginPathLock("dist/old/demo.sei", "1.0.0");
+        var newLock = OriginPathLock("dist/new/demo.sei", "2.0.0");
+
+        var changes = LockPreview.DiffLock(oldLock, newLock);
+
+        Assert.Equal(2, changes.Count);
+        var demo = Assert.Single(changes, change => change.Name == "demo");
+        Assert.Equal("update", demo.Action);
+        Assert.Equal("origin path differs", demo.Message);
+        var b = Assert.Single(changes, change => change.Name == "b");
+        Assert.Equal("update", b.Action);
+        Assert.DoesNotContain(changes, change => change.Action == "representation");
+    }
 }
