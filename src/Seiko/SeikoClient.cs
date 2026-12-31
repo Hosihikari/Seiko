@@ -1620,19 +1620,29 @@ public sealed partial class SeikoClient
                     allowPrerelease,
                     latestInstallable,
                     allowCritical,
+                    defaultRangeTargets.Count > 0,
                     out var prePass
                 );
 
                 foreach (var target in defaultRangeTargets)
                 {
-                    var selected = resolved.FirstOrDefault(sei =>
-                        string.Equals(sei.Name, target.Name, StringComparison.Ordinal)
-                    )
-                        ?? throw new SeikoException(
-                            $"no resolved version for {target.Name}",
-                            "resolve"
-                        );
-                    target.Version = DefaultAddRange(selected.ParsedVersion);
+                    var selectedVersions =
+                        prePass is not null
+                            ? prePass.VersionsFor(target.Name)
+                            : resolved
+                                .Where(sei =>
+                                    string.Equals(
+                                        sei.Name,
+                                        target.Name,
+                                        StringComparison.Ordinal
+                                    )
+                                )
+                                .Select(sei => (Platform: rid, Version: sei.ParsedVersion))
+                                .ToList();
+                    target.Version = DefaultAddRangeAcrossTargets(
+                        target.Name,
+                        selectedVersions
+                    );
                 }
 
                 if (existingLock is not null && removedNames.Count > 0)
@@ -1903,6 +1913,53 @@ public sealed partial class SeikoClient
             : $"[{lower},{version.Major + 1}.0.0)";
     }
 
+    // A new bare declaration's default range is shared by every target
+    // platform. Each platform independently picks its latest installable
+    // version (lock-format-v3 §10.4), so the range must contain all of those
+    // selections under the one default family ADR-0004 allows: next major for
+    // stable versions, next minor for 0.x. A fork across families cannot be
+    // expressed by one default range and fails explicitly instead of letting
+    // RID ordering choose one platform's version.
+    private static string DefaultAddRangeAcrossTargets(
+        string name,
+        IReadOnlyList<(string Platform, NuGetVersion Version)> selected
+    )
+    {
+        if (selected.Count == 0)
+        {
+            throw new SeikoException($"no resolved version for {name}", "resolve");
+        }
+
+        var lowest = selected[0].Version;
+        foreach (var item in selected)
+        {
+            if (!SameDefaultRangeFamily(lowest, item.Version))
+            {
+                var listed = string.Join(
+                    ", ",
+                    selected.Select(selection =>
+                        $"{selection.Version.ToNormalizedString()} on {selection.Platform}"
+                    )
+                );
+                throw new SeikoException(
+                    $"{name}: target platforms selected incompatible versions ({listed}); "
+                        + $"no single default range covers them; declare {name} with an explicit range",
+                    "resolve"
+                );
+            }
+
+            if (item.Version.CompareTo(lowest) < 0)
+            {
+                lowest = item.Version;
+            }
+        }
+
+        return DefaultAddRange(lowest);
+    }
+
+    private static bool SameDefaultRangeFamily(NuGetVersion left, NuGetVersion right) =>
+        left.Major == right.Major && (left.Major != 0 || left.Minor == right.Minor);
+
     // Declaration identity cannot switch between an index source and a local
     // origin entry under a frozen replay: the current declaration must name
     // the same source kind the lock recorded (ADR-0044, lock-format-v3 §8.4).
@@ -1981,7 +2038,10 @@ public sealed partial class SeikoClient
     // target or closed coverage can exclude it; solving the target scope
     // directly keeps uncovered origin files out of the pre-pass and picks
     // default ranges from versions the covered platforms can install
-    // (lock-format-v3 §2.3, §11.4). The full-platform solve that follows still
+    // (lock-format-v3 §2.3, §11.4). A new bare declaration also needs the
+    // target scope even when the configured platform is covered, because its
+    // shared default range must hold every target platform's selection
+    // (lock-format-v3 §10.4). The full-platform solve that follows still
     // decides the real outcome, so only an unsolvable current platform falls
     // back after the single-platform attempt.
     private static IReadOnlyList<ResolvedSei> ResolveDependencyPrePass(
@@ -1994,11 +2054,15 @@ public sealed partial class SeikoClient
         bool allowPrerelease,
         bool latestInstallable,
         bool allowCritical,
+        bool defaultRange,
         out PrePassResolution? prePass
     )
     {
         prePass = null;
-        if (existingLock is not null && !ProjectionTargetsPlatform(existingLock, rid))
+        if (
+            defaultRange
+            || (existingLock is not null && !ProjectionTargetsPlatform(existingLock, rid))
+        )
         {
             prePass = ResolvePrePassAcrossPlatforms(
                 sources,
@@ -2100,7 +2164,28 @@ public sealed partial class SeikoClient
         V3.SeikoLock? Existing,
         V3.MultiPlatformResolution Full,
         IReadOnlyList<ResolvedSei> Flattened
-    );
+    )
+    {
+        // Every supported target platform's selected version for one package.
+        // A shared default range has to hold all of them, so the RID ordering
+        // of the resolution platforms must not decide the declaration alone.
+        public IReadOnlyList<(string Platform, NuGetVersion Version)> VersionsFor(string name) =>
+            Full
+                .Platforms.Where(platform => platform.Supported)
+                .SelectMany(platform =>
+                    platform
+                        .Resolved.Where(sei =>
+                            string.Equals(sei.Name, name, StringComparison.Ordinal)
+                        )
+                        .Select(sei => (
+                            Platform: platform.Target.IsOther
+                                ? "Other"
+                                : platform.Target.Rid ?? "Other",
+                            Version: sei.ParsedVersion
+                        ))
+                )
+                .ToList();
+    }
 
     private static void RequireOnline(bool offline, bool dryRun, string command) =>
         RequireOnline(offline, dryRun, command, null);
@@ -2315,6 +2400,7 @@ public sealed partial class SeikoClient
                     allowPrerelease,
                     latestInstallable,
                     allowCritical,
+                    defaultRange: false,
                     out var prePass
                 );
 
