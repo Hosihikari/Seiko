@@ -687,7 +687,7 @@ public sealed class OriginTests
     }
 
     [Fact]
-    public void Frozen_UsesTheLockedPathWithSeveralSelectors()
+    public void Frozen_RejectsALockedPathWhoseSelectorDoesNotMatchCurrentRid()
     {
         using var fixture = new Fixture();
         fixture.WriteConfig("win-x64");
@@ -700,7 +700,7 @@ public sealed class OriginTests
             "selectors = [ { rid = \"win-x64\" }, { rid = \"linux-x64\" } ]"
         );
 
-        // Pin the linux file by hand, the way a moved declaration would look.
+        // Pin the linux file by hand; its selector only authorizes linux-x64.
         new SeikoClient().Add(
             fixture.Root,
             fixture.Rel("dist/hello-win.sei"),
@@ -718,9 +718,95 @@ public sealed class OriginTests
         );
         File.WriteAllText(lockPath, node.ToJsonString());
 
-        client.Sync(fixture.Root, fixture.StoreDirectory, mode: SyncMode.Frozen);
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Sync(fixture.Root, fixture.StoreDirectory, mode: SyncMode.Frozen)
+        );
 
-        Assert.Equal("linux", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains("no selector matching rid 'win-x64'", error.Message);
+        Assert.Equal("win", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+    }
+
+    [Fact]
+    public void Frozen_RejectsALockedOriginPathNoLongerDeclared()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var one = fixture.WriteOrigin(
+            "hello",
+            "1.0.0",
+            "hello.txt",
+            "one",
+            fileName: "hello-a.sei"
+        );
+        new SeikoClient().Add(fixture.Root, fixture.Rel(one), storeRoot: fixture.StoreDirectory);
+        fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "two", fileName: "hello-b.sei");
+        WriteOriginConfig(fixture, "hello", "dist/hello-b.sei", "selectors = [ { rid = \"*\" } ]");
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory, mode: SyncMode.Frozen)
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains("locked origin path 'dist/hello-a.sei' is not declared", error.Message);
+    }
+
+    [Fact]
+    public void Frozen_RejectsSwitchingAnIndexedPackageToAnOriginDeclaration()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "indexed" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "origin");
+        WriteOriginConfig(fixture, "hello", "dist/hello.sei", "selectors = [ { rid = \"*\" } ]");
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Sync(fixture.Root, fixture.StoreDirectory, mode: SyncMode.Frozen)
+        );
+
+        Assert.Equal("lock", error.Code);
+        Assert.Contains("now declares it as origin", error.Message);
+    }
+
+    [Fact]
+    public void Frozen_RejectsSwitchingAnOriginPackageToAnIndexDeclaration()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "indexed" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64");
+        var client = new SeikoClient();
+        var path = fixture.WriteOrigin(
+            "hello",
+            "1.0.0",
+            "hello.txt",
+            "origin",
+            fileName: "hello-a.sei"
+        );
+        client.Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Sync(fixture.Root, fixture.StoreDirectory, mode: SyncMode.Frozen)
+        );
+
+        Assert.Equal("lock", error.Code);
+        Assert.Contains("no longer has an origin entry", error.Message);
     }
 
     [Fact]
@@ -4488,8 +4574,9 @@ public sealed class OriginTests
     {
         using var fixture = new Fixture();
         fixture.WriteConfig("win-x64");
-        // The lock pins p1; the declaration now says p2. Only the lock's own
-        // snapshot still exists, so a frozen run must follow the lock.
+        // The lock pins p1; the declaration adds p2 but still allows p1. Only
+        // the lock's own snapshot still exists, so a frozen run must follow
+        // the lock's path.
         var one = fixture.WriteOrigin(
             "hello",
             "1.0.0",
@@ -4500,7 +4587,12 @@ public sealed class OriginTests
         var client = new SeikoClient();
         client.Add(fixture.Root, fixture.Rel(one), storeRoot: fixture.StoreDirectory);
         fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "two", fileName: "hello-b.sei");
-        WriteOriginConfig(fixture, "hello", "dist/hello-b.sei", "selectors = [ { rid = \"*\" } ]");
+        WriteOriginConfig(
+            fixture,
+            "hello",
+            "\"dist/hello-a.sei\", \"dist/hello-b.sei\"",
+            "selectors = [ { rid = \"win-x64\" }, { rid = \"linux-x64\" } ]"
+        );
         // Only the lock's own snapshot survives: the original file is gone
         // and the newer file was never snapshotted under the lock's digest.
         File.Delete(Path.Combine(fixture.Root, one));

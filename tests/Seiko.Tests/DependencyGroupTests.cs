@@ -1986,7 +1986,7 @@ public sealed class DependencyGroupTests
     }
 
     [Fact]
-    public void Frozen_RejectsASwappedGroupWhenTheLockedPathNoLongerMatchesASelector()
+    public void Frozen_RejectsALockedPathWhenOnlyAMovedPathIsDeclared()
     {
         using var fixture = new Fixture();
         AddPackage(fixture, "a");
@@ -2009,10 +2009,9 @@ public sealed class DependencyGroupTests
         var movedPath = "dist/moved.sei";
         var indexPath = Path.Combine(fixture.SourceDirectory, "index.json").Replace('\\', '/');
 
-        // The lock records originPath with its gated selector. The edited
-        // config names only movedPath, gated on nothing, so replay has no
-        // selector that can match the locked path and falls back to the bare
-        // declaration.
+        // The lock records the original originPath. The edited config names
+        // only movedPath, so the locked path is no longer authorized even
+        // though the bytes were copied there.
         void WriteConfig(string path, string selector) =>
             File.WriteAllText(
                 Path.Combine(fixture.Root, "seiko.conf"),
@@ -2030,18 +2029,9 @@ public sealed class DependencyGroupTests
         WriteConfig(originPath, Gated);
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         Assert.Equal(
             0,
             client.ReadLock(fixture.Root)!.Sei.Single(sei => sei.Name == "app").Artifact.Group
-        );
-
-        // Hand-swap the group: the lock keeps A's merge, so a share rebuilt
-        // without the selector fails to match the file's groups.
-        File.WriteAllText(
-            lockPath,
-            File.ReadAllText(lockPath)
-                .Replace("\"group\": 0", "\"group\": 1", StringComparison.Ordinal)
         );
 
         File.Copy(
@@ -2055,7 +2045,8 @@ public sealed class DependencyGroupTests
             client.Sync(fixture.Root, fixture.StoreDirectory, mode: SyncMode.Frozen)
         );
 
-        Assert.Contains("changed", error.Message);
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains("is not declared", error.Message);
     }
 
     [Fact]

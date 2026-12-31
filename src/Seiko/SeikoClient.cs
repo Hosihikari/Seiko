@@ -357,6 +357,7 @@ public sealed partial class SeikoClient
             }
 
             var replayLock = LockV3Replay.SliceLock(existingV3!, rid);
+            EnsureFrozenOriginIdentity(replayLock, config);
             BindLockedOrigins(sources, replayLock);
             resolved = LockReplay.Resolve(sources, replayLock, specs);
             lockFileV3 = existingV3!;
@@ -1831,6 +1832,35 @@ public sealed partial class SeikoClient
         return version.Major == 0
             ? $"[{lower},0.{version.Minor + 1}.0)"
             : $"[{lower},{version.Major + 1}.0.0)";
+    }
+
+    // Declaration identity cannot switch between an index source and a local
+    // origin entry under a frozen replay: the current declaration must name
+    // the same source kind the lock recorded (ADR-0044, lock-format-v3 §8.4).
+    private static void EnsureFrozenOriginIdentity(SeikoLock replayLock, SeikoConfig config)
+    {
+        var declaredOrigin = config
+            .Origin.Select(origin => origin.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var locked in replayLock.Sei)
+        {
+            var lockedOrigin = string.Equals(
+                locked.Source,
+                OriginPaths.SourceId,
+                StringComparison.Ordinal
+            );
+            if (lockedOrigin == declaredOrigin.Contains(locked.Name))
+            {
+                continue;
+            }
+
+            throw new SeikoException(
+                lockedOrigin
+                    ? $"--frozen: {locked.Name} is locked from origin but the declaration no longer has an origin entry"
+                    : $"--frozen: {locked.Name} is locked from source '{locked.Source}' but the declaration now declares it as origin",
+                "lock"
+            );
+        }
     }
 
     // A replay must read the locked bytes, not whatever the file holds now, so
