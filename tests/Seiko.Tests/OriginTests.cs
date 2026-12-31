@@ -7755,6 +7755,64 @@ public sealed class OriginTests
         Assert.All(caches, cache => Assert.Equal(2, cache.ManifestReads));
     }
 
+    [Fact]
+    public void OfflineAddNoSync_AutoCoverage_RealFailureOwnsTheErrorCode()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "linux",
+            rid: "linux-x64",
+            fileName: "demo-linux.sei"
+        );
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "win",
+            rid: "win-x64",
+            fileName: "demo-win.sei"
+        );
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-linux.sei\", \"dist/demo-win.sei\"",
+            "selectors = [ { rid = \"linux-x64\" }, { rid = \"win-x64\" } ]"
+        );
+        File.Delete(Path.Combine(fixture.Root, "dist", "demo-win.sei"));
+        var fresh = fixture.WriteOrigin(
+            "fresh",
+            "1.0.0",
+            "fresh.txt",
+            "fresh",
+            rid: "win-x64",
+            fileName: "fresh.sei"
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Add(
+                fixture.Root,
+                fixture.Rel(fresh),
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: true
+            )
+        );
+
+        // Linux is normally unsolvable because fresh has no linux artifact;
+        // the missing Windows origin is a real checksum failure and must own
+        // the machine-readable classification and inner exception.
+        Assert.Equal("checksum", error.Code);
+        Assert.Contains("origin file is gone", error.Message);
+        Assert.False(error.IsUnsolvable);
+        var inner = Assert.IsType<SeikoException>(error.InnerException);
+        Assert.Equal("checksum", inner.Code);
+    }
+
     // Two http sources in order; each fixture serves its own directory.
     private static void WriteTwoSourceConfig(
         Fixture fixture,

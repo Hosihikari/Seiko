@@ -164,12 +164,15 @@ internal static class OfflineMetadata
                         : ""
                 )
                 + ")",
-            failure.Code ?? "source"
+            failure.Code ?? "source",
+            failure
         )
         {
-            // The hint belongs to the failure and still applies.
+            // The hint belongs to the failure and still applies, and the
+            // failure stays reachable as the cause of the combined error.
             Hint = failure.Hint,
             HintKey = failure.HintKey,
+            IsUnsolvable = failure.IsUnsolvable,
         };
 
     private static SeikoException MissingError(IEnumerable<string> missing, bool incomplete) =>
