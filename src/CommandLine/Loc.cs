@@ -17,6 +17,7 @@ internal static partial class Loc
     {
         ["en"] = new(StringComparer.Ordinal)
         {
+            ["hint.offline-lock-local"] = ["run the command once online, or configure only local sources and origin files"],
             ["hint"] = ["hint: {0}"],
             ["no-problems"] = ["no problems found"],
             ["unknown"] = ["{0}  unknown: not found in any source"],
@@ -102,6 +103,7 @@ internal static partial class Loc
         },
         ["zh-Hans"] = new(StringComparer.Ordinal)
         {
+            ["hint.offline-lock-local"] = ["先联网运行一次，或只配置本地来源和 origin 文件"],
             ["hint"] = ["提示：{0}"],
             ["no-problems"] = ["未发现问题"],
             ["unknown"] = ["{0}  未知：任何源中都没有"],
@@ -157,6 +159,7 @@ internal static partial class Loc
         },
         ["fr"] = new(StringComparer.Ordinal)
         {
+            ["hint.offline-lock-local"] = ["lancez la commande une fois en ligne, ou configurez uniquement des sources locales et des fichiers origin"],
             ["hint"] = ["conseil : {0}"],
             ["no-problems"] = ["aucun problème détecté"],
             ["unknown"] = ["{0}  inconnu : absent de toutes les sources"],
@@ -236,6 +239,7 @@ internal static partial class Loc
         },
         ["ru"] = new(StringComparer.Ordinal)
         {
+            ["hint.offline-lock-local"] = ["запустите команду один раз онлайн или настройте только локальные источники и файлы origin"],
             ["hint"] = ["подсказка: {0}"],
             ["no-problems"] = ["проблем не найдено"],
             ["unknown"] = ["{0}  неизвестно: нет ни в одном источнике"],
@@ -309,6 +313,7 @@ internal static partial class Loc
         },
         ["es"] = new(StringComparer.Ordinal)
         {
+            ["hint.offline-lock-local"] = ["ejecute el comando una vez en línea o configure solo fuentes locales y archivos origin"],
             ["hint"] = ["sugerencia: {0}"],
             ["no-problems"] = ["no se encontraron problemas"],
             ["unknown"] = ["{0}  desconocido: no está en ninguna fuente"],
@@ -385,6 +390,7 @@ internal static partial class Loc
         },
         ["ar"] = new(StringComparer.Ordinal)
         {
+            ["hint.offline-lock-local"] = ["شغّل الأمر مرة واحدة عبر الإنترنت، أو اضبط مصادر محلية وملفات origin فقط"],
             ["hint"] = ["تلميح: {0}"],
             ["no-problems"] = ["لم يتم العثور على مشاكل"],
             ["unknown"] = ["{0}  غير معروف: غير موجود في أي مصدر"],

@@ -138,6 +138,14 @@ public sealed class R2ProbeTests
             }
         );
         fixture.WriteHttpConfig(server.BaseUrl, "osx-arm64", new SpecFixture("aaa", "[1.0.0]"));
+        fixture.AddSei(
+            "unneeded",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["u.txt"] = "u" } }],
+            }
+        );
         // A winning non-retaining relation whose target is not locked.
         fixture.AddSei(
             "bbb",

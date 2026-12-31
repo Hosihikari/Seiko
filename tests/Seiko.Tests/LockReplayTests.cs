@@ -113,7 +113,10 @@ public sealed class LockReplayTests
             var lockFile = Lock("a", new string('a', 64));
             lockFile.Sei[0].Dependencies = [null!];
             var path = Path.Combine(directory, "seiko.lock.json");
-            LockFile.Write(path, lockFile);
+            File.WriteAllBytes(
+                path,
+                JsonSerializer.SerializeToUtf8Bytes(lockFile, SeikoJsonContext.Default.SeikoLock)
+            );
 
             var error = Assert.Throws<SeikoException>(() => LockFile.Read(path));
 

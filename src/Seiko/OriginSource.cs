@@ -248,11 +248,11 @@ internal sealed class OriginSource : ISeiSource
                 ? groups[groupIndex]
                 : null;
 
-        // Subtracting the selected group from the lock's merged scope only
-        // recovers the artifact-level share when the index is the one that
-        // was locked. A changed index would otherwise rebuild a share that
-        // happens to match the lock's own merged lists, so the recovered
-        // share is checked against the file's declaration (ADR-0045).
+        // Subtracting the selected group from the lock's merged scope recovers
+        // the artifact-level share used to rebuild the entry. The guard below
+        // checks the merged result against the lock's recorded lists; the
+        // canonical lock deduplicates relations, so both sides compare as
+        // sets of (name, normalized range).
         var recovered = new ArtifactManifest
         {
             Dependencies = Without(locked.Artifact.Dependencies, selected?.Dependencies),
@@ -261,10 +261,11 @@ internal sealed class OriginSource : ISeiSource
             Conflicts = Without(locked.Artifact.Conflicts, selected?.Conflicts),
         };
         // The locked selector's own prerequisites are part of the recorded
-        // artifact-level share, so they are the comparison base on top of the
-        // file's declaration. A path may carry more than one selector, and the
-        // lock names only the path, so each candidate is tried; the one that
-        // leaves exactly the declaration is the selector that was locked.
+        // artifact-level share, so they are part of the merge base on top of
+        // the file's declaration. A path may carry more than one selector, and
+        // the lock names only the path, so each candidate is tried; the one
+        // whose declared scope merges to the lock's lists is the selector that
+        // was locked.
         var candidates = spec
             .Paths.Select((candidate, index) => (Path: candidate, Index: index))
             .Where(item => string.Equals(item.Path, locked.Path, StringComparison.Ordinal))
@@ -284,15 +285,27 @@ internal sealed class OriginSource : ISeiSource
         var matched = false;
         foreach (var candidate in candidates)
         {
-            var expectedPrerequisites = Merge(
+            var declaredPrerequisites = Merge(
                 artifact.Prerequisites,
                 candidate?.Prerequisites ?? []
             );
             if (
-                SameRelations(recovered.Dependencies, artifact.Dependencies)
-                && SameRelations(recovered.Prerequisites, expectedPrerequisites)
-                && SameRelations(recovered.OptionalPeers, artifact.OptionalPeers)
-                && SameRelations(recovered.Conflicts, artifact.Conflicts)
+                SameRelations(
+                    DependencyGroups.Merge(artifact.Dependencies, selected?.Dependencies),
+                    locked.Artifact.Dependencies
+                )
+                && SameRelations(
+                    DependencyGroups.Merge(declaredPrerequisites, selected?.Prerequisites),
+                    locked.Artifact.Prerequisites
+                )
+                && SameRelations(
+                    DependencyGroups.Merge(artifact.OptionalPeers, selected?.OptionalPeers),
+                    locked.Artifact.OptionalPeers
+                )
+                && SameRelations(
+                    DependencyGroups.Merge(artifact.Conflicts, selected?.Conflicts),
+                    locked.Artifact.Conflicts
+                )
             )
             {
                 selector = candidate;
@@ -330,9 +343,14 @@ internal sealed class OriginSource : ISeiSource
                         {
                             Rid = locked.Artifact.Rid,
                             Prerequisites = recovered.Prerequisites,
-                            Dependencies = recovered.Dependencies,
-                            OptionalPeers = recovered.OptionalPeers,
-                            Conflicts = recovered.Conflicts,
+                            // The canonical lock deduplicates relations, so
+                            // the intrinsic share cannot keep a duplicate that
+                            // also appears in the selected group. The file's
+                            // declaration is the intrinsic share; replay merges
+                            // the group back and compares as a set.
+                            Dependencies = artifact.Dependencies,
+                            OptionalPeers = artifact.OptionalPeers,
+                            Conflicts = artifact.Conflicts,
                             Layout = artifact.Layout,
                             Modes = artifact.Modes,
                             Preserve = artifact.Preserve,
@@ -485,14 +503,22 @@ internal sealed class OriginSource : ISeiSource
         IReadOnlyList<SeiDependency>? right
     )
     {
-        var a = (left ?? [])
-            .OrderBy(item => item.Name, StringComparer.Ordinal)
-            .ThenBy(item => VersionIdentity.RangeKey(item.Version), StringComparer.Ordinal)
-            .ToList();
-        var b = (right ?? [])
-            .OrderBy(item => item.Name, StringComparer.Ordinal)
-            .ThenBy(item => VersionIdentity.RangeKey(item.Version), StringComparer.Ordinal)
-            .ToList();
+        // The canonical lock stores each (name, range) once; repeated equal
+        // entries in a manifest merge to the same relation.
+        static List<SeiDependency> Distinct(IEnumerable<SeiDependency>? relations) =>
+            (relations ?? [])
+                .GroupBy(
+                    item => (item.Name, RangeKey: VersionIdentity.RangeKey(item.Version))
+                )
+                .Select(group => group.First())
+                .OrderBy(item => item.Name, StringComparer.Ordinal)
+                .ThenBy(
+                    item => VersionIdentity.RangeKey(item.Version),
+                    StringComparer.Ordinal
+                )
+                .ToList();
+        var a = Distinct(left);
+        var b = Distinct(right);
         return a.Count == b.Count
             && a.Zip(b)
                 .All(pair =>

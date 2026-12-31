@@ -54,7 +54,8 @@ public static class Deployer
         bool force = false,
         IReadOnlyDictionary<string, string>? adoptedSnapshots = null,
         bool resetPreserved = false,
-        IReadOnlyDictionary<string, DeployedFile>? targetFiles = null
+        IReadOnlyDictionary<string, DeployedFile>? targetFiles = null,
+        Seiko.LockV3.SeikoLock? lockV3 = null
     ) =>
         DeployCore(
             root,
@@ -69,7 +70,8 @@ public static class Deployer
             force,
             adoptedSnapshots,
             resetPreserved,
-            targetFiles
+            targetFiles,
+            lockV3
         );
 
     internal static DeployResult DeployInTransaction(
@@ -84,7 +86,8 @@ public static class Deployer
         bool adopt = false,
         bool force = false,
         IReadOnlyDictionary<string, string>? adoptedSnapshots = null,
-        bool resetPreserved = false
+        bool resetPreserved = false,
+        Seiko.LockV3.SeikoLock? lockV3 = null
     ) =>
         DeployCore(
             root,
@@ -99,7 +102,8 @@ public static class Deployer
             force,
             adoptedSnapshots,
             resetPreserved,
-            targetFiles: null
+            targetFiles: null,
+            lockV3
         );
 
     private static DeployResult DeployCore(
@@ -115,7 +119,8 @@ public static class Deployer
         bool force,
         IReadOnlyDictionary<string, string>? adoptedSnapshots,
         bool resetPreserved,
-        IReadOnlyDictionary<string, DeployedFile>? targetFiles
+        IReadOnlyDictionary<string, DeployedFile>? targetFiles,
+        Seiko.LockV3.SeikoLock? lockV3
     )
     {
         root = Path.GetFullPath(root);
@@ -840,12 +845,21 @@ public static class Deployer
                 lockFile,
                 configSnapshot,
                 adoptedSources,
-                staging
+                staging,
+                lockV3
             );
             WriteInstalledManifests(installedPaths, sei);
             if (writeLock)
             {
-                LockFile.Write(Path.Combine(root, "seiko.lock.json"), lockFile);
+                var lockPath = Path.Combine(root, "seiko.lock.json");
+                if (lockV3 is not null)
+                {
+                    Seiko.LockV3.LockFile.Write(lockPath, lockV3);
+                }
+                else
+                {
+                    LockFile.Write(lockPath, lockFile);
+                }
             }
 
             transaction.Commit();
@@ -1405,7 +1419,8 @@ public static class Deployer
         SeikoLock lockFile,
         byte[] config,
         IReadOnlyDictionary<string, string>? adoptedFiles = null,
-        string? staging = null
+        string? staging = null,
+        Seiko.LockV3.SeikoLock? lockV3 = null
     )
     {
         var directory = Path.Combine(stateDirectory, "generations", state.Generation.ToString());
@@ -1421,7 +1436,15 @@ public static class Deployer
             Path.Combine(directory, "state.json"),
             JsonSerializer.Serialize(state, SeikoJsonContext.Default.LocalState)
         );
-        LockFile.Write(Path.Combine(directory, "lock.json"), lockFile);
+        if (lockV3 is not null)
+        {
+            Seiko.LockV3.LockFile.Write(Path.Combine(directory, "lock.json"), lockV3);
+        }
+        else
+        {
+            LockFile.Write(Path.Combine(directory, "lock.json"), lockFile);
+        }
+
         WriteAtomic(Path.Combine(directory, "seiko.conf"), config);
 
         // Adopted files are the only deployed bytes the store cannot supply,

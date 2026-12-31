@@ -11,6 +11,15 @@ internal static partial class Loc
     {
         ["en"] = new(StringComparer.Ordinal)
         {
+            ["cmd.lock"] = ["Resolve and maintain seiko.lock.json without deploying."],
+            ["opt.rid"] = ["Concrete target RID (repeatable)."],
+            ["opt.universal"] = ["Remove an explicit target restriction and resolve all platforms."],
+            ["opt.regenerate"] = ["Ignore the existing lock and coverage restriction and regenerate."],
+            ["opt.check"] = ["Verify that the lock matches a fresh full solve without writing."],
+            ["opt.no-sync"] = ["Update declarations and the lock without deploying or downloading artifacts."],
+            ["lock-up-to-date"] = ["lock is up to date"],
+            ["lock-unchanged"] = ["lock is unchanged"],
+            ["lock-done"] = ["seiko.lock.json updated"],
             ["help.examples"] = ["Examples"],
             ["help.docs"] = ["Docs"],
             ["cmd.root"] = ["sk - Seiko package-based environment manager (sk is short for Seiko)"],
@@ -175,6 +184,15 @@ internal static partial class Loc
         },
         ["zh-Hans"] = new(StringComparer.Ordinal)
         {
+            ["cmd.lock"] = ["求解并维护 seiko.lock.json，不部署。"],
+            ["opt.rid"] = ["具体目标 RID（可重复）。"],
+            ["opt.universal"] = ["解除显式目标限制并求解全部平台。"],
+            ["opt.regenerate"] = ["忽略原锁及覆盖限制并重新生成。"],
+            ["opt.check"] = ["验证锁与完整重新求解结果一致，不写入。"],
+            ["opt.no-sync"] = ["只更新声明与锁，不部署、不下载构件。"],
+            ["lock-up-to-date"] = ["锁已是最新"],
+            ["lock-unchanged"] = ["锁未变化"],
+            ["lock-done"] = ["已更新 seiko.lock.json"],
             ["help.examples"] = ["示例"],
             ["help.docs"] = ["文档"],
             ["cmd.root"] = ["sk - Seiko 基于包的环境管理器（sk 是 Seiko 的缩写）"],
@@ -292,6 +310,15 @@ internal static partial class Loc
         },
         ["fr"] = new(StringComparer.Ordinal)
         {
+            ["cmd.lock"] = ["Résoudre et maintenir seiko.lock.json sans déployer."],
+            ["opt.rid"] = ["RID cible concret (répétable)."],
+            ["opt.universal"] = ["Supprimer la restriction de cible explicite et résoudre toutes les plateformes."],
+            ["opt.regenerate"] = ["Ignorer le verrou existant et la restriction de couverture, puis régénérer."],
+            ["opt.check"] = ["Vérifier que le verrou correspond à une nouvelle résolution complète sans écrire."],
+            ["opt.no-sync"] = ["Mettre à jour les déclarations et le verrou sans déployer ni télécharger d’artefacts."],
+            ["lock-up-to-date"] = ["le verrou est à jour"],
+            ["lock-unchanged"] = ["le verrou est inchangé"],
+            ["lock-done"] = ["seiko.lock.json mis à jour"],
             ["help.examples"] = ["Exemples"],
             ["help.docs"] = ["Documentation"],
             ["cmd.root"] =
@@ -507,6 +534,15 @@ internal static partial class Loc
         },
         ["ru"] = new(StringComparer.Ordinal)
         {
+            ["cmd.lock"] = ["Разрешить и поддерживать seiko.lock.json без развёртывания."],
+            ["opt.rid"] = ["Конкретный целевой RID (можно повторять)."],
+            ["opt.universal"] = ["Снять явное ограничение цели и разрешить все платформы."],
+            ["opt.regenerate"] = ["Игнорировать существующий lock и ограничение покрытия и пересоздать."],
+            ["opt.check"] = ["Проверить, что lock совпадает с полным новым разрешением, без записи."],
+            ["opt.no-sync"] = ["Обновить объявления и lock без развёртывания и загрузки артефактов."],
+            ["lock-up-to-date"] = ["lock актуален"],
+            ["lock-unchanged"] = ["lock не изменился"],
+            ["lock-done"] = ["seiko.lock.json обновлён"],
             ["help.examples"] = ["Примеры"],
             ["help.docs"] = ["Документация"],
             ["cmd.root"] = ["sk - универсальный менеджер пакетов Seiko (sk — сокращение от Seiko)"],
@@ -708,6 +744,15 @@ internal static partial class Loc
         },
         ["es"] = new(StringComparer.Ordinal)
         {
+            ["cmd.lock"] = ["Resolver y mantener seiko.lock.json sin desplegar."],
+            ["opt.rid"] = ["RID objetivo concreto (repetible)."],
+            ["opt.universal"] = ["Quitar la restricción explícita de objetivo y resolver todas las plataformas."],
+            ["opt.regenerate"] = ["Ignorar el bloqueo existente y la restricción de cobertura y regenerar."],
+            ["opt.check"] = ["Verificar que el bloqueo coincide con una nueva resolución completa sin escribir."],
+            ["opt.no-sync"] = ["Actualizar declaraciones y bloqueo sin desplegar ni descargar artefactos."],
+            ["lock-up-to-date"] = ["el bloqueo está al día"],
+            ["lock-unchanged"] = ["el bloqueo no ha cambiado"],
+            ["lock-done"] = ["seiko.lock.json actualizado"],
             ["help.examples"] = ["Ejemplos"],
             ["help.docs"] = ["Documentación"],
             ["cmd.root"] =
@@ -924,6 +969,15 @@ internal static partial class Loc
         },
         ["ar"] = new(StringComparer.Ordinal)
         {
+            ["cmd.lock"] = ["حل seiko.lock.json وصيانته دون نشر."],
+            ["opt.rid"] = ["معرّف RID هدف محدد (قابل للتكرار)."],
+            ["opt.universal"] = ["إزالة قيد الهدف الصريح وحل جميع المنصات."],
+            ["opt.regenerate"] = ["تجاهل القفل الحالي وقيد التغطية وإعادة التوليد."],
+            ["opt.check"] = ["التحقق من مطابقة القفل لحل كامل جديد دون كتابة."],
+            ["opt.no-sync"] = ["تحديث التصريحات والقفل دون نشر أو تنزيل القطع."],
+            ["lock-up-to-date"] = ["القفل محدّث"],
+            ["lock-unchanged"] = ["لم يتغير القفل"],
+            ["lock-done"] = ["تم تحديث seiko.lock.json"],
             ["help.examples"] = ["أمثلة"],
             ["help.docs"] = ["التوثيق"],
             ["cmd.root"] = ["sk - مدير حزم Seiko العام (sk اختصار لـ Seiko)"],

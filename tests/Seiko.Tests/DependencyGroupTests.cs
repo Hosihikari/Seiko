@@ -803,18 +803,13 @@ public sealed class DependencyGroupTests
         // Which group is selected is the selection itself, so "keep" would
         // hide the switch.
         var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
-        var lockFile = JsonSerializer.Deserialize(
-            File.ReadAllBytes(lockPath),
-            SeikoJsonContext.Default.SeikoLock
-        )!;
+        var lockFile = LockFile.Read(lockPath)!;
         var app = lockFile.Sei.Single(sei => sei.Name == "app");
         app.Artifact.Group = 1;
         app.Artifact.Dependencies = [];
         app.Artifact.Prerequisites = [];
-        File.WriteAllBytes(
-            lockPath,
-            JsonSerializer.SerializeToUtf8Bytes(lockFile, SeikoJsonContext.Default.SeikoLock)
-        );
+        lockFile.Sei.RemoveAll(sei => sei.Name == "ax");
+        LockFile.Write(lockPath, lockFile);
 
         var preview = client.Sync(fixture.Root, fixture.StoreDirectory, dryRun: true);
 

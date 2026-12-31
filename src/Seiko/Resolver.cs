@@ -1326,9 +1326,10 @@ public sealed class Resolver
             || constraints.Any(constraint => RangeAllowsPrerelease(constraint.Range));
         var candidates = new List<(SeiVersionEntry Entry, NuGetVersion Version)>();
         var seenVersions = new HashSet<NuGetVersion>();
-        if (_validatedIndexes.Add(index))
+        if (!_validatedIndexes.Contains(index))
         {
             SourceValidation.EnsureIndex(index, source.Id, "resolve");
+            _validatedIndexes.Add(index);
         }
 
         foreach (var entry in index.Versions)

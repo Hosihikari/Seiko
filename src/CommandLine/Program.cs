@@ -128,6 +128,71 @@ sync.SetAction(parseResult =>
 );
 sync.Aliases.Add("install");
 
+var lockCommand = new Command(
+    "lock",
+    Describe(
+        "cmd.lock",
+        "https://hoshi.srcz.one/seiko/commands/",
+        "sk lock",
+        "sk lock --check",
+        "sk lock --dry-run"
+    )
+);
+var lockRoot = RootOption();
+var lockStore = StoreOption();
+var lockPre = new Option<bool>("--pre") { Description = Loc.Get("opt.pre") };
+var lockJobs = JobsOption();
+var lockProxy = ProxyOption();
+var lockAllowCritical = new Option<bool>("--allow-critical")
+{
+    Description = Loc.Get("opt.allow-critical"),
+};
+var lockRids = new Option<string[]>("--rid")
+{
+    Description = Loc.Get("opt.rid"),
+    Arity = ArgumentArity.OneOrMore,
+};
+var lockUniversal = new Option<bool>("--universal")
+{
+    Description = Loc.Get("opt.universal"),
+};
+var lockRegenerate = new Option<bool>("--regenerate")
+{
+    Description = Loc.Get("opt.regenerate"),
+};
+var lockCheck = new Option<bool>("--check") { Description = Loc.Get("opt.check") };
+var lockDryRun = DryRunOption();
+lockCommand.Add(lockRoot);
+lockCommand.Add(lockStore);
+lockCommand.Add(lockPre);
+lockCommand.Add(lockJobs);
+lockCommand.Add(lockProxy);
+lockCommand.Add(lockAllowCritical);
+lockCommand.Add(lockRids);
+lockCommand.Add(lockUniversal);
+lockCommand.Add(lockRegenerate);
+lockCommand.Add(lockCheck);
+lockCommand.Add(lockDryRun);
+lockCommand.SetAction(parseResult =>
+    Run("lock", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        LockCommand(
+            parseResult.GetValue(lockRoot),
+            parseResult.GetValue(lockStore),
+            parseResult.GetValue(lockPre),
+            parseResult.GetValue(lockJobs) ?? DownloadSession.DefaultJobs,
+            parseResult.GetValue(lockProxy),
+            parseResult.GetValue(lockRids),
+            parseResult.GetValue(lockUniversal),
+            parseResult.GetValue(lockRegenerate),
+            parseResult.GetValue(lockCheck),
+            parseResult.GetValue(lockDryRun),
+            parseResult.GetValue(lockAllowCritical),
+            IsOffline(parseResult),
+            IsJson(parseResult)
+        )
+    )
+);
+
 var add = new Command(
     "add",
     Describe(
@@ -154,6 +219,10 @@ var addAllowCritical = new Option<bool>("--allow-critical")
 {
     Description = Loc.Get("opt.allow-critical"),
 };
+var addNoSync = new Option<bool>("--no-sync")
+{
+    Description = Loc.Get("opt.no-sync"),
+};
 var addSpec = new Argument<string[]>("spec")
 {
     Description = Loc.Get("opt.add-names"),
@@ -173,6 +242,7 @@ add.Add(addJobs);
 add.Add(addProxy);
 add.Add(addLatestInstallable);
 add.Add(addAllowCritical);
+add.Add(addNoSync);
 add.Add(addDryRun);
 add.Add(addAdopt);
 add.Add(addForce);
@@ -193,6 +263,7 @@ add.SetAction(parseResult =>
             parseResult.GetValue(addAdopt),
             parseResult.GetValue(addForce),
             parseResult.GetValue(addResetPreserved),
+            parseResult.GetValue(addNoSync),
             IsOffline(parseResult),
             IsDiagnostics(parseResult),
             IsJson(parseResult)
@@ -218,6 +289,10 @@ var removeAllowCritical = new Option<bool>("--allow-critical")
 {
     Description = Loc.Get("opt.allow-critical"),
 };
+var removeNoSync = new Option<bool>("--no-sync")
+{
+    Description = Loc.Get("opt.no-sync"),
+};
 var removeName = new Argument<string>("name") { Description = Loc.Get("opt.direct-name") };
 remove.Add(removeName);
 remove.Add(removeRoot);
@@ -226,6 +301,7 @@ remove.Add(removePre);
 remove.Add(removeJobs);
 remove.Add(removeProxy);
 remove.Add(removeAllowCritical);
+remove.Add(removeNoSync);
 remove.Add(removeDryRun);
 remove.Add(removePurge);
 remove.Add(removeAdopt);
@@ -246,6 +322,7 @@ remove.SetAction(parseResult =>
             parseResult.GetValue(removeAdopt),
             parseResult.GetValue(removeForce),
             parseResult.GetValue(removeResetPreserved),
+            parseResult.GetValue(removeNoSync),
             IsOffline(parseResult),
             IsDiagnostics(parseResult),
             IsJson(parseResult)
@@ -280,6 +357,10 @@ var updateAllowCritical = new Option<bool>("--allow-critical")
 {
     Description = Loc.Get("opt.allow-critical"),
 };
+var updateNoSync = new Option<bool>("--no-sync")
+{
+    Description = Loc.Get("opt.no-sync"),
+};
 var updateName = new Argument<string?>("name")
 {
     Description = Loc.Get("opt.update-name"),
@@ -294,6 +375,7 @@ update.Add(updateProxy);
 update.Add(updateLatest);
 update.Add(updateLatestInstallable);
 update.Add(updateAllowCritical);
+update.Add(updateNoSync);
 update.Add(updateDryRun);
 update.Add(updateAdopt);
 update.Add(updateForce);
@@ -314,6 +396,7 @@ update.SetAction(parseResult =>
             parseResult.GetValue(updateAdopt),
             parseResult.GetValue(updateForce),
             parseResult.GetValue(updateResetPreserved),
+            parseResult.GetValue(updateNoSync),
             IsOffline(parseResult),
             IsDiagnostics(parseResult),
             IsJson(parseResult)
@@ -793,6 +876,7 @@ help.SetAction(_ => rootCommand.Parse(["--help"]).Invoke());
 
 rootCommand.Add(init);
 rootCommand.Add(sync);
+rootCommand.Add(lockCommand);
 rootCommand.Add(add);
 rootCommand.Add(remove);
 rootCommand.Add(update);
@@ -1078,6 +1162,87 @@ static int Sync(
     return 0;
 }
 
+static int LockCommand(
+    string? rootOption,
+    string? store,
+    bool pre,
+    int jobs,
+    string? proxy,
+    IReadOnlyList<string>? rids,
+    bool universal,
+    bool regenerate,
+    bool check,
+    bool dryRun,
+    bool allowCritical,
+    bool offline,
+    bool json
+)
+{
+    var root = ResolveRoot(rootOption);
+    var result = new SeikoClient().Lock(
+        root,
+        store,
+        rids,
+        universal,
+        regenerate,
+        check,
+        dryRun,
+        pre,
+        jobs,
+        proxy,
+        log: Log.Debug,
+        allowCritical: allowCritical,
+        offline: offline
+    );
+    if (json)
+    {
+        WriteJson(
+            CliJsonContext.Default.LockEnvelope,
+            new LockEnvelope(
+                1,
+                "lock",
+                new LockData(
+                    result.Written,
+                    result.Changed,
+                    result.Changes.ToList(),
+                    result.Warnings.ToList(),
+                    result.OfflineCacheBased
+                )
+            )
+        );
+        return 0;
+    }
+
+    foreach (var warning in result.Warnings)
+    {
+        Log.Warning(Color.Warning(warning));
+    }
+
+    if (check)
+    {
+        Console.WriteLine(Loc.Get("lock-up-to-date"));
+        return 0;
+    }
+
+    if (result.Changes.Count == 0)
+    {
+        Console.WriteLine(Loc.Get("lock-unchanged"));
+        return 0;
+    }
+
+    foreach (var change in result.Changes)
+    {
+        Console.WriteLine(change);
+    }
+
+    if (!dryRun)
+    {
+        Console.WriteLine(Loc.Get("lock-done"));
+    }
+
+    return 0;
+}
+
 static int PrintPreview(string command, PreviewResult preview, bool json, bool diagnostics)
 {
     if (json)
@@ -1177,6 +1342,7 @@ static int Add(
     bool adopt,
     bool force,
     bool resetPreserved,
+    bool noSync,
     bool offline,
     bool diagnostics,
     bool json
@@ -1198,7 +1364,8 @@ static int Add(
             adopt: adopt,
             force: force,
             offline: offline,
-            resetPreserved: resetPreserved
+            resetPreserved: resetPreserved,
+            noSync: noSync
         )
     );
 
@@ -1215,6 +1382,7 @@ static int Remove(
     bool adopt,
     bool force,
     bool resetPreserved,
+    bool noSync,
     bool offline,
     bool diagnostics,
     bool json
@@ -1235,7 +1403,8 @@ static int Remove(
             adopt: adopt,
             force: force,
             offline: offline,
-            resetPreserved: resetPreserved
+            resetPreserved: resetPreserved,
+            noSync: noSync
         )
     );
 
@@ -1253,6 +1422,7 @@ static int Update(
     bool adopt,
     bool force,
     bool resetPreserved,
+    bool noSync,
     bool offline,
     bool diagnostics,
     bool json
@@ -1274,7 +1444,8 @@ static int Update(
             adopt: adopt,
             force: force,
             offline: offline,
-            resetPreserved: resetPreserved
+            resetPreserved: resetPreserved,
+            noSync: noSync
         )
     );
 

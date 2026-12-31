@@ -578,7 +578,8 @@ public sealed class OriginTests
         new SeikoClient().Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
         var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
         var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(lockPath))!;
-        node["sei"]![0]!["originPath"] = Path.Combine(fixture.Root, path).Replace('\\', '/');
+        node["sei"]![0]!["artifacts"]![0]!["originPath"] = Path.Combine(fixture.Root, path)
+            .Replace('\\', '/');
         File.WriteAllText(lockPath, node.ToJsonString());
 
         var error = Assert.Throws<SeikoException>(() => new SeikoClient().ReadLock(fixture.Root));
@@ -628,8 +629,11 @@ public sealed class OriginTests
         var client = new SeikoClient();
         var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
         var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(lockPath))!;
-        node["sei"]![0]!["originPath"] = "dist/hello-linux.sei";
-        node["sei"]![0]!["artifact"]!["sha256"] = Hashing.Sha256File(
+        var lockedArtifact = node["sei"]![0]!["artifacts"]!
+            .AsArray()
+            .Single(item => item!["originPath"]!.GetValue<string>() == "dist/hello-win.sei")!;
+        lockedArtifact["originPath"] = "dist/hello-linux.sei";
+        lockedArtifact["sha256"] = Hashing.Sha256File(
             Path.Combine(fixture.Root, "dist/hello-linux.sei")
         );
         File.WriteAllText(lockPath, node.ToJsonString());
@@ -998,12 +1002,15 @@ public sealed class OriginTests
             fixture.Rel("dist/hello-a.sei"),
             storeRoot: fixture.StoreDirectory
         );
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel("dist/hello-b.sei"),
-            storeRoot: fixture.StoreDirectory,
-            offline: true
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Add(
+                fixture.Root,
+                fixture.Rel("dist/hello-b.sei"),
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
         );
+        AssertStrictOfflineLockWrite(error);
 
         Assert.Equal(
             "dist/hello-a.sei",
@@ -1246,12 +1253,15 @@ public sealed class OriginTests
         // Prime the cache for lib and the origin, then drop only extra's, so a
         // pre-check that walked lib 2.0.0 would now fail.
         new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory,
-            offline: true
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Add(
+                fixture.Root,
+                fixture.Rel(origin),
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
         );
+        AssertStrictOfflineLockWrite(error);
 
         Assert.Single(new SeikoClient().ReadLock(fixture.Root)!.Sei, item => item.Name == "lib");
     }
@@ -1290,12 +1300,15 @@ public sealed class OriginTests
         );
 
         new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory,
-            offline: true
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Add(
+                fixture.Root,
+                fixture.Rel(origin),
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
         );
+        AssertStrictOfflineLockWrite(error);
 
         Assert.Single(new SeikoClient().ReadLock(fixture.Root)!.Sei, item => item.Name == "c");
     }
@@ -1476,12 +1489,15 @@ public sealed class OriginTests
 
         // Prime b 1.0.0 and hello, but not d.
         new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory,
-            offline: true
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Add(
+                fixture.Root,
+                fixture.Rel(origin),
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
         );
+        AssertStrictOfflineLockWrite(error);
 
         Assert.Equal(
             "1.0.0",
@@ -1574,12 +1590,15 @@ public sealed class OriginTests
         );
 
         new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory,
-            offline: true
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Add(
+                fixture.Root,
+                fixture.Rel(origin),
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
         );
+        AssertStrictOfflineLockWrite(error);
 
         Assert.Single(new SeikoClient().ReadLock(fixture.Root)!.Sei, item => item.Name == "x");
     }
@@ -2312,12 +2331,15 @@ public sealed class OriginTests
 
         // a 2.0.0 is complete and wins on its own; y is only reachable through
         // a 1.0.0, so a whole-graph union would demand it for nothing.
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory,
-            offline: true
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Add(
+                fixture.Root,
+                fixture.Rel(origin),
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
         );
+        AssertStrictOfflineLockWrite(error);
 
         Assert.Equal(
             "2.0.0",
@@ -2528,12 +2550,15 @@ public sealed class OriginTests
         );
         new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
 
-        new SeikoClient().Add(
-            fixture.Root,
-            fixture.Rel(origin),
-            storeRoot: fixture.StoreDirectory,
-            offline: true
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Add(
+                fixture.Root,
+                fixture.Rel(origin),
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
         );
+        AssertStrictOfflineLockWrite(error);
 
         Assert.Equal(21, new SeikoClient().ReadLock(fixture.Root)!.Sei.Count);
     }
@@ -3811,11 +3836,14 @@ public sealed class OriginTests
 
         var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
         var lockNode = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(lockPath))!;
-        lockNode["sei"]!.AsArray().Single(item => item!["name"]!.GetValue<string>() == "a")![
-            "artifact"
-        ]!["sha256"] = node["versions"]![0]!["artifacts"]![0]!["source"]![
-            "sha256"
-        ]!.GetValue<string>();
+        var lockedA = lockNode["sei"]!.AsArray()
+            .Single(item => item!["name"]!.GetValue<string>() == "a")!;
+        foreach (var artifact in lockedA["artifacts"]!.AsArray())
+        {
+            artifact!["sha256"] = node["versions"]![0]!["artifacts"]![0]!["source"]![
+                "sha256"
+            ]!.GetValue<string>();
+        }
         File.WriteAllText(lockPath, lockNode.ToJsonString());
 
         // Every metadata file is cached now, but the rival probe's checksum
@@ -6215,6 +6243,13 @@ public sealed class OriginTests
     // where the list ends — never punctuation inside an entry: the Combined
     // wrapper closes with its own final parenthesis, the plain sentence with
     // fixed trailing sentences, each stripped only at the very end.
+    private static void AssertStrictOfflineLockWrite(SeikoException error)
+    {
+        Assert.Equal("source", error.Code);
+        Assert.StartsWith("offline: lock update cannot use remote metadata", error.Message);
+        Assert.Contains("local sources and origin files", error.Message);
+    }
+
     private static string[] Gaps(string message)
     {
         const string Marker = "missing cached metadata: ";

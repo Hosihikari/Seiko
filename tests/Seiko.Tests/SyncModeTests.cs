@@ -160,16 +160,26 @@ public sealed class SyncModeTests
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
         var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
-        var lockFile = LockFile.Read(lockPath)!;
-        lockFile.Sei.RemoveAll(entry => entry.Name == "dep");
-        LockFile.Write(lockPath, lockFile);
+        var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(lockPath))!;
+        var packages = node["sei"]!.AsArray();
+        foreach (
+            var entry in packages
+                .Where(item => item!["name"]!.GetValue<string>() == "dep")
+                .ToList()
+        )
+        {
+            packages.Remove(entry);
+        }
+
+        File.WriteAllText(lockPath, node.ToJsonString());
 
         var error = Assert.Throws<SeikoException>(() =>
             client.Sync(fixture.Root, fixture.StoreDirectory, mode: SyncMode.Frozen)
         );
 
         Assert.Equal("lock", error.Code);
-        Assert.Contains("missing from the lock", error.Message);
+        Assert.Contains("dep", error.Message);
+        Assert.Contains("not active", error.Message);
     }
 
     [Fact]
@@ -290,7 +300,7 @@ public sealed class SyncModeTests
         );
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
         var client = new SeikoClient();
-        client.Sync(fixture.Root, fixture.StoreDirectory);
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["win-x64"]);
 
         fixture.WriteConfig("linux-x64", new SpecFixture("hello", "[1.0.0]"));
 

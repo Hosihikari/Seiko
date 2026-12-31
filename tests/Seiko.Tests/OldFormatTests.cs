@@ -22,7 +22,7 @@ public sealed class OldFormatTests
         var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
         File.WriteAllText(
             lockPath,
-            File.ReadAllText(lockPath).Replace("\"schemaVersion\": 2", "\"schemaVersion\": 1")
+            File.ReadAllText(lockPath).Replace("\"schemaVersion\": 3", "\"schemaVersion\": 1")
         );
 
         var error = Assert.Throws<SeikoException>(() =>
@@ -58,7 +58,7 @@ public sealed class OldFormatTests
         var snapshot = Path.Combine(fixture.Root, ".seiko", "generations", "1", "lock.json");
         File.WriteAllText(
             snapshot,
-            File.ReadAllText(snapshot).Replace("\"schemaVersion\": 2", "\"schemaVersion\": 1")
+            """{"schemaVersion":1,"target":{"rid":"win-x64"},"sources":[],"sei":[]}"""
         );
 
         var error = Assert.Throws<SeikoException>(() =>

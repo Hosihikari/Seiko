@@ -5,34 +5,60 @@ namespace Seiko;
 
 public static class LockFile
 {
-    public static SeikoLock? Read(string path)
+    public static SeikoLock? Read(string path) => Read(path, preferredRid: null);
+
+    internal static SeikoLock? Read(string path, string? preferredRid)
     {
         if (!File.Exists(path))
         {
             return null;
         }
 
+        byte[] bytes;
+        try
+        {
+            bytes = File.ReadAllBytes(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new SeikoException($"cannot read lock file: {path} ({ex.Message})", "io", ex);
+        }
+
+        var schemaVersion = ReadSchemaVersion(bytes, path);
+        if (schemaVersion == Seiko.LockV3.SeikoLock.CurrentSchemaVersion)
+        {
+            var value = Seiko.LockV3.LockFile.Read(path)!;
+            var rid = preferredRid ?? InferRid(path);
+            return LockV3Projection.ToLegacy(value, rid);
+        }
+
         SeikoLock? parsed;
         try
         {
-            parsed = JsonSerializer.Deserialize(
-                File.ReadAllBytes(path),
-                SeikoJsonContext.Default.SeikoLock
-            );
+            parsed = JsonSerializer.Deserialize(bytes, SeikoJsonContext.Default.SeikoLock);
         }
         catch (JsonException ex)
         {
             throw new SeikoException($"invalid lock file: {path} ({ex.Message})", "lock", ex);
         }
 
-        var value = parsed ?? throw new SeikoException($"invalid lock file: {path}", "lock");
+        var legacy = parsed ?? throw new SeikoException($"invalid lock file: {path}", "lock");
 
         // Older locks are not migrated in v0; ADR-0031 maps that to `io`,
         // while a structurally broken current lock stays `lock`.
-        if (value.SchemaVersion != SeikoLock.CurrentSchemaVersion)
+        if (legacy.SchemaVersion != SeikoLock.CurrentSchemaVersion)
         {
-            throw new SeikoException($"unsupported lock schemaVersion {value.SchemaVersion}", "io");
+            throw new SeikoException(
+                $"unsupported lock schemaVersion {legacy.SchemaVersion}",
+                "io"
+            );
         }
+
+        return ValidateLegacy(legacy, path);
+    }
+
+    private static SeikoLock ValidateLegacy(SeikoLock value, string path)
+    {
 
         if (value.Target is null || value.Sources is null || value.Sei is null)
         {
@@ -98,12 +124,55 @@ public static class LockFile
 
     public static void Write(string path, SeikoLock value)
     {
-        var json = JsonSerializer
-            .Serialize(value, SeikoJsonContext.Default.SeikoLock)
-            .Replace("\r\n", "\n", StringComparison.Ordinal);
-        var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        File.WriteAllText(temp, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        File.Move(temp, path, overwrite: true);
+        Seiko.LockV3.LockFile.Write(path, LockV3Projection.FromLegacy(value));
+    }
+
+    private static int? ReadSchemaVersion(byte[] bytes, string path)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(bytes);
+            if (
+                document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("schemaVersion", out var property)
+                && property.ValueKind == JsonValueKind.Number
+                && property.TryGetInt32(out var version)
+            )
+            {
+                return version;
+            }
+        }
+        catch (JsonException)
+        {
+            // The legacy decoder reports malformed JSON with the historical
+            // message shape.
+        }
+
+        return null;
+    }
+
+    private static string? InferRid(string path)
+    {
+        var directory = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (directory is null)
+        {
+            return null;
+        }
+
+        var configPath = Path.Combine(directory, "seiko.conf");
+        if (!File.Exists(configPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            return SeikoClient.TargetRid(ConfigLoader.LoadPath(configPath, requireSources: false));
+        }
+        catch (SeikoException)
+        {
+            return null;
+        }
     }
 
     public static SeikoLock FromResolution(
@@ -122,7 +191,7 @@ public static class LockFile
                     Name = p.Name,
                     Version = p.Version,
                     Source = p.Source.Id,
-                    OriginPath = p.Source is OriginSource ? p.Artifact.OriginPath : null,
+                    OriginPath = SourceInterop.IsOrigin(p.Source) ? p.Artifact.OriginPath : null,
                     Direct = p.Direct,
                     Artifact = new LockedArtifact
                     {
