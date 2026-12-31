@@ -227,4 +227,96 @@ public sealed class AddTests
         Assert.Contains(ConfigLoader.Load(fixture.Root).Sei, spec => spec.Name == "other");
         Assert.Contains(client.ReadLock(fixture.Root)!.Sei, sei => sei.Name == "other");
     }
+
+    [Fact]
+    public void AddLatestInstallableNoSync_ExplicitTargetOutsideCurrentPlatform_UsesTargetDefaultRange()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "base",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["base.txt"] = "base" } }],
+            }
+        );
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["demo.txt"] = "win" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["demo.txt"] = "linux" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("base", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["linux-x64"]);
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var lockBefore = File.ReadAllBytes(lockPath);
+        var configBefore = File.ReadAllBytes(configPath);
+
+        var preview = client.Add(
+            fixture.Root,
+            "demo",
+            storeRoot: fixture.StoreDirectory,
+            latestInstallable: true,
+            dryRun: true,
+            noSync: true
+        );
+
+        Assert.NotNull(preview.Preview);
+        Assert.Contains(
+            preview.Preview!.LockChanges,
+            item =>
+                item.Action == "add"
+                && item.Name == "demo"
+                && item.To == "1.0.0"
+                && item.Platform == "linux-x64"
+        );
+        Assert.Equal(configBefore, File.ReadAllBytes(configPath));
+        Assert.Equal(lockBefore, File.ReadAllBytes(lockPath));
+
+        var actual = client.Add(
+            fixture.Root,
+            "demo",
+            storeRoot: fixture.StoreDirectory,
+            latestInstallable: true,
+            noSync: true
+        );
+
+        Assert.Equal(0, actual.FilesDeployed);
+        Assert.Equal(
+            "[1.0.0,2.0.0)",
+            Assert
+                .Single(ConfigLoader.Load(fixture.Root).Sei, spec => spec.Name == "demo")
+                .Version
+        );
+        var after = Seiko.LockV3.LockFile.Read(lockPath)!;
+        Assert.Equal("1.0.0", after.Slice("linux-x64").Find("demo")!.Version);
+        Assert.Equal("1.0.0", after.Slice("linux-x64").Find("base")!.Version);
+        Assert.Equal(
+            Seiko.LockV3.LockFile.Serialize(preview.LockV3!),
+            Seiko.LockV3.LockFile.Serialize(after)
+        );
+    }
 }
