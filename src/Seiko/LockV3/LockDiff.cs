@@ -273,6 +273,78 @@ internal static class LockDiff
             !string.Equals(OriginPath, other.OriginPath, StringComparison.Ordinal);
     }
 
+    // Canonical relation identity of one slice package: all four version-level
+    // and all four artifact-level relation lists. Shared with the structured
+    // preview so both diffs agree on whether a package's relations changed.
+    internal static bool RelationsEqual(
+        V3.LockSlicePackage left,
+        V3.LockSlicePackage right
+    ) =>
+        string.Equals(
+            V3.LockComposer.RelationsKey(left.Package.Dependencies, $"{left.Name}.dependencies"),
+            V3.LockComposer.RelationsKey(right.Package.Dependencies, $"{right.Name}.dependencies"),
+            StringComparison.Ordinal
+        )
+        && string.Equals(
+            V3.LockComposer.RelationsKey(left.Package.Prerequisites, $"{left.Name}.prerequisites"),
+            V3.LockComposer.RelationsKey(right.Package.Prerequisites, $"{right.Name}.prerequisites"),
+            StringComparison.Ordinal
+        )
+        && string.Equals(
+            V3.LockComposer.RelationsKey(left.Package.OptionalPeers, $"{left.Name}.optionalPeers"),
+            V3.LockComposer.RelationsKey(right.Package.OptionalPeers, $"{right.Name}.optionalPeers"),
+            StringComparison.Ordinal
+        )
+        && string.Equals(
+            V3.LockComposer.RelationsKey(left.Package.Conflicts, $"{left.Name}.conflicts"),
+            V3.LockComposer.RelationsKey(right.Package.Conflicts, $"{right.Name}.conflicts"),
+            StringComparison.Ordinal
+        )
+        && string.Equals(
+            V3.LockComposer.RelationsKey(
+                left.Artifact.Dependencies,
+                $"{left.Name}.artifact.dependencies"
+            ),
+            V3.LockComposer.RelationsKey(
+                right.Artifact.Dependencies,
+                $"{right.Name}.artifact.dependencies"
+            ),
+            StringComparison.Ordinal
+        )
+        && string.Equals(
+            V3.LockComposer.RelationsKey(
+                left.Artifact.Prerequisites,
+                $"{left.Name}.artifact.prerequisites"
+            ),
+            V3.LockComposer.RelationsKey(
+                right.Artifact.Prerequisites,
+                $"{right.Name}.artifact.prerequisites"
+            ),
+            StringComparison.Ordinal
+        )
+        && string.Equals(
+            V3.LockComposer.RelationsKey(
+                left.Artifact.OptionalPeers,
+                $"{left.Name}.artifact.optionalPeers"
+            ),
+            V3.LockComposer.RelationsKey(
+                right.Artifact.OptionalPeers,
+                $"{right.Name}.artifact.optionalPeers"
+            ),
+            StringComparison.Ordinal
+        )
+        && string.Equals(
+            V3.LockComposer.RelationsKey(
+                left.Artifact.Conflicts,
+                $"{left.Name}.artifact.conflicts"
+            ),
+            V3.LockComposer.RelationsKey(
+                right.Artifact.Conflicts,
+                $"{right.Name}.artifact.conflicts"
+            ),
+            StringComparison.Ordinal
+        );
+
     private static string SliceKey(V3.SeikoLock lockFile, ResolutionTarget target)
     {
         var slice = lockFile.Slice(target);
@@ -376,6 +448,8 @@ internal static class LockDiff
             package => package.Name,
             StringComparer.Ordinal
         );
+        var oldDirect = DirectSet(oldLock);
+        var newDirect = DirectSet(newLock);
         var details = new List<string>();
         foreach (
             var name in oldByName
@@ -406,9 +480,13 @@ internal static class LockDiff
             {
                 details.Add($"{name} differs");
             }
-            else
+            else if (!RelationsEqual(oldPackage, newPackage))
             {
                 details.Add($"{name} relations differ");
+            }
+            else if (oldDirect.Contains(name) != newDirect.Contains(name))
+            {
+                details.Add($"{name} direct status differs");
             }
         }
 

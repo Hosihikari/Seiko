@@ -980,6 +980,51 @@ public sealed class OriginTests
     }
 
     [Fact]
+    public void LockCheck_CopiedOriginPathReportsOnlyTheChangedPackage()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.AddSei(
+            "other",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["other.txt"] = "other" } }],
+            }
+        );
+        var oldPath = fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "same");
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            oldPath,
+            "selectors = [ { rid = \"*\" } ]",
+            alsoDirect: "other@[1.0.0]"
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["win-x64"]);
+
+        var newPath = "dist/moved/demo.sei";
+        Directory.CreateDirectory(Path.Combine(fixture.Root, "dist", "moved"));
+        File.Copy(Path.Combine(fixture.Root, oldPath), Path.Combine(fixture.Root, newPath));
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            newPath,
+            "selectors = [ { rid = \"*\" } ]",
+            alsoDirect: "other@[1.0.0]"
+        );
+
+        var check = Assert.Throws<SeikoException>(() =>
+            client.Lock(fixture.Root, fixture.StoreDirectory, check: true)
+        );
+
+        Assert.Equal("lock", check.Code);
+        Assert.Contains("platform 'win-x64': demo differs", check.Message);
+        Assert.DoesNotContain("other", check.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("relations differ", check.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void OfflineProbe_AllowsDuplicateOriginVersionNodesWithDifferentRelations()
     {
         using var fixture = new Fixture();

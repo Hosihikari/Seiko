@@ -1101,7 +1101,7 @@ public sealed class LockV3DoctorPreviewTests
         Assert.Equal("origin path differs", update.Message);
         var described = Assert.Single(LockDiff.SubstantiveChanges(oldLock, newLock));
         Assert.Contains("demo differs", described, StringComparison.Ordinal);
-        Assert.DoesNotContain("demo relations differ", described, StringComparison.Ordinal);
+        Assert.DoesNotContain("relations differ", described, StringComparison.Ordinal);
     }
 
     [Fact]
