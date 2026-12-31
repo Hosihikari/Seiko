@@ -1554,6 +1554,16 @@ public sealed partial class SeikoClient
                 );
             }
 
+            if (noSync && precheck.Failure is { IsUnsolvable: true })
+            {
+                // A no-deploy run solves the lock's target scope and does not
+                // require the configured device platform to have a solution,
+                // so let the full solve decide after every covered platform
+                // is tried (lock-format-v3 §11.4). Missing cached metadata and
+                // real source or read failures still fail here.
+                precheck = precheck with { Failure = null };
+            }
+
             precheck.ThrowIfAny();
         }
 
