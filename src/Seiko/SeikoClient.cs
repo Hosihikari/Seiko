@@ -1655,7 +1655,7 @@ public sealed partial class SeikoClient
                             addNames
                         );
                     }
-                    else
+                    else if (ProjectionTargetsPlatform(existingLock, rid))
                     {
                         EnsureRemoveKeepsSelections(
                             existingLock,
@@ -2284,7 +2284,7 @@ public sealed partial class SeikoClient
                         authorized: null
                     );
                 }
-                else
+                else if (ProjectionTargetsPlatform(existingLock!, rid))
                 {
                     EnsureRemoveKeepsSelections(
                         existingLock!,
@@ -4964,6 +4964,15 @@ public sealed partial class SeikoClient
 
         return result;
     }
+
+    // The single-platform pre-pass solved for the configured RID, but the
+    // lock projection read without a preferred RID falls back to the first
+    // target RID when the configured platform is outside an explicit target
+    // or a closed coverage. Only compare old and new selections on the same
+    // platform; otherwise the final full-platform check owns the covered
+    // platforms.
+    private static bool ProjectionTargetsPlatform(SeikoLock existing, string rid) =>
+        RidIdentity.TargetEquivalent(existing.Target?.Rid, rid);
 
     private static void EnsureRemoveKeepsSelections(
         SeikoLock existing,
