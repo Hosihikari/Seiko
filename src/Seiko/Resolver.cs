@@ -1,4 +1,5 @@
 using NuGet.Versioning;
+using Seiko.LockV3;
 
 namespace Seiko;
 
@@ -30,6 +31,7 @@ public sealed class Resolver
     private readonly IReadOnlyList<ISeiSource> _sources;
     private readonly SeikoLock? _lock;
     private readonly string _rid;
+    private readonly ResolutionTarget _target;
     private readonly bool _allowPrerelease;
     private readonly IReadOnlySet<string>? _updateNames;
     private readonly bool _latestInstallable;
@@ -61,6 +63,7 @@ public sealed class Resolver
     );
     private readonly HashSet<string> _shadowed = new(StringComparer.Ordinal);
     private SeikoException? _lastConflict;
+    private bool _lastConflictUnsolvable;
     private bool _hintsGrew;
     private bool _exhausted;
     private List<IReadOnlyList<ResolvedSei>>? _collected;
@@ -79,14 +82,39 @@ public sealed class Resolver
         : this(
             sources,
             existingLock,
-            rid,
+            RidIdentity.IsWildcard(rid) ? ResolutionTarget.Other : ResolutionTarget.Concrete(rid),
+            allowPrerelease,
+            updateNames,
+            latestInstallable,
+            allowCritical,
+            onSolution,
+            collectAll,
+            globalBudget: null
+        ) { }
+
+    public Resolver(
+        IReadOnlyList<ISeiSource> sources,
+        SeikoLock? existingLock,
+        ResolutionTarget target,
+        bool allowPrerelease,
+        IReadOnlySet<string>? updateNames = null,
+        bool latestInstallable = false,
+        bool allowCritical = false,
+        Action<IReadOnlyList<ResolvedSei>>? onSolution = null,
+        bool collectAll = false,
+        ResolutionBudget? globalBudget = null
+    )
+        : this(
+            sources,
+            existingLock,
+            target,
             allowPrerelease,
             updateNames,
             latestInstallable,
             allowCritical,
             new Dictionary<string, ForcedPick>(StringComparer.Ordinal),
             checkAmbiguity: true,
-            new SearchBudget(),
+            new SearchBudget(globalBudget),
             onSolution,
             collectAll
         )
@@ -95,7 +123,7 @@ public sealed class Resolver
     private Resolver(
         IReadOnlyList<ISeiSource> sources,
         SeikoLock? existingLock,
-        string rid,
+        ResolutionTarget target,
         bool allowPrerelease,
         IReadOnlySet<string>? updateNames,
         bool latestInstallable,
@@ -110,7 +138,8 @@ public sealed class Resolver
     {
         _sources = sources;
         _lock = existingLock;
-        _rid = rid;
+        _target = target;
+        _rid = target.IsOther ? "Other" : target.Rid!;
         _allowPrerelease = allowPrerelease;
         _updateNames = updateNames;
         _latestInstallable = latestInstallable;
@@ -374,7 +403,7 @@ public sealed class Resolver
 
             var units = resolved
                 .Entry.Artifacts.Where(artifact =>
-                    artifact is not null && RidIdentity.Matches(artifact.Rid, _rid)
+                    artifact is not null && MatchesArtifactRid(artifact.Rid)
                 )
                 .SelectMany(UnitsOf)
                 .ToList();
@@ -401,10 +430,8 @@ public sealed class Resolver
                     )
                 )
                 .ToList();
-            var top = solvable.Max(unit => DependencyGroups.Score(unit.Artifact, unit.Group));
-            var best = solvable
-                .Where(unit => DependencyGroups.Score(unit.Artifact, unit.Group) == top)
-                .ToList();
+            var top = solvable.Max(CandidateRank);
+            var best = solvable.Where(unit => CandidateRank(unit).Equals(top)).ToList();
 
             // The lock breaks a tie between equally specific candidates: it is
             // the answer the user settled on last time.
@@ -413,10 +440,12 @@ public sealed class Resolver
                     ? preferredLock
                 : best.Count == 1 ? best[0]
                 : null;
-            if (
-                chosen is null
-                || DependencyGroups.Score(resolved.Artifact, resolved.GroupIndex) >= top
-            )
+            var currentRank = (
+                resolved.Artifact.OriginSelectorRank,
+                RidIdentity.IsWildcard(resolved.Artifact.Rid) ? 0 : 1,
+                DependencyGroups.Score(resolved.Artifact, resolved.GroupIndex)
+            );
+            if (chosen is null || currentRank.CompareTo(top) >= 0)
             {
                 continue;
             }
@@ -450,6 +479,7 @@ public sealed class Resolver
             _pending.Clear();
             _assigned.Clear();
             _lastConflict = null;
+            _lastConflictUnsolvable = false;
             _hintsGrew = false;
             _exhausted = false;
 
@@ -491,14 +521,21 @@ public sealed class Resolver
                 // leaves earlier (a source read, an index check, a listener)
                 // is not this answer.
                 _exhausted = true;
+                var solvableFailure = _lastConflict is null || _lastConflictUnsolvable;
                 var failure = _lastConflict ?? Fail("no version satisfies the declared ranges");
+                failure.IsUnsolvable = solvableFailure;
                 var skipped = SkippedWarnings();
                 if (skipped.Count > 0)
                 {
                     throw new SeikoException(
                         $"{failure.Message} ({string.Join("; ", skipped)})",
                         failure.Code ?? "resolve"
-                    );
+                    )
+                    {
+                        Hint = failure.Hint,
+                        HintKey = failure.HintKey,
+                        IsUnsolvable = solvableFailure,
+                    };
                 }
 
                 throw failure;
@@ -856,6 +893,7 @@ public sealed class Resolver
                             + $"latest from {Describe(requirement.From)}",
                         "resolve"
                     );
+                    _lastConflictUnsolvable = true;
                     return false;
                 }
 
@@ -871,6 +909,7 @@ public sealed class Resolver
                 $"version conflict for {requirement.Name}: selected {existing.Version}, but {requirement.Range} is required by {Describe(requirement.From)}",
                 "resolve"
             );
+            _lastConflictUnsolvable = true;
             return false;
         }
 
@@ -880,6 +919,7 @@ public sealed class Resolver
                 $"sei '{requirement.Name}' not found in any source (required by {Describe(requirement.From)})",
                 "resolve"
             );
+            _lastConflictUnsolvable = false;
             return false;
         }
 
@@ -896,6 +936,7 @@ public sealed class Resolver
         if (candidates.Count == 0)
         {
             _lastConflict = Conflict(requirement.Name, source.Id, _pending);
+            _lastConflictUnsolvable = true;
             return false;
         }
 
@@ -953,12 +994,13 @@ public sealed class Resolver
             AddDependencies(entry.Dependencies, requirement.Name, requirement.Name);
             var ridArtifacts = entry
                 .Artifacts.Where(artifact =>
-                    artifact is not null && RidIdentity.Matches(artifact.Rid, _rid)
+                    artifact is not null && MatchesArtifactRid(artifact.Rid)
                 )
                 .ToList();
             if (ridArtifacts.Count == 0)
             {
                 _lastConflict = Fail(NoArtifactMessage(resolved));
+                _lastConflictUnsolvable = true;
                 _pending.RemoveRange(pendingBeforeVersion, _pending.Count - pendingBeforeVersion);
                 _assigned.Remove(requirement.Name);
                 Restore(constraintsBefore);
@@ -967,7 +1009,12 @@ public sealed class Resolver
                     continue;
                 }
 
-                throw _lastConflict;
+                // This version had no applicable artifact and the search does
+                // not fall back to older versions. Return false without
+                // throwing so an upstream artifact/version can still
+                // backtrack: a concrete artifact whose complete graph is
+                // unsolvable must let a wildcard candidate take over.
+                return false;
             }
 
             var artifactCandidates = ridArtifacts
@@ -995,6 +1042,7 @@ public sealed class Resolver
             if (artifactCandidates.Count == 0)
             {
                 _lastConflict = Fail(NoArtifactMessage(resolved));
+                _lastConflictUnsolvable = true;
                 _pending.RemoveRange(pendingBeforeVersion, _pending.Count - pendingBeforeVersion);
                 _assigned.Remove(requirement.Name);
                 Restore(constraintsBefore);
@@ -1134,17 +1182,16 @@ public sealed class Resolver
         return true;
     }
 
-    // Specificity first (ADR-0045 counts distinct prerequisite names and at
-    // most one group point), then the locked artifact and group, then the
-    // index order. Only the search order; the ambiguity verdict is separate.
+    // Specificity first (origin selector priority, then concrete artifact RID,
+    // then ADR-0045's prerequisite/group score), then the locked artifact and
+    // group, then the index order. Only the search order; the ambiguity verdict
+    // is separate.
     private List<ArtifactCandidate> OrderCandidates(string name, List<ArtifactCandidate> candidates)
     {
         var locked = GetLockedArtifact(name);
         return candidates
             .Select((candidate, index) => (Candidate: candidate, Index: index))
-            .OrderByDescending(item =>
-                DependencyGroups.Score(item.Candidate.Artifact, item.Candidate.Group)
-            )
+            .OrderByDescending(item => CandidateRank(item.Candidate))
             .ThenByDescending(item =>
                 locked is { } preference
                 && string.Equals(
@@ -1158,6 +1205,20 @@ public sealed class Resolver
             .Select(item => item.Candidate)
             .ToList();
     }
+
+    private bool MatchesArtifactRid(string? artifactRid) =>
+        _target.IsOther
+            ? RidIdentity.IsWildcard(artifactRid)
+            : RidIdentity.Matches(artifactRid, _target.Rid!);
+
+    private static (int Selector, int Rid, int Specificity) CandidateRank(
+        ArtifactCandidate candidate
+    ) =>
+        (
+            candidate.Artifact.OriginSelectorRank,
+            RidIdentity.IsWildcard(candidate.Artifact.Rid) ? 0 : 1,
+            DependencyGroups.Score(candidate.Artifact, candidate.Group)
+        );
 
     // One candidate per (artifact, group). An artifact without groups is a
     // single candidate with no group scope (ADR-0045).
@@ -1508,6 +1569,7 @@ public sealed class Resolver
                     $"prerelease {name} {resolved.Version} is not required by the resolved graph",
                     "resolve"
                 );
+                _lastConflictUnsolvable = true;
                 return false;
             }
         }
@@ -1607,7 +1669,7 @@ public sealed class Resolver
         {
             var units = resolved
                 .Entry.Artifacts.Where(artifact =>
-                    artifact is not null && RidIdentity.Matches(artifact.Rid, _rid)
+                    artifact is not null && MatchesArtifactRid(artifact.Rid)
                 )
                 .SelectMany(UnitsOf)
                 .ToList();
@@ -1635,10 +1697,8 @@ public sealed class Resolver
                 continue;
             }
 
-            var top = solvable.Max(unit => DependencyGroups.Score(unit.Artifact, unit.Group));
-            var tied = solvable.Count(unit =>
-                DependencyGroups.Score(unit.Artifact, unit.Group) == top
-            );
+            var top = solvable.Max(CandidateRank);
+            var tied = solvable.Count(unit => CandidateRank(unit).Equals(top));
             if (tied < 2)
             {
                 continue;
@@ -1660,9 +1720,10 @@ public sealed class Resolver
                 continue;
             }
 
-            bool sheIsOnTop((string Sha256, int? Group) pick) => NodeScore(pick) == top;
+            bool sheIsOnTop((string Sha256, int? Group) pick) =>
+                NodeRank(pick) is { } rank && rank.Equals(top);
 
-            int NodeScore((string Sha256, int? Group) pick)
+            (int Selector, int Rid, int Specificity)? NodeRank((string Sha256, int? Group) pick)
             {
                 var unit = solvable.FirstOrDefault(candidate =>
                     string.Equals(
@@ -1672,7 +1733,7 @@ public sealed class Resolver
                     )
                     && candidate.Group == pick.Group
                 );
-                return unit is null ? -1 : DependencyGroups.Score(unit.Artifact, unit.Group);
+                return unit is null ? null : CandidateRank(unit);
             }
 
             // With a guessed node in the graph, "solvable" was judged against
@@ -1692,7 +1753,7 @@ public sealed class Resolver
             // can force the candidate and settle it.
             foreach (
                 var item in verdicts.Where(item =>
-                    DependencyGroups.Score(item.Unit.Artifact, item.Unit.Group) == top
+                    CandidateRank(item.Unit).Equals(top)
                     && item.Verdict == SolveVerdict.Maybe
                     && Reachable(item.Unit)
                 )
@@ -1708,7 +1769,7 @@ public sealed class Resolver
 
             if (
                 verdicts.Any(item =>
-                    DependencyGroups.Score(item.Unit.Artifact, item.Unit.Group) == top
+                    CandidateRank(item.Unit).Equals(top)
                     && item.Verdict == SolveVerdict.Maybe
                 )
             )
@@ -1721,7 +1782,7 @@ public sealed class Resolver
             if (_probeError is not null)
             {
                 throw new SeikoException(
-                    $"ambiguous artifact for {resolved.Name} {resolved.Version}: {tied} candidates match at specificity {top}; "
+                    $"ambiguous artifact for {resolved.Name} {resolved.Version}: {tied} candidates match at specificity {top.Specificity}; "
                         + $"also: {_probeError.Message}",
                     "resolve",
                     _probeError
@@ -1729,7 +1790,7 @@ public sealed class Resolver
             }
 
             throw Fail(
-                $"ambiguous artifact for {resolved.Name} {resolved.Version}: {tied} candidates match at specificity {top}"
+                $"ambiguous artifact for {resolved.Name} {resolved.Version}: {tied} candidates match at specificity {top.Specificity}"
             );
         }
     }
@@ -1761,7 +1822,7 @@ public sealed class Resolver
         var probe = new Resolver(
             _sources,
             _lock,
-            _rid,
+            _target,
             _allowPrerelease,
             _updateNames,
             _latestInstallable,
@@ -1904,6 +1965,7 @@ public sealed class Resolver
                 _lastConflict = Fail(
                     $"{label} '{relation.Name}' required by {owner} {resolved.Version} is not in the resolved graph; add it explicitly or through a dependency"
                 );
+                _lastConflictUnsolvable = true;
                 return false;
             }
 
@@ -1921,6 +1983,7 @@ public sealed class Resolver
                         $"version ranges for {relation.Name} contradict each other "
                             + $"({string.Join(", ", ranges.Distinct())})"
                     );
+                    _lastConflictUnsolvable = true;
                     return false;
                 }
 
@@ -1932,6 +1995,7 @@ public sealed class Resolver
                 _lastConflict = Fail(
                     $"{label} '{relation.Name}' for {owner} {resolved.Version} is {target.Version}, which does not satisfy {relation.Version ?? "*"}"
                 );
+                _lastConflictUnsolvable = true;
                 return false;
             }
         }
@@ -1968,6 +2032,7 @@ public sealed class Resolver
                     _lastConflict = Fail(
                         $"{label}: {conflict.Name} cannot satisfy both its ranges and the conflict from {owner} {resolved.Version}"
                     );
+                    _lastConflictUnsolvable = true;
                     return false;
                 }
 
@@ -1979,6 +2044,7 @@ public sealed class Resolver
                 _lastConflict = Fail(
                     $"{label}: {owner} {resolved.Version} cannot coexist with {conflict.Name} {target.Version}"
                 );
+                _lastConflictUnsolvable = true;
                 return false;
             }
         }
@@ -2054,8 +2120,9 @@ public sealed class Resolver
 
     // One budget for the whole operation: the main search and every probe
     // share it, so a wide set of alternatives cannot multiply the cap.
-    private sealed class SearchBudget
+    private sealed class SearchBudget(ResolutionBudget? global)
     {
+        private readonly ResolutionBudget? _global = global;
         public bool Exhausted { get; private set; }
 
         public bool DepthSpent { get; set; }
@@ -2074,6 +2141,22 @@ public sealed class Resolver
             if (Exhausted)
             {
                 return false;
+            }
+
+            if (_global is not null)
+            {
+                try
+                {
+                    _global.TryConsumeSearch();
+                }
+                catch
+                {
+                    // Mark the platform budget spent before letting the
+                    // operation-level failure leave: retry paths must not
+                    // mistake an exhausted global budget for a search answer.
+                    Exhausted = true;
+                    throw;
+                }
             }
 
             if (++_used <= MaxTotalAssignments)

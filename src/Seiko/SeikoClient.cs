@@ -4675,7 +4675,7 @@ public sealed class SeikoClient
         return sources;
     }
 
-    private static ISeiSource CreateSource(
+    internal static ISeiSource CreateSource(
         SourceConfig source,
         string root,
         string? proxy,

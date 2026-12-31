@@ -202,6 +202,11 @@ public sealed class ArtifactEntry
     // Origin artifact: the stored path, relative to the install root.
     public string? OriginPath { get; set; }
 
+    // Resolution-only priority for origin selector specificity: a concrete
+    // selector outranks a wildcard selector regardless of artifact-level
+    // prerequisites or groups. Not part of index JSON or the lock.
+    internal int OriginSelectorRank { get; set; }
+
     public ArtifactLocation Source { get; set; } = new();
 }
 
