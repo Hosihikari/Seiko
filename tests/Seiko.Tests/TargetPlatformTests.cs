@@ -289,4 +289,54 @@ public sealed class TargetPlatformTests
         var diagnostic = Assert.Single(data["diagnostics"]!.AsArray());
         Assert.Equal("platform-unsupported", diagnostic!["kind"]!.GetValue<string>());
     }
+
+    [Fact]
+    public void CliUpdateNoSync_JsonPlatformMatchesProjectedTargetSlice()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["demo.txt"] = "linux" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo"));
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["linux-x64"]);
+
+        var (stdout, stderr, exitCode) = Cli.Run(
+            [
+                "update",
+                "demo",
+                "--no-sync",
+                "--root",
+                fixture.Root,
+                "--store",
+                fixture.StoreDirectory,
+                "--json",
+                "--quiet",
+            ],
+            new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory }
+        );
+
+        Assert.True(exitCode == 0, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
+        Assert.True(string.IsNullOrEmpty(stderr), $"stderr:\n{stderr}");
+        var data = JsonNode.Parse(stdout)!["data"]!.AsObject();
+        var platform = data["platform"]!.AsObject();
+        Assert.Equal("target", platform["mode"]!.GetValue<string>());
+        Assert.Equal("linux-x64", platform["rid"]!.GetValue<string>());
+        Assert.False(platform.ContainsKey("installedRid"));
+        var package = Assert.Single(data["packages"]!.AsArray())!;
+        Assert.Equal("demo", package["name"]!.GetValue<string>());
+        Assert.Equal("1.0.0", package["version"]!.GetValue<string>());
+    }
 }

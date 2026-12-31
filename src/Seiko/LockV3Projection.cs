@@ -12,12 +12,22 @@ internal static class LockV3Projection
     public static LegacyLock ToLegacy(V3.SeikoLock lockFile, string? preferredRid)
     {
         ArgumentNullException.ThrowIfNull(lockFile);
-        var rid = ChooseRid(lockFile, preferredRid);
+        var rid = ProjectedRid(lockFile, preferredRid);
         var slice =
             rid == "*"
                 ? lockFile.Slice(ResolutionTarget.Other)
                 : lockFile.Slice(rid);
         return FromSlice(lockFile, slice, rid);
+    }
+
+    // The platform the legacy projection actually returns for this lock and
+    // preferred RID. Callers that also expose a platform context must label it
+    // with this RID: explicit targets and closed coverage can fall back to a
+    // different platform than the preferred one.
+    public static string ProjectedRid(V3.SeikoLock lockFile, string? preferredRid)
+    {
+        ArgumentNullException.ThrowIfNull(lockFile);
+        return ChooseRid(lockFile, preferredRid);
     }
 
     public static LegacyLock FromSlice(
