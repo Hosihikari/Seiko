@@ -126,6 +126,15 @@ public sealed partial class SeikoClient
             warnings.Add(OfflineCacheWarning);
         }
 
+        // Ordinary lock updates obey the same origin identity rule as sync and
+        // dependency operations: the same version with different bytes is a
+        // checksum error, never a silent rewrite of what 1.0.0 means.
+        // --regenerate explicitly ignores the old lock and may rebaseline.
+        if (!regenerate)
+        {
+            EnsureOriginDigestsUnchanged(existing, resolution);
+        }
+
         var explicitCoverageChange = regenerate || rids is { Count: > 0 };
         if (!check && !explicitCoverageChange && existing is not null)
         {

@@ -6525,6 +6525,49 @@ public sealed class OriginTests
         Assert.Contains("still declares the locked version", error.Message);
     }
 
+    [Fact]
+    public void Lock_RejectsRebuiltOriginBytesWithSameVersionUnlessRegenerating()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one");
+        WriteOriginConfig(fixture, "hello", "dist/hello.sei", "selectors = [ { rid = \"*\" } ]");
+        var client = new SeikoClient();
+        client.Add(
+            fixture.Root,
+            fixture.Rel("dist/hello.sei"),
+            storeRoot: fixture.StoreDirectory
+        );
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var lockedDigest = V3.LockFile.Read(lockPath)!.Sei.Single().Artifacts.Single().Sha256;
+        fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "two");
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Lock(fixture.Root, fixture.StoreDirectory)
+        );
+        var dryRunError = Assert.Throws<SeikoException>(() =>
+            client.Lock(fixture.Root, fixture.StoreDirectory, dryRun: true)
+        );
+
+        Assert.Equal("checksum", error.Code);
+        Assert.Contains("still declares the locked version", error.Message);
+        Assert.Equal("checksum", dryRunError.Code);
+        Assert.Equal(
+            lockedDigest,
+            V3.LockFile.Read(lockPath)!.Sei.Single().Artifacts.Single().Sha256
+        );
+
+        var regenerated = client.Lock(fixture.Root, fixture.StoreDirectory, regenerate: true);
+        Assert.NotEqual(
+            lockedDigest,
+            regenerated.Lock.Sei.Single().Artifacts.Single().Sha256
+        );
+        Assert.Equal(
+            regenerated.Lock.Sei.Single().Artifacts.Single().Sha256,
+            V3.LockFile.Read(lockPath)!.Sei.Single().Artifacts.Single().Sha256
+        );
+    }
+
     // Two http sources in order; each fixture serves its own directory.
     private static void WriteTwoSourceConfig(
         Fixture fixture,
