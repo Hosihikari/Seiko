@@ -19,8 +19,8 @@ public sealed class LockV3Tests
                   "version": "1.0",
                   "source": "official",
                   "dependencies": [
-                    "helper = [1.0.0]",
-                    "helper=[1.0.0]",
+                    "helper @ [1.0.0]",
+                    "helper@[1.0.0]",
                     "helper"
                   ],
                   "artifacts": [
@@ -70,7 +70,7 @@ public sealed class LockV3Tests
         var demo = JsonNode.Parse(text)!["sei"]!.AsArray()
             .Single(node => node!["name"]!.GetValue<string>() == "demo")!;
         Assert.Equal(
-            ["helper", "helper=[1.0.0]"],
+            ["helper", "helper@[1.0.0]"],
             demo["dependencies"]!.AsArray().Select(node => node!.GetValue<string>())
         );
         Assert.True(
@@ -99,7 +99,7 @@ public sealed class LockV3Tests
                     },
                     {
                       "artifacts": [
-                        { "dependencies": ["native-helper = [1.0.0, 2.0.0)"], "group": 0, "sha256": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC", "rid": "WIN-X64" },
+                        { "dependencies": ["native-helper @ [1.0.0, 2.0.0)"], "group": 0, "sha256": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC", "rid": "WIN-X64" },
                         { "sha256": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", "rid": "linux-x64" },
                         { "when": { "other": true }, "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }
                       ],
@@ -129,7 +129,7 @@ public sealed class LockV3Tests
         var win = reorderedDemo["artifacts"]!.AsArray()
             .Single(node => node!["rid"]?.GetValue<string>() == "win-x64")!;
         Assert.Equal(
-            ["native-helper=[1.0.0,2.0.0)"],
+            ["native-helper@[1.0.0,2.0.0)"],
             win["dependencies"]!.AsArray().Select(node => node!.GetValue<string>())
         );
     }
@@ -351,10 +351,10 @@ public sealed class LockV3Tests
     {
         Assert.Equal("demo", V3.LockRelations.Encode(Rel("demo")));
         Assert.Equal("demo", V3.LockRelations.Encode(Rel("demo", "*")));
-        Assert.Equal("demo=[1.0.0]", V3.LockRelations.Encode(Rel("demo", "[1.0]")));
+        Assert.Equal("demo@[1.0.0]", V3.LockRelations.Encode(Rel("demo", "[1.0]")));
         Assert.Equal("demo", V3.LockRelations.Encode(Rel("demo", "  ")));
 
-        Assert.True(V3.LockRelations.TryDecode(" demo = [1.0, 2.0) ", out var relation, out _));
+        Assert.True(V3.LockRelations.TryDecode(" demo @ [1.0, 2.0) ", out var relation, out _));
         Assert.Equal("demo", relation.Name);
         Assert.Equal("[1.0.0,2.0.0)", relation.Version);
 
@@ -369,13 +369,19 @@ public sealed class LockV3Tests
             "test"
         );
         Assert.Equal(
-            ["a", "a=[1.0.0,2.0.0)", "a=[2.0.0,)", "b=[1.0.0]"],
+            ["a", "a@[1.0.0,2.0.0)", "a@[2.0.0,)", "b@[1.0.0]"],
             canonical.Select(V3.LockRelations.Encode)
         );
 
-        Assert.False(V3.LockRelations.TryDecode("demo=", out _, out _));
-        Assert.False(V3.LockRelations.TryDecode("=1.0.0", out _, out _));
-        Assert.False(V3.LockRelations.TryDecode("bad/name=[1.0.0]", out _, out _));
+        Assert.True(
+            V3.LockRelations.TryDecode("pkg@part@[1.0.0]", out var atName, out _)
+        );
+        Assert.Equal("pkg@part", atName.Name);
+        Assert.Equal("[1.0.0]", atName.Version);
+
+        Assert.False(V3.LockRelations.TryDecode("demo@", out _, out _));
+        Assert.False(V3.LockRelations.TryDecode("@1.0.0", out _, out _));
+        Assert.False(V3.LockRelations.TryDecode("bad/name@[1.0.0]", out _, out _));
     }
 
     [Fact]

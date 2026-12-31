@@ -1,7 +1,8 @@
 namespace Seiko.LockV3;
 
 // The lock stores the four relation kinds as compact strings:
-// `name`, or `name=<normalized range>`. Sorting and deduplication happen on
+// `name`, or `name@<normalized range>`. The last `@` separates name and range,
+// matching the CLI's `name@range` spelling. Sorting and deduplication happen on
 // the normalized range, never on raw input spelling.
 public static class LockRelations
 {
@@ -14,7 +15,7 @@ public static class LockRelations
         }
 
         var range = LockText.NormalizeRange(relation.Version, $"relation {relation.Name}");
-        return range is null ? relation.Name : $"{relation.Name}={range}";
+        return range is null ? relation.Name : $"{relation.Name}@{range}";
     }
 
     public static bool TryDecode(
@@ -38,18 +39,18 @@ public static class LockRelations
             return false;
         }
 
-        var equals = raw.IndexOf('=');
+        var at = raw.LastIndexOf('@');
         string name;
         string? rangeText;
-        if (equals < 0)
+        if (at < 0)
         {
             name = raw;
             rangeText = null;
         }
         else
         {
-            name = raw[..equals].Trim();
-            rangeText = raw[(equals + 1)..].Trim();
+            name = raw[..at].Trim();
+            rangeText = raw[(at + 1)..].Trim();
             if (rangeText.Length == 0)
             {
                 error = $"relation '{text}' has an empty version range";

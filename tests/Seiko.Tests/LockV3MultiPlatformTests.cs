@@ -1039,14 +1039,14 @@ public sealed class LockV3MultiPlatformTests
         Assert.Equal(["win-x64"], winVariant.When!.Rids);
         Assert.False(winVariant.When.Other);
         Assert.Equal(
-            ["libb=[1.0.0]"],
+            ["libb@[1.0.0]"],
             winVariant.Dependencies.Select(V3.LockRelations.Encode).ToArray()
         );
         var otherVariant = demo.Artifacts.Single(a => a.Group == 0);
         Assert.Empty(otherVariant.When!.Rids);
         Assert.True(otherVariant.When.Other);
         Assert.Equal(
-            ["liba=[1.0.0]"],
+            ["liba@[1.0.0]"],
             otherVariant.Dependencies.Select(V3.LockRelations.Encode).ToArray()
         );
 
