@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Seiko.LockV3;
 
 namespace Seiko;
 
@@ -17,7 +18,9 @@ internal sealed class OriginSource : ISeiSource
     // conditions the lock pinned. A replay builds from these instead of
     // re-choosing from the current declaration.
     private readonly Dictionary<string, LockedOrigin> _locked = new(StringComparer.Ordinal);
+    private readonly ResolutionTarget _target;
     private readonly string _rid;
+    private readonly OriginFileCache? _files;
     private SeikoLock? _rootLock;
     private bool _rootLockLoaded;
 
@@ -27,11 +30,28 @@ internal sealed class OriginSource : ISeiSource
         string rid,
         string? storeRoot = null
     )
+        : this(
+            specs,
+            root,
+            RidIdentity.IsWildcard(rid) ? ResolutionTarget.Other : ResolutionTarget.Concrete(rid),
+            storeRoot,
+            files: null
+        ) { }
+
+    internal OriginSource(
+        IEnumerable<OriginSpec> specs,
+        string root,
+        ResolutionTarget target,
+        string? storeRoot = null,
+        OriginFileCache? files = null
+    )
     {
         _specs = specs.ToDictionary(spec => spec.Name, StringComparer.Ordinal);
         Root = root;
-        _rid = rid;
+        _target = target;
+        _rid = target.IsOther ? "Other" : target.Rid!;
         StoreRoot = storeRoot;
+        _files = files;
     }
 
     public string Id => OriginPaths.SourceId;
@@ -321,9 +341,13 @@ internal sealed class OriginSource : ISeiSource
                             {
                                 Url = path,
                                 Sha256 = locked.Digest,
-                                Size = new FileInfo(path).Length,
+                                Size = SizeOf(path),
                             },
                             OriginPath = locked.Path,
+                            OriginSelectorRank =
+                                selector is not null && !RidIdentity.IsWildcard(selector.Rid)
+                                    ? 1
+                                    : 0,
                         },
                     ],
                 },
@@ -342,7 +366,7 @@ internal sealed class OriginSource : ISeiSource
         if (File.Exists(path))
         {
             ArchiveLimits.EnsureInputSize(new FileInfo(path).Length);
-            var actual = Hashing.Sha256File(path);
+            var actual = DigestOf(path);
             if (string.Equals(actual, digest, StringComparison.Ordinal))
             {
                 return path;
@@ -382,29 +406,7 @@ internal sealed class OriginSource : ISeiSource
         SeiManifest? first = null;
         foreach (var (stored, selector) in chosen)
         {
-            var path = OriginPaths.Resolve(stored, Root);
-            // Resolution reads the manifest too, so a missing original has to
-            // fall back before the download stage.
-            if (!File.Exists(path))
-            {
-                path = SnapshotFor(spec.Name, string.Empty, stored) ?? path;
-            }
-
-            if (!File.Exists(path))
-            {
-                var expected = ExpectedSnapshotDigest(spec.Name, stored);
-                throw new SeikoException(
-                    $"{spec.Name}: the origin file is gone and no snapshot matches"
-                        + (
-                            _preferred.TryGetValue(spec.Name, out var wanted)
-                                ? $"; {wanted} has no snapshot"
-                            : expected is not null ? $"; {expected} has no snapshot"
-                            : "; add it again"
-                        ),
-                    "checksum"
-                );
-            }
-
+            var path = DeclaredPath(spec.Name, stored);
             var manifest = ReadManifest(path, spec.Name);
             if (ExternalFiles.Count(manifest.Artifact) > 0)
             {
@@ -428,7 +430,6 @@ internal sealed class OriginSource : ISeiSource
             }
 
             var artifact = manifest.Artifact!;
-            ArchiveLimits.EnsureInputSize(new FileInfo(path).Length);
             artifacts.Add(
                 new ArtifactEntry
                 {
@@ -446,10 +447,12 @@ internal sealed class OriginSource : ISeiSource
                     Source = new ArtifactLocation
                     {
                         Url = path,
-                        Sha256 = Hashing.Sha256File(path),
-                        Size = new FileInfo(path).Length,
+                        Sha256 = DigestOf(path),
+                        Size = SizeOf(path),
                     },
                     OriginPath = stored,
+                    OriginSelectorRank =
+                        RidIdentity.IsWildcard(selector.Rid) ? 0 : 1,
                 }
             );
         }
@@ -545,7 +548,7 @@ internal sealed class OriginSource : ISeiSource
     }
 
     // Every selector whose rid matches is a candidate; the resolver's own
-    // prerequisite matching then chooses between them, so a file whose
+    // selector/artifact specificity then chooses between them, so a file whose
     // condition does not hold is never installed. Two candidates with the same
     // normalized condition leave it no way to choose (ADR-0044).
     private List<(string Path, OriginSelector Selector)> Choose(OriginSpec spec)
@@ -554,7 +557,11 @@ internal sealed class OriginSource : ISeiSource
         for (var i = 0; i < spec.Paths.Count; i++)
         {
             var selector = spec.Selectors[i];
-            if (RidIdentity.Matches(selector.Rid, _rid))
+            if (
+                _target.IsOther
+                    ? RidIdentity.IsWildcard(selector.Rid)
+                    : RidIdentity.Matches(selector.Rid, _target.Rid!)
+            )
             {
                 matches.Add((spec.Paths[i], selector));
             }
@@ -565,7 +572,10 @@ internal sealed class OriginSource : ISeiSource
             throw new SeikoException(
                 $"{spec.Name}: no origin file matches rid '{_rid}'",
                 "resolve"
-            );
+            )
+            {
+                IsUnsolvable = true,
+            };
         }
 
         for (var i = 1; i < matches.Count; i++)
@@ -594,6 +604,116 @@ internal sealed class OriginSource : ISeiSource
         return matches;
     }
 
+    private string DeclaredPath(string name, string stored)
+    {
+        var path = OriginPaths.Resolve(stored, Root);
+        // Resolution reads the manifest too, so a missing original has to
+        // fall back before the download stage.
+        if (!File.Exists(path))
+        {
+            path = SnapshotFor(name, string.Empty, stored) ?? path;
+        }
+
+        if (!File.Exists(path))
+        {
+            var expected = ExpectedSnapshotDigest(name, stored);
+            throw new SeikoException(
+                $"{name}: the origin file is gone and no snapshot matches"
+                    + (
+                        _preferred.TryGetValue(name, out var wanted)
+                            ? $"; {wanted} has no snapshot"
+                        : expected is not null ? $"; {expected} has no snapshot"
+                        : "; add it again"
+                    ),
+                "checksum"
+            );
+        }
+
+        ArchiveLimits.EnsureInputSize(new FileInfo(path).Length);
+        return path;
+    }
+
+    private string DigestOf(string path) =>
+        _files is null ? Hashing.Sha256File(path) : _files.Digest(path);
+
+    private long SizeOf(string path) =>
+        _files is null ? new FileInfo(path).Length : _files.Size(path);
+
+    // Discovery hooks: scan selectors and every declared origin manifest
+    // reachable from this declaration, adding concrete RID conditions and
+    // relation names without locking the choice to one target.
+    internal void Discover(
+        IReadOnlySet<string>? onlyNames,
+        Action<string> addRid,
+        Action<string> addName
+    )
+    {
+        foreach (var spec in _specs.Values.OrderBy(spec => spec.Name, StringComparer.Ordinal))
+        {
+            if (onlyNames is not null && !onlyNames.Contains(spec.Name))
+            {
+                continue;
+            }
+
+            for (var i = 0; i < spec.Paths.Count; i++)
+            {
+                var selector = spec.Selectors[i];
+                AddConditionRid(selector.Rid, addRid);
+                AddRelationNames(selector.Prerequisites, addName);
+                var path = DeclaredPath(spec.Name, spec.Paths[i]);
+                var manifest = ReadManifest(path, spec.Name);
+                var artifact = manifest.Artifact!;
+                AddConditionRid(artifact.Rid, addRid);
+                AddRelationNames(manifest.Dependencies, addName);
+                AddRelationNames(manifest.Prerequisites, addName);
+                AddRelationNames(manifest.OptionalPeers, addName);
+                AddRelationNames(manifest.Conflicts, addName);
+                AddRelationNames(artifact.Dependencies, addName);
+                AddRelationNames(artifact.Prerequisites, addName);
+                AddRelationNames(artifact.OptionalPeers, addName);
+                AddRelationNames(artifact.Conflicts, addName);
+                foreach (var group in artifact.DependencyGroups ?? [])
+                {
+                    if (group is null)
+                    {
+                        continue;
+                    }
+
+                    AddRelationNames(group.Dependencies, addName);
+                    AddRelationNames(group.Prerequisites, addName);
+                    AddRelationNames(group.OptionalPeers, addName);
+                    AddRelationNames(group.Conflicts, addName);
+                }
+            }
+        }
+    }
+
+    private static void AddConditionRid(string? rid, Action<string> addRid)
+    {
+        if (!RidIdentity.IsWildcard(rid))
+        {
+            var normalized = rid!.Trim().ToLowerInvariant();
+            if (normalized.Length > 0)
+            {
+                addRid(normalized);
+            }
+        }
+    }
+
+    private static void AddRelationNames(
+        IEnumerable<SeiDependency>? relations,
+        Action<string> addName
+    )
+    {
+        foreach (var relation in relations ?? [])
+        {
+            if (relation is not null && !string.IsNullOrEmpty(relation.Name))
+            {
+                addName(relation.Name);
+            }
+        }
+    }
+
     private sealed record LockedOrigin(
         string Path,
         string Digest,
@@ -604,7 +724,7 @@ internal sealed class OriginSource : ISeiSource
     // Whether the 4-only fields were written at all. The deserialized object
     // cannot say: an explicit null reads back like an omitted field, but a 3
     // manifest that wrote it still declared it (ADR-0045).
-    private sealed record ManifestHeader(
+    internal sealed record ManifestHeader(
         SeiManifest? Manifest,
         bool Preserve,
         bool DependencyGroups
@@ -612,9 +732,9 @@ internal sealed class OriginSource : ISeiSource
 
     private SeiManifest ReadManifest(string path, string name)
     {
-        var header = ReadManifestHeader(path)
+        var header = (_files is null ? ReadManifestHeader(path) : _files.Header(path))
             ?? throw new SeikoException($"{Path.GetFileName(path)}: sei.json is empty", "io");
-        var manifest = header.Manifest;
+        var manifest = header.Manifest!;
 
         // 1 predates the artifact object; there is no migration layer for
         // local files (ADR-0044, ADR-0031).
@@ -749,7 +869,7 @@ internal sealed class OriginSource : ISeiSource
 
     // Reads the root manifest entry only. The size limit applies to that entry,
     // not to the package (ADR-0024 limits the manifest read on its own).
-    private static ManifestHeader? ReadManifestHeader(string path)
+    internal static ManifestHeader? ReadManifestHeader(string path)
     {
         ArchiveLimits.EnsureInputSize(new FileInfo(path).Length);
         var file = Path.GetFileName(path);

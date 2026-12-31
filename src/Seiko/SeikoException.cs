@@ -11,6 +11,12 @@ public sealed class SeikoException : Exception
 
     public string? HintKey { get; init; }
 
+    // Set by the resolver when the search completed and only found no
+    // applicable artifact or an unsatisfied dependency constraint. Multi-
+    // platform coverage may classify that platform as unsupported; metadata,
+    // source, ambiguity and budget failures stay operation failures.
+    internal bool IsUnsolvable { get; set; }
+
     public SeikoException(string message)
         : base(message) { }
 
