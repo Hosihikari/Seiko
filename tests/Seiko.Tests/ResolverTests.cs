@@ -331,7 +331,7 @@ public sealed class ResolverTests
         Assert.Equal("resolve", error.Code);
         Assert.Contains("prerelease", error.Message, StringComparison.OrdinalIgnoreCase);
         Assert.False(File.Exists(Path.Combine(fixture.Root, "a.txt")));
-        Assert.False(File.Exists(Path.Combine(fixture.Root, "seiko.lock.json")));
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "seiko.lock")));
     }
 
     [Fact]

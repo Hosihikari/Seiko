@@ -802,7 +802,7 @@ public sealed class DependencyGroupTests
         // version, bytes and rid stay the same and only the group differs.
         // Which group is selected is the selection itself, so "keep" would
         // hide the switch.
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         var lockFile = LockFile.Read(lockPath)!;
         var app = lockFile.Sei.Single(sei => sei.Name == "app");
         app.Artifact.Group = 1;
@@ -1973,7 +1973,7 @@ public sealed class DependencyGroupTests
         // Hand-swap the recorded group. The merged relations still satisfy
         // the "1" replay because the lock's own list keeps "a", so replaying
         // blindly would accept a group the manifest does not support.
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         var text = File.ReadAllText(lockPath)
             .Replace("\"group\": 0", "\"group\": 1", StringComparison.Ordinal);
         File.WriteAllText(lockPath, text);
@@ -2030,7 +2030,7 @@ public sealed class DependencyGroupTests
         WriteConfig(originPath, Gated);
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         Assert.Equal(
             0,
             client.ReadLock(fixture.Root)!.Sei.Single(sei => sei.Name == "app").Artifact.Group

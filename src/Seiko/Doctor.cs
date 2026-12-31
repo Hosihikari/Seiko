@@ -91,7 +91,7 @@ public sealed class Doctor
         List<DoctorFinding> findings
     )
     {
-        var path = Path.Combine(root, "seiko.lock.json");
+        var path = Path.Combine(root, "seiko.lock");
         try
         {
             var lockFile = Seiko.LockV3.LockFile.Read(path);
@@ -565,7 +565,7 @@ public sealed class Doctor
                         Info(
                             "deploy-pending",
                             $"lock has changed since generation {state.Generation} was deployed; run `sk sync`",
-                            Path.Combine(root, "seiko.lock.json"),
+                            Path.Combine(root, "seiko.lock"),
                             "doctor.deploy-pending",
                             state.Generation
                         )

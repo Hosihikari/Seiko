@@ -332,7 +332,7 @@ public sealed class VersionIdentityTests
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.2.0]"));
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
-        var path = Path.Combine(fixture.Root, "seiko.lock.json");
+        var path = Path.Combine(fixture.Root, "seiko.lock");
         var lockFile = LockFile.Read(path)!;
         lockFile.Sei.Single().Version = "1.2";
         LockFile.Write(path, lockFile);

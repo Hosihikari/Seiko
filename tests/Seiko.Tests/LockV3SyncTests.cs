@@ -23,10 +23,10 @@ public sealed class LockV3SyncTests
     }
 
     private static V3.SeikoLock ReadLock(Fixture fixture) =>
-        V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock.json"))!;
+        V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
 
     private static string LockPath(Fixture fixture) =>
-        Path.Combine(fixture.Root, "seiko.lock.json");
+        Path.Combine(fixture.Root, "seiko.lock");
 
     private static JsonNode ReadJson(string path) => JsonNode.Parse(File.ReadAllText(path))!;
 
@@ -157,6 +157,41 @@ public sealed class LockV3SyncTests
         Assert.False(File.Exists(Path.Combine(fixture.Root, "hello.txt")));
         Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "state.json")));
         Assert.False(Directory.Exists(Path.Combine(fixture.Root, ".seiko", "generations")));
+    }
+
+    [Fact]
+    public void Sync_WritesSeikoLockAndIgnoresLegacySeikoLockJson()
+    {
+        using var fixture = new Fixture();
+        AddHello(fixture);
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var legacyPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        const string legacy = "{ this is not a lock and must not be read";
+        File.WriteAllText(legacyPath, legacy);
+        var client = new SeikoClient();
+
+        var result = client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(1, result.SeiInstalled);
+        var lockFile = ReadLock(fixture);
+        Assert.Equal(3, lockFile.SchemaVersion);
+        Assert.Equal(["hello"], lockFile.Direct);
+        Assert.Equal("hello", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+        Assert.Equal(legacy, File.ReadAllText(legacyPath));
+
+        // A later lock command keeps using seiko.lock and leaves the old file alone.
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "two" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[2.0.0]"));
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        Assert.Equal("2.0.0", Assert.Single(ReadLock(fixture).Sei).Version);
+        Assert.Equal(legacy, File.ReadAllText(legacyPath));
     }
 
     [Fact]

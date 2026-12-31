@@ -247,7 +247,7 @@ public sealed partial class SeikoClient
         // afterwards so this run resolves, locks and deploys what is on disk.
         var config = ConfigLoader.Load(root);
         var rid = TargetRid(config);
-        var lockPath = Path.Combine(root, "seiko.lock.json");
+        var lockPath = Path.Combine(root, "seiko.lock");
         var existingV3 = V3.LockFile.Read(lockPath);
         var existingLock =
             existingV3 is null ? null : LockV3Projection.ToLegacy(existingV3, rid);
@@ -261,8 +261,8 @@ public sealed partial class SeikoClient
         {
             throw new SeikoException(
                 mode == SyncMode.Frozen
-                    ? "--frozen requires seiko.lock.json"
-                    : "--locked requires seiko.lock.json",
+                    ? "--frozen requires seiko.lock"
+                    : "--locked requires seiko.lock",
                 "lock"
             );
         }
@@ -1481,7 +1481,7 @@ public sealed partial class SeikoClient
             }
         }
 
-        var existingLock = LockFile.Read(Path.Combine(root, "seiko.lock.json"));
+        var existingLock = LockFile.Read(Path.Combine(root, "seiko.lock"));
 
         // The pre-resolution below reads metadata before SyncLocked's own
         // pre-check would, so it has to be pre-checked too — otherwise it
@@ -1942,7 +1942,7 @@ public sealed partial class SeikoClient
         V3.SeikoLock? existing = null;
         try
         {
-            existing = V3.LockFile.Read(Path.Combine(root, "seiko.lock.json"));
+            existing = V3.LockFile.Read(Path.Combine(root, "seiko.lock"));
         }
         catch (SeikoException)
         {
@@ -2157,7 +2157,7 @@ public sealed partial class SeikoClient
             string.Equals(origin.Name, name, StringComparison.Ordinal)
         );
 
-        var existingLock = LockFile.Read(Path.Combine(root, "seiko.lock.json"));
+        var existingLock = LockFile.Read(Path.Combine(root, "seiko.lock"));
         SourceScope? preloaded = null;
         var preSession = new DownloadSession(jobs, cancellationToken);
         try
@@ -3155,7 +3155,7 @@ public sealed partial class SeikoClient
 
             if (
                 referenced.Count == 0
-                && LockFile.Read(Path.Combine(root, "seiko.lock.json")) is null
+                && LockFile.Read(Path.Combine(root, "seiko.lock")) is null
             )
             {
                 throw new SeikoException("no lock; run `sk sync`", "lock");
@@ -3342,7 +3342,7 @@ public sealed partial class SeikoClient
 
     private static IEnumerable<string> RootLockPaths(string root)
     {
-        yield return Path.Combine(root, "seiko.lock.json");
+        yield return Path.Combine(root, "seiko.lock");
         var generations = Path.Combine(root, ".seiko", "generations");
         if (!Directory.Exists(generations))
         {
@@ -3584,7 +3584,7 @@ public sealed partial class SeikoClient
             : "";
         var configChanges = DiffLines(currentConfig, targetSnapshot.ConfigText, "config");
 
-        var currentLock = V3.LockFile.Read(Path.Combine(root, "seiko.lock.json"))
+        var currentLock = V3.LockFile.Read(Path.Combine(root, "seiko.lock"))
             ?? throw new SeikoException("no lock; run `sk sync`", "lock");
         var lockChanges = LockDiff.DescribeChanges(currentLock, targetSnapshot.LockV3).ToList();
 
@@ -4377,7 +4377,7 @@ public sealed partial class SeikoClient
     public IReadOnlyList<IReadOnlyList<WhyLink>> WhyDetailed(string root, string name)
     {
         root = Path.GetFullPath(root);
-        var lockFile = LockFile.Read(Path.Combine(root, "seiko.lock.json"))
+        var lockFile = LockFile.Read(Path.Combine(root, "seiko.lock"))
             ?? throw new SeikoException("no lock; run `sk sync`", "lock");
         var byName = lockFile.Sei.ToDictionary(sei => sei.Name, StringComparer.Ordinal);
         if (!byName.ContainsKey(name))
@@ -4498,7 +4498,7 @@ public sealed partial class SeikoClient
     )
     {
         root = Path.GetFullPath(root);
-        var lockFile = LockFile.Read(Path.Combine(root, "seiko.lock.json"))
+        var lockFile = LockFile.Read(Path.Combine(root, "seiko.lock"))
             ?? throw new SeikoException("no lock; run `sk sync`", "lock");
         var config = ConfigLoader.Load(root);
         var storePath = Path.GetFullPath(storeRoot ?? DefaultStorePath());
@@ -4628,7 +4628,7 @@ public sealed partial class SeikoClient
     )
     {
         root = Path.GetFullPath(root);
-        var lockFile = LockFile.Read(Path.Combine(root, "seiko.lock.json"));
+        var lockFile = LockFile.Read(Path.Combine(root, "seiko.lock"));
         if (lockFile is null)
         {
             return [];
@@ -5093,7 +5093,7 @@ public sealed partial class SeikoClient
     }
 
     public SeikoLock? ReadLock(string root) =>
-        LockFile.Read(Path.Combine(Path.GetFullPath(root), "seiko.lock.json"));
+        LockFile.Read(Path.Combine(Path.GetFullPath(root), "seiko.lock"));
 
     // The configured rid selects the target platform; an absent or blank
     // override follows the host. Every command resolves, checks, and reports

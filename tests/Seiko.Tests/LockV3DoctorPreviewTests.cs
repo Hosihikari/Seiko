@@ -99,7 +99,7 @@ public sealed class LockV3DoctorPreviewTests
         fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.0.0]"));
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
-        var lockBefore = File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock.json"));
+        var lockBefore = File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock"));
         var configBefore = File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.conf"));
 
         var data = RunCli(
@@ -137,7 +137,7 @@ public sealed class LockV3DoctorPreviewTests
         Assert.Equal("win-x64", deployedChange["platform"]!.GetValue<string>());
         Assert.False(data["downloaded"]!.GetValue<bool>());
 
-        Assert.Equal(lockBefore, File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock.json")));
+        Assert.Equal(lockBefore, File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock")));
         Assert.Equal(
             configBefore,
             File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.conf"))
@@ -199,7 +199,7 @@ public sealed class LockV3DoctorPreviewTests
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
-        var lockBefore = File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock.json"));
+        var lockBefore = File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock"));
 
         var data = RunCli(
             fixture,
@@ -224,7 +224,7 @@ public sealed class LockV3DoctorPreviewTests
         Assert.Equal("coverage scope changed", coverage["message"]!.GetValue<string>());
         Assert.Null(coverage["platform"]);
         Assert.Empty(data["deploymentChanges"]!.AsArray());
-        Assert.Equal(lockBefore, File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock.json")));
+        Assert.Equal(lockBefore, File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock")));
 
         var (human, _, exitCode) = Cli.Run(
             [
@@ -273,7 +273,7 @@ public sealed class LockV3DoctorPreviewTests
         Assert.Equal(
             "2.0.0",
             V3.LockFile
-                .Read(Path.Combine(fixture.Root, "seiko.lock.json"))!
+                .Read(Path.Combine(fixture.Root, "seiko.lock"))!
                 .Slice("win-x64")
                 .Find("hello")!
                 .Version
@@ -681,7 +681,7 @@ public sealed class LockV3DoctorPreviewTests
         Assert.Equal(
             "2.0.0",
             V3.LockFile
-                .Read(Path.Combine(fixture.Root, "seiko.lock.json"))!
+                .Read(Path.Combine(fixture.Root, "seiko.lock"))!
                 .Slice("win-x64")
                 .Find("hello")!
                 .Version
@@ -735,7 +735,7 @@ public sealed class LockV3DoctorPreviewTests
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
         new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
         var digest = V3.LockFile
-            .Read(Path.Combine(fixture.Root, "seiko.lock.json"))!
+            .Read(Path.Combine(fixture.Root, "seiko.lock"))!
             .Slice("win-x64")
             .Find("hello")!
             .Artifact.Sha256;

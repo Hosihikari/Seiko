@@ -21,24 +21,20 @@ run "$mcp" --help >/dev/null
 
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
-# The current lock format is the only one 0.3 reads; an old fixture would be
-# rejected by design, so this must track the schema the build produces.
-cat > "$root/seiko.lock.json" <<'JSON'
+# The current lock format is v3; write a valid universal lock so `list`
+# finds the smoke package on every host platform.
+cat > "$root/seiko.lock" <<'JSON'
 {
-  "schemaVersion": 2,
-  "target": { "rid": "smoke" },
-  "sources": ["official"],
+  "schemaVersion": 3,
+  "direct": ["smoke"],
   "sei": [
     {
       "name": "smoke",
       "version": "1.0.0",
       "source": "official",
-      "direct": true,
-      "artifact": { "sha256": "", "rid": "smoke" },
-      "dependencies": [],
-      "prerequisites": [],
-      "optionalPeers": [],
-      "conflicts": []
+      "artifacts": [
+        { "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+      ]
     }
   ]
 }

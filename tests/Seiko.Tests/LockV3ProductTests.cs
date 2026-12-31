@@ -132,7 +132,7 @@ public sealed class LockV3ProductTests
         Assert.Equal(
             "2.0.0",
             V3.LockFile
-                .Read(Path.Combine(fixture.Root, "seiko.lock.json"))!
+                .Read(Path.Combine(fixture.Root, "seiko.lock"))!
                 .Slice("win-x64")
                 .Find("hello")!
                 .Version
@@ -488,7 +488,7 @@ public sealed class LockV3ProductTests
         fixture.WriteConfig("win-x64", new SpecFixture("demo", "[1.0.0]"));
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
-        var lockFile = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock.json"))!;
+        var lockFile = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
         Assert.NotNull(lockFile.Coverage);
         Assert.True(lockFile.Coverage!.Other);
         Assert.Equal(["linux-x64"], lockFile.Coverage.Supported);
@@ -521,7 +521,7 @@ public sealed class LockV3ProductTests
         );
         fixture.WriteConfig("win-x64", new SpecFixture("demo", "[2.0.0]"));
         client.Lock(fixture.Root, fixture.StoreDirectory);
-        var updatedLock = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock.json"))!;
+        var updatedLock = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
         Assert.True(updatedLock.Coverage!.Other);
         var updated = client.ListAllPlatforms(fixture.Root);
         var updatedLinux = Assert.Single(updated.Targets);
@@ -696,7 +696,7 @@ public sealed class LockV3ProductTests
             noSync: true
         );
 
-        var lockFile = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock.json"))!;
+        var lockFile = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
         Assert.Equal("1.0.0", lockFile.Slice("win-x64").Find("lib")!.Version);
         Assert.Equal("2.0.0", lockFile.Slice("linux-x64").Find("lib")!.Version);
         Assert.Equal("win1", File.ReadAllText(Path.Combine(fixture.Root, "lib.txt")));
@@ -1172,7 +1172,7 @@ public sealed class LockV3ProductTests
         var raw = CallTool(server, "lock", new JsonObject { ["root"] = fixture.Root });
         Assert.False(raw["isError"]!.GetValue<bool>());
         var text = ToolText(raw);
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         Assert.Equal(File.ReadAllText(lockPath), text);
         var document = JsonNode.Parse(text)!;
         Assert.Equal(3, document["schemaVersion"]!.GetValue<int>());
@@ -1228,7 +1228,7 @@ public sealed class LockV3ProductTests
         var list = client.ListAllPlatforms(fixture.Root, locked: true);
         var tree = client.TreeAllPlatforms(fixture.Root);
         var why = client.WhyAllPlatforms(fixture.Root, "pkg00");
-        var raw = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock.json"));
+        var raw = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"));
         stopwatch.Stop();
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 

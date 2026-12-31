@@ -576,7 +576,7 @@ public sealed class OriginTests
         fixture.WriteConfig("win-x64");
         var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one");
         new SeikoClient().Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(lockPath))!;
         node["sei"]![0]!["artifacts"]![0]!["originPath"] = Path.Combine(fixture.Root, path)
             .Replace('\\', '/');
@@ -627,7 +627,7 @@ public sealed class OriginTests
             storeRoot: fixture.StoreDirectory
         );
         var client = new SeikoClient();
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(lockPath))!;
         var lockedArtifact = node["sei"]![0]!["artifacts"]!
             .AsArray()
@@ -2068,7 +2068,7 @@ public sealed class OriginTests
             dependencies: [("b", null), ("a", null)]
         );
         new SeikoClient().Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
-        File.Delete(Path.Combine(fixture.Root, "seiko.lock.json"));
+        File.Delete(Path.Combine(fixture.Root, "seiko.lock"));
         var cache = Path.Combine(fixture.StoreDirectory, ".metadata");
         var index = new Uri(server.BaseUrl.TrimEnd('/') + "/index.json");
         var keep = new[] { "a", "b" }
@@ -2221,7 +2221,7 @@ public sealed class OriginTests
         );
         var client = new SeikoClient();
         client.Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(lockPath))!;
         node["sei"]!.AsArray().Single(item => item!["name"]!.GetValue<string>() == "x")!["source"] =
             "first";
@@ -3047,7 +3047,7 @@ public sealed class OriginTests
                 + $"sources = [ {{ id = \"local\", index = \"{local.Replace('\\', '/')}/index.json\" }} ]\n"
                 + "rid = \"win-x64\"\nsei = [ { name = \"a\", version = \"[1.0.0]\" } ]\n"
         );
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(lockPath))!;
         node["sei"]!.AsArray()[0]!["source"] = "local";
         File.WriteAllText(lockPath, node.ToJsonString());
@@ -3589,7 +3589,7 @@ public sealed class OriginTests
                 + $"sources = [ {{ id = \"local\", index = \"{local.Replace('\\', '/')}/index.json\" }} ]\n"
                 + "rid = \"win-x64\"\nsei = [ { name = \"a\", version = \"[1.0.0]\" } ]\n"
         );
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(lockPath))!;
         node["sei"]!.AsArray()[0]!["source"] = "local";
         File.WriteAllText(lockPath, node.ToJsonString());
@@ -3834,7 +3834,7 @@ public sealed class OriginTests
             // The mismatch itself is not what this test is about.
         }
 
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         var lockNode = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(lockPath))!;
         var lockedA = lockNode["sei"]!.AsArray()
             .Single(item => item!["name"]!.GetValue<string>() == "a")!;
@@ -5376,7 +5376,7 @@ public sealed class OriginTests
         }
         catch (SeikoException) { }
 
-        File.Delete(Path.Combine(fixture.Root, "seiko.lock.json"));
+        File.Delete(Path.Combine(fixture.Root, "seiko.lock"));
         WriteOriginConfig(fixture, "hello", "dist/hello.sei", "selectors = [ { rid = \"*\" } ]");
 
         // Make a second name a gap as well, so failure and gap coexist: a
@@ -5749,7 +5749,7 @@ public sealed class OriginTests
             }
             catch (SeikoException) { }
         }
-        File.Delete(Path.Combine(fixture.Root, "seiko.lock.json"));
+        File.Delete(Path.Combine(fixture.Root, "seiko.lock"));
 
         var config = ConfigLoader.Load(fixture.Root);
         var sources = LoadSourcesForTest(config, fixture);
@@ -5873,7 +5873,7 @@ public sealed class OriginTests
             fixture.StoreDirectory,
             fixture.Root,
             config.Sei,
-            existing: LockFile.Read(Path.Combine(fixture.Root, "seiko.lock.json")),
+            existing: LockFile.Read(Path.Combine(fixture.Root, "seiko.lock")),
             rid: "win-x64"
         );
 
@@ -6339,7 +6339,7 @@ public sealed class OriginTests
             fixture.Rel("dist/hello.sei"),
             storeRoot: fixture.StoreDirectory
         );
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         var lockFile = LockFile.Read(lockPath)!;
         lockFile.Sei.Single().Version = "1.0";
         LockFile.Write(lockPath, lockFile);

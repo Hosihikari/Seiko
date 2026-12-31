@@ -53,7 +53,7 @@ public sealed partial class SeikoClient
         var storePath = Path.GetFullPath(storeRoot ?? DefaultStorePath());
         using var rootLock = (check || dryRun) ? null : EnterRoot(storePath, root);
         var config = ConfigLoader.Load(root);
-        var lockPath = Path.Combine(root, "seiko.lock.json");
+        var lockPath = Path.Combine(root, "seiko.lock");
         V3.SeikoLock? existing;
         if (regenerate)
         {
@@ -73,7 +73,7 @@ public sealed partial class SeikoClient
 
         if (check && existing is null)
         {
-            throw new SeikoException("--check requires seiko.lock.json", "lock");
+            throw new SeikoException("--check requires seiko.lock", "lock");
         }
 
         var explicitRids =

@@ -205,7 +205,7 @@ internal sealed class OriginSource : ISeiSource
     {
         if (!_rootLockLoaded)
         {
-            _rootLock = LockFile.Read(Path.Combine(Root, "seiko.lock.json"));
+            _rootLock = LockFile.Read(Path.Combine(Root, "seiko.lock"));
             _rootLockLoaded = true;
         }
 

@@ -205,7 +205,7 @@ public sealed class CliUnicodePathTests
         )!;
         var artifact = index.Versions.Single().Artifacts.Single();
         LockFile.Write(
-            Path.Combine(fixture.Root, "seiko.lock.json"),
+            Path.Combine(fixture.Root, "seiko.lock"),
             new SeikoLock
             {
                 Target = new PlatformInfo { Rid = "win-x64" },

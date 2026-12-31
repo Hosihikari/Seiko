@@ -24,7 +24,7 @@ public sealed partial class SeikoClient
     )
     {
         var rid = TargetRid(config);
-        var lockPath = Path.Combine(root, "seiko.lock.json");
+        var lockPath = Path.Combine(root, "seiko.lock");
         var existingV3 = V3.LockFile.Read(lockPath);
         using var sources = LockSourceSet.Open(
             config,
@@ -87,7 +87,7 @@ public sealed partial class SeikoClient
                 transaction.WillChange("seiko.conf");
             }
 
-            transaction.WillChange("seiko.lock.json");
+            transaction.WillChange("seiko.lock");
             transaction.WriteJournal();
             if (writeConfig)
             {

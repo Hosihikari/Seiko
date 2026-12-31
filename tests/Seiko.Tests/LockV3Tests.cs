@@ -154,7 +154,7 @@ public sealed class LockV3Tests
         Directory.CreateDirectory(directory);
         try
         {
-            var path = Path.Combine(directory, "seiko.lock.json");
+            var path = Path.Combine(directory, "seiko.lock");
             V3.LockFile.Write(path, MultiPlatform());
 
             var bytes = File.ReadAllBytes(path);
@@ -1079,7 +1079,7 @@ public sealed class LockV3Tests
         Directory.CreateDirectory(directory);
         try
         {
-            var path = Path.Combine(directory, "seiko.lock.json");
+            var path = Path.Combine(directory, "seiko.lock");
             V3.LockFile.Write(path, MultiPlatform());
             var before = File.ReadAllBytes(path);
 

@@ -82,7 +82,7 @@ public sealed class LockReplayTests
         Directory.CreateDirectory(directory);
         try
         {
-            var path = Path.Combine(directory, "seiko.lock.json");
+            var path = Path.Combine(directory, "seiko.lock");
             File.WriteAllText(
                 path,
                 """{"schemaVersion":2,"target":{"rid":"win-x64"},"sources":[],"sei":null}"""
@@ -112,7 +112,7 @@ public sealed class LockReplayTests
         {
             var lockFile = Lock("a", new string('a', 64));
             lockFile.Sei[0].Dependencies = [null!];
-            var path = Path.Combine(directory, "seiko.lock.json");
+            var path = Path.Combine(directory, "seiko.lock");
             File.WriteAllBytes(
                 path,
                 JsonSerializer.SerializeToUtf8Bytes(lockFile, SeikoJsonContext.Default.SeikoLock)

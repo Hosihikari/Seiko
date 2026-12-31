@@ -273,9 +273,11 @@ public sealed class SecurityTests
 
     [Theory]
     [InlineData("seiko.conf")]
+    [InlineData("seiko.lock")]
     [InlineData("seiko.lock.json")]
     [InlineData(".seiko/state.json")]
     [InlineData("SEIKO.CONF")]
+    [InlineData("SEIKO.LOCK")]
     [InlineData("SEIKO.LOCK.JSON")]
     [InlineData(".SEIKO/state.json")]
     public void Sync_RejectsReservedControlPaths(string path)
