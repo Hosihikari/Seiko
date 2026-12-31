@@ -1,6 +1,6 @@
 # Sharing an environment
 
-`seiko.conf` plus a `seiko.lock.json` produced from it are the shareable unit.
+`seiko.conf` plus a `seiko.lock` produced from it are the shareable unit.
 Copy both into another root and run:
 
 ```bash
@@ -26,7 +26,7 @@ resolution fails with an executable hint.
 Regenerate the lock online with:
 
 ```bash
-sk sync          # writes seiko.lock.json for the configured rid
+sk sync          # writes seiko.lock for the configured rid
 sk sync --locked # verifies the lock still matches the declaration
 ```
 

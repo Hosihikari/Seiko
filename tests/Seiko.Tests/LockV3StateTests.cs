@@ -32,10 +32,10 @@ public sealed class LockV3StateTests
         )!;
 
     private static V3.SeikoLock ReadLockV3(Fixture fixture) =>
-        V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock.json"))!;
+        V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
 
     private static string LockPath(Fixture fixture) =>
-        Path.Combine(fixture.Root, "seiko.lock.json");
+        Path.Combine(fixture.Root, "seiko.lock");
 
     private static string SnapshotPath(Fixture fixture, int generation, string name) =>
         Path.Combine(fixture.Root, ".seiko", "generations", generation.ToString(), name);

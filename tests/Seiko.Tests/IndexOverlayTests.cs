@@ -47,7 +47,7 @@ public sealed class IndexOverlayTests
 
         var result = new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
 
-        var lockFile = LockFile.Read(Path.Combine(fixture.Root, "seiko.lock.json"))!;
+        var lockFile = LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
         Assert.Equal("1.0.0", Assert.Single(lockFile.Sei).Version);
         Assert.Equal(1, result.SeiInstalled);
     }
@@ -66,7 +66,7 @@ public sealed class IndexOverlayTests
 
         new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
 
-        var lockFile = LockFile.Read(Path.Combine(fixture.Root, "seiko.lock.json"))!;
+        var lockFile = LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
         Assert.Equal("1.0.0", Assert.Single(lockFile.Sei).Version);
     }
 
@@ -91,7 +91,7 @@ public sealed class IndexOverlayTests
 
         new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
 
-        var lockFile = LockFile.Read(Path.Combine(fixture.Root, "seiko.lock.json"))!;
+        var lockFile = LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
         Assert.Equal("1.0.0", Assert.Single(lockFile.Sei).Version);
     }
 

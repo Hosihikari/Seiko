@@ -159,7 +159,7 @@ public sealed class SyncModeTests
         fixture.WriteConfig("win-x64", new SpecFixture("app", "[1.0.0]"));
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(lockPath))!;
         var packages = node["sei"]!.AsArray();
         foreach (
@@ -277,7 +277,7 @@ public sealed class SyncModeTests
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
 
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         File.AppendAllText(lockPath, "\n");
         var before = File.ReadAllText(lockPath);
 

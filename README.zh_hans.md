@@ -62,12 +62,12 @@ sk list            # 对比实际安装与锁定结果
 | 命令                                            | 说明                                                                                                                                                                                    |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sk init`                                       | 原子写入最小 `seiko.conf`，包含必填 `schemaVersion` 与默认源 `official`；可保留、删除或替换它，也可同时配置多个源（包括自建源）。                                                       |
-| `sk sync [--frozen \| --locked]`                | 读 `seiko.conf`，从配置的静态索引（本地或 HTTPS）解析 sei，按 `rid` 与构件前置条件选构件并校验 SHA-256，部署到安装根，写 `seiko.lock.json`，并显示解析到的安装根。`sk install` 是别名。 |
+| `sk sync [--frozen \| --locked]`                | 读 `seiko.conf`，从配置的静态索引（本地或 HTTPS）解析 sei，按 `rid` 与构件前置条件选构件并校验 SHA-256，部署到安装根，写 `seiko.lock`，并显示解析到的安装根。`sk install` 是别名。 |
 | `sk add <name>[@range]... [--remove <name>]...` | 在同一事务里修改直接声明并同步。不带范围写入 `[版本, 下一主版本)`（`0.y.z` 为下一小版本）；重复 `add A` 在现有范围内重新解析 A。                                                        |
 | `sk add <path>`                                 | 改为安装本地 `.sei` 文件；见[本地 `.sei` 文件](#本地-sei-文件)。                                                                                                                        |
 | `sk remove <name> [--purge]`                    | 移除直接声明并同步。`--purge` 把 `config/seiko/<name>.conf` 与 `data/seiko/<name>/` 移入事务 trash，提交后删除；默认保留 config/data。                                                  |
 | `sk update [name] [--latest]`                   | 在同一事务里更新直接声明并同步；`--no-sync` 只更新声明与完整锁，不部署。                                                                                                                                             |
-| `sk lock [--rid <rid>]... [--universal] [--regenerate]` | 求解完整覆盖范围并写入 `seiko.lock.json`，不部署也不创建代际；`--check` 只校验不写，`--dry-run` 预览锁变化。                                                                                                       |
+| `sk lock [--rid <rid>]... [--universal] [--regenerate]` | 求解完整覆盖范围并写入 `seiko.lock`，不部署也不创建代际；`--check` 只校验不写，`--dry-run` 预览锁变化。                                                                                                       |
 | `sk rollback [--to <n>] [--allow-rid-change]`   | 从存储恢复某一代的配置、完整 v3 锁、实际部署 RID 与部署；跨 RID 回滚必须传 `--allow-rid-change`；目标代缺失的构件会重新下载。                                                                                          |
 
 ### 查看
@@ -180,7 +180,7 @@ Claude Desktop（`claude_desktop_config.json`）：
 
 ## 升级到锁格式 v3
 
-v2 锁格式直接淘汰，不提供自动迁移或降级工具；v3 客户端会拒绝读取 v2。需显式重建锁：
+根锁文件名为 `seiko.lock`（内容仍为 JSON）。v0.5.x 及更早留下的 `seiko.lock.json` 不读取、不迁移、也不被覆盖，可以留在原地。v2 锁格式直接淘汰，不提供自动迁移或降级工具；v3 客户端会拒绝读取 v2 schema。需显式重建锁：
 
 ```bash
 sk lock --regenerate

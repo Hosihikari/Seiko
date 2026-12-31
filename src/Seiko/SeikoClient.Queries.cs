@@ -20,7 +20,7 @@ public sealed partial class SeikoClient
     }
 
     internal static V3.SeikoLock? ReadLockV3(string root) =>
-        V3.LockFile.Read(Path.Combine(Path.GetFullPath(root), "seiko.lock.json"));
+        V3.LockFile.Read(Path.Combine(Path.GetFullPath(root), "seiko.lock"));
 
     private static Dictionary<string, string>? Selectors(string? artifactRid) =>
         string.IsNullOrWhiteSpace(artifactRid) || RidIdentity.IsWildcard(artifactRid)

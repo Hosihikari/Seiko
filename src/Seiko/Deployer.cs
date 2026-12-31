@@ -545,7 +545,7 @@ public static class Deployer
 
             if (writeLock)
             {
-                transaction.WillChange("seiko.lock.json");
+                transaction.WillChange("seiko.lock");
             }
 
             if (Directory.Exists(generationDirectory))
@@ -870,7 +870,7 @@ public static class Deployer
             if (writeLock)
             {
                 Seiko.LockV3.LockFile.Write(
-                    Path.Combine(root, "seiko.lock.json"),
+                    Path.Combine(root, "seiko.lock"),
                     fullLockV3
                 );
             }
@@ -1600,6 +1600,9 @@ public static class Deployer
         // harmless.
         const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
         return relative.Equals("seiko.conf", comparison)
+            || relative.Equals("seiko.lock", comparison)
+            // The old root lock name stays reserved so a leftover
+            // seiko.lock.json from v0.5.x is not overwritten by a package.
             || relative.Equals("seiko.lock.json", comparison)
             || relative.Equals(".seiko", comparison)
             || relative.StartsWith(".seiko/", comparison);

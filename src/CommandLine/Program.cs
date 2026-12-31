@@ -2502,7 +2502,7 @@ static int Info(
 
 static string? InstalledVersion(string root, string name)
 {
-    var lockFile = LockFile.Read(Path.Combine(root, "seiko.lock.json"));
+    var lockFile = LockFile.Read(Path.Combine(root, "seiko.lock"));
     return lockFile?.Sei.FirstOrDefault(sei => sei.Name == name)?.Version;
 }
 

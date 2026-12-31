@@ -210,7 +210,7 @@ public sealed class SyncTests
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         var first = File.ReadAllText(lockPath);
 
         client.Sync(fixture.Root, fixture.StoreDirectory);

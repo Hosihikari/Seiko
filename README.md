@@ -62,12 +62,12 @@ sk list            # compare installed and locked packages
 | Command                                         | Description                                                                                                                                                                                                                                                                             |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sk init`                                       | Atomically writes a minimal `seiko.conf` with the required `schemaVersion` and the default source `official`; keep, remove, or replace it, or configure multiple sources alongside it (including self-hosted ones).                                                                     |
-| `sk sync [--frozen \| --locked]`                | Reads `seiko.conf`, resolves sei from configured static indexes (local or HTTPS), selects an artifact by `rid` and artifact prerequisites, verifies SHA-256, deploys files into the install root, and writes `seiko.lock.json`. The resolved root is printed. `sk install` is an alias. |
+| `sk sync [--frozen \| --locked]`                | Reads `seiko.conf`, resolves sei from configured static indexes (local or HTTPS), selects an artifact by `rid` and artifact prerequisites, verifies SHA-256, deploys files into the install root, and writes `seiko.lock`. The resolved root is printed. `sk install` is an alias. |
 | `sk add <name>[@range]... [--remove <name>]...` | Edits direct declarations and syncs in one transaction. Adding without a range records `[version, next-major)` (or the next minor for `0.y.z`); repeating `add A` re-resolves A within its range.                                                                                       |
 | `sk add <path>`                                 | Installs a local `.sei` file instead; see [Local `.sei` files](#local-sei-files).                                                                                                                                                                                                       |
 | `sk remove <name> [--purge]`                    | Removes a direct declaration and syncs. `--purge` moves `config/seiko/<name>.conf` and `data/seiko/<name>/` into the transaction trash and deletes them on commit; config/data are kept by default.                                                                                     |
 | `sk update [name] [--latest]`                   | Updates direct declarations and syncs in one transaction; `--no-sync` updates declarations and the lock without deploying.                                                                                                                                                               |
-| `sk lock [--rid <rid>]... [--universal] [--regenerate]` | Resolves the full coverage scope and writes `seiko.lock.json` without deploying or creating a generation; `--check` verifies without writing and `--dry-run` previews lock changes.                                                                                               |
+| `sk lock [--rid <rid>]... [--universal] [--regenerate]` | Resolves the full coverage scope and writes `seiko.lock` without deploying or creating a generation; `--check` verifies without writing and `--dry-run` previews lock changes.                                                                                               |
 | `sk rollback [--to <n>] [--allow-rid-change]`   | Restores a generation's config, full v3 lock, actual deployed RID, and deployment from the store; cross-RID rollback requires `--allow-rid-change`; missing target artifacts are downloaded again.                                                                                       |
 
 ### Inspect
@@ -180,7 +180,7 @@ Add `"--allow-mutations"` to `args` to enable mutation tools. `seiko-mcp --help`
 
 ## Upgrading to lock format v3
 
-The v2 lock format is retired without an automatic migration or downgrade tool; a v3 client rejects it. Rebuild the lock explicitly:
+The root lock file is `seiko.lock` (still JSON). A `seiko.lock.json` left by v0.5.x or earlier is not read, not migrated, and not overwritten; it can stay where it is. The v2 lock format is retired without an automatic migration or downgrade tool; a v3 client rejects v2 schema. Rebuild the lock explicitly:
 
 ```bash
 sk lock --regenerate

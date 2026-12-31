@@ -89,14 +89,14 @@ public sealed class AddTests
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
-        var lockBefore = File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock.json"));
+        var lockBefore = File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock"));
         fixture.CorruptChecksum("other");
 
         Assert.Throws<SeikoException>(() =>
             client.Add(fixture.Root, "other", storeRoot: fixture.StoreDirectory)
         );
 
-        Assert.Equal(lockBefore, File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock.json")));
+        Assert.Equal(lockBefore, File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock")));
         Assert.Equal("one", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
         Assert.False(File.Exists(Path.Combine(fixture.Root, "other.txt")));
         Assert.Single(ConfigLoader.Load(fixture.Root).Sei);

@@ -29,7 +29,7 @@ public sealed class R2ProbeTests
         File.WriteAllText(deployed, "ADOPTED");
         client.Sync(fixture.Root, fixture.StoreDirectory, adopt: true);
         client.Sync(fixture.Root, fixture.StoreDirectory, force: true);
-        var lockBefore = File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock.json"));
+        var lockBefore = File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock"));
         File.WriteAllText(
             Path.Combine(fixture.Root, ".seiko", "generations", "2", "adopted", "hello.txt"),
             "CORRUPTED SNAPSHOT"
@@ -42,7 +42,7 @@ public sealed class R2ProbeTests
         Assert.Equal("checksum", error.Code);
         Assert.Contains("corrupted", error.Message);
         Assert.Equal("v1", File.ReadAllText(deployed));
-        Assert.Equal(lockBefore, File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock.json")));
+        Assert.Equal(lockBefore, File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.lock")));
     }
 
     [Fact]

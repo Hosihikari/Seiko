@@ -1017,11 +1017,11 @@ public sealed class DeployTransactionTests
         var root = fixture.Root;
         var stateDirectory = Path.Combine(root, ".seiko");
         Directory.CreateDirectory(stateDirectory);
-        var lockFile = Path.Combine(root, "seiko.lock.json");
+        var lockFile = Path.Combine(root, "seiko.lock");
         File.WriteAllText(lockFile, "keep");
         var journal = new DeploymentJournal
         {
-            Entries = [new DeploymentJournalEntry { Path = "seiko.lock.json", Existed = false }],
+            Entries = [new DeploymentJournalEntry { Path = "seiko.lock", Existed = false }],
         };
         File.WriteAllBytes(
             Path.Combine(stateDirectory, "transaction.json"),

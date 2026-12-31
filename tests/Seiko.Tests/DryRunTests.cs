@@ -31,7 +31,7 @@ public sealed class DryRunTests
         Assert.Equal("add", change.Action);
         Assert.Equal("hello", change.Name);
         Assert.Equal(configBefore, File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.conf")));
-        Assert.False(File.Exists(Path.Combine(fixture.Root, "seiko.lock.json")));
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "seiko.lock")));
         Assert.False(File.Exists(Path.Combine(fixture.Root, "hello.txt")));
         Assert.Empty(
             Directory.EnumerateFileSystemEntries(
@@ -142,7 +142,7 @@ public sealed class DryRunTests
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         var before = File.ReadAllBytes(lockPath);
 
         var result = client.Sync(

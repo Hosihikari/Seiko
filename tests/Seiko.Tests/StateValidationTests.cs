@@ -49,7 +49,7 @@ public sealed class StateValidationTests
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         var node = JsonNode.Parse(File.ReadAllText(lockPath))!;
         node["sei"]![0]!["dependencies"] = new JsonArray((JsonNode?)null);
         File.WriteAllText(lockPath, node.ToJsonString());
@@ -77,7 +77,7 @@ public sealed class StateValidationTests
         fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
         var client = new SeikoClient();
         client.Sync(fixture.Root, fixture.StoreDirectory);
-        var lockPath = Path.Combine(fixture.Root, "seiko.lock.json");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
         var node = JsonNode.Parse(File.ReadAllText(lockPath))!;
         // A typo in a machine-written file must be reported, not dropped.
         node["sei"]![0]!["dependecies"] = new JsonArray();
