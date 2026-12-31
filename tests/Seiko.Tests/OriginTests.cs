@@ -7298,6 +7298,146 @@ public sealed class OriginTests
         Assert.DoesNotContain(specs, spec => spec.Name == "extra");
     }
 
+    [Fact]
+    public void OfflineAddNoSync_ExplicitTargetOutsideCurrentPlatform_IgnoresMissingUncoveredOrigin()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "win", fileName: "demo-win.sei");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "linux", fileName: "demo-linux.sei");
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-win.sei\", \"dist/demo-linux.sei\"",
+            "selectors = [ { rid = \"win-x64\" }, { rid = \"linux-x64\" } ]"
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["linux-x64"]);
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var lockBefore = File.ReadAllBytes(lockPath);
+        var configBefore = File.ReadAllBytes(configPath);
+        File.Delete(Path.Combine(fixture.Root, "dist", "demo-win.sei"));
+        var fresh = fixture.WriteOrigin(
+            "fresh",
+            "1.0.0",
+            "fresh.txt",
+            "fresh",
+            fileName: "fresh.sei"
+        );
+
+        var preview = client.Add(
+            fixture.Root,
+            fixture.Rel(fresh),
+            storeRoot: fixture.StoreDirectory,
+            dryRun: true,
+            offline: true,
+            noSync: true
+        );
+
+        Assert.NotNull(preview.Preview);
+        Assert.Empty(preview.Preview!.DeploymentChanges);
+        Assert.Contains(
+            preview.Preview.LockChanges,
+            item =>
+                item.Action == "add"
+                && item.Name == "fresh"
+                && item.Platform == "linux-x64"
+        );
+        Assert.Equal(configBefore, File.ReadAllBytes(configPath));
+        Assert.Equal(lockBefore, File.ReadAllBytes(lockPath));
+
+        var actual = client.Add(
+            fixture.Root,
+            fixture.Rel(fresh),
+            storeRoot: fixture.StoreDirectory,
+            offline: true,
+            noSync: true
+        );
+
+        Assert.Equal(0, actual.FilesDeployed);
+        var after = V3.LockFile.Read(lockPath)!;
+        Assert.NotNull(after.Slice("linux-x64").Find("demo"));
+        Assert.NotNull(after.Slice("linux-x64").Find("fresh"));
+        Assert.Equal(
+            V3.LockFile.Serialize(preview.LockV3!),
+            V3.LockFile.Serialize(after)
+        );
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "fresh.txt")));
+    }
+
+    [Fact]
+    public void OfflineAddNoSync_MultiTargetOutsideCurrentPlatform_ChecksOnlyTargetOrigins()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "win", fileName: "demo-win.sei");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "any", fileName: "demo-any.sei");
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-win.sei\", \"dist/demo-any.sei\"",
+            "selectors = [ { rid = \"win-x64\" }, { rid = \"*\" } ]"
+        );
+        var client = new SeikoClient();
+        client.Lock(
+            fixture.Root,
+            fixture.StoreDirectory,
+            rids: ["linux-x64", "osx-x64"]
+        );
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        File.Delete(Path.Combine(fixture.Root, "dist", "demo-win.sei"));
+        var fresh = fixture.WriteOrigin(
+            "fresh",
+            "1.0.0",
+            "fresh.txt",
+            "fresh",
+            fileName: "fresh.sei"
+        );
+
+        var preview = client.Add(
+            fixture.Root,
+            fixture.Rel(fresh),
+            storeRoot: fixture.StoreDirectory,
+            dryRun: true,
+            offline: true,
+            noSync: true
+        );
+
+        Assert.NotNull(preview.Preview);
+        Assert.Contains(
+            preview.Preview!.LockChanges,
+            item =>
+                item.Action == "add"
+                && item.Name == "fresh"
+                && item.Platform == "linux-x64"
+        );
+        Assert.Contains(
+            preview.Preview.LockChanges,
+            item =>
+                item.Action == "add"
+                && item.Name == "fresh"
+                && item.Platform == "osx-x64"
+        );
+
+        var actual = client.Add(
+            fixture.Root,
+            fixture.Rel(fresh),
+            storeRoot: fixture.StoreDirectory,
+            offline: true,
+            noSync: true
+        );
+
+        Assert.Equal(0, actual.FilesDeployed);
+        var after = V3.LockFile.Read(lockPath)!;
+        Assert.NotNull(after.Slice("linux-x64").Find("fresh"));
+        Assert.NotNull(after.Slice("osx-x64").Find("fresh"));
+        Assert.Equal(
+            V3.LockFile.Serialize(preview.LockV3!),
+            V3.LockFile.Serialize(after)
+        );
+    }
+
     // Two http sources in order; each fixture serves its own directory.
     private static void WriteTwoSourceConfig(
         Fixture fixture,

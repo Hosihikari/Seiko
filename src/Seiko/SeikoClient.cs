@@ -1516,16 +1516,34 @@ public sealed partial class SeikoClient
         // origin and options as the run, minus what the run adds itself.
         if (offline)
         {
-            var precheck = OfflineMetadata.Verify(
+            V3.SeikoLock? existingV3 = null;
+            IReadOnlyList<string> precheckRids = [TargetRid(config)];
+            if (noSync)
+            {
+                // A no-deploy run solves the lock's target scope, not the
+                // configured device platform. Explicit targets precheck each
+                // of their own slices; otherwise the projected target keeps
+                // files outside a closed coverage from being read.
+                existingV3 = LockFile.ReadV3(Path.Combine(root, "seiko.lock"));
+                if (existingV3 is not null)
+                {
+                    precheckRids =
+                        existingV3.Target is { Rids.Count: > 0 } explicitTarget
+                            ? explicitTarget.Rids
+                            : [LockV3Projection.ProjectedRid(existingV3, precheckRids[0])];
+                }
+            }
+
+            var precheck = VerifyOfflinePreCheck(
                 config,
                 storePath,
                 root,
-                config.Sei,
-                allowPrerelease: allowPrerelease,
-                allowCritical: allowCritical,
-                existing: existingLock,
-                rid: TargetRid(config),
-                latestInstallable: latestInstallable
+                precheckRids,
+                existingLock,
+                existingV3,
+                allowPrerelease,
+                allowCritical,
+                latestInstallable
             );
 
             // The ambiguity check below asks the sources for each bare name
@@ -2213,6 +2231,67 @@ public sealed partial class SeikoClient
                 "source"
             );
         }
+    }
+
+    // A no-deploy offline precheck must read the same platform scope the full
+    // solve will use. Explicit target RIDs each get the source selection
+    // context of their own slice, so origin files outside the target are not
+    // read; missing metadata and checksum/source failures inside the target
+    // stay summarized and still fail before the run.
+    private static OfflineMetadata.VerifyResult VerifyOfflinePreCheck(
+        SeikoConfig config,
+        string storePath,
+        string root,
+        IReadOnlyList<string> rids,
+        SeikoLock? existingLock,
+        V3.SeikoLock? existingV3,
+        bool allowPrerelease,
+        bool allowCritical,
+        bool latestInstallable
+    )
+    {
+        var missing = new SortedSet<string>(StringComparer.Ordinal);
+        SeikoException? failure = null;
+        var incomplete = false;
+        foreach (var rid in rids)
+        {
+            var existing =
+                existingV3 is null
+                    ? existingLock
+                    : LockV3Projection.ToLegacy(existingV3, rid);
+            var result = OfflineMetadata.Verify(
+                config,
+                storePath,
+                root,
+                config.Sei,
+                allowPrerelease: allowPrerelease,
+                allowCritical: allowCritical,
+                existing: existing,
+                rid: rid,
+                latestInstallable: latestInstallable
+            );
+            missing.UnionWith(result.Missing);
+            incomplete |= result.Incomplete;
+            if (result.Failure is not null)
+            {
+                failure =
+                    failure is null
+                        ? result.Failure
+                        : new SeikoException(
+                            $"{failure.Message}; also: {result.Failure.Message}",
+                            failure.Code ?? result.Failure.Code ?? "source",
+                            failure
+                        )
+                        {
+                            Hint = failure.Hint,
+                            HintKey = failure.HintKey,
+                            IsUnsolvable =
+                                failure.IsUnsolvable && result.Failure.IsUnsolvable,
+                        };
+            }
+        }
+
+        return new OfflineMetadata.VerifyResult(missing, failure, incomplete);
     }
 
     private static AddSpecification ParseAddSpecification(
