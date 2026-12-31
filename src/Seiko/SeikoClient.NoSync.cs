@@ -43,16 +43,21 @@ public sealed partial class SeikoClient
         var resolution = solved.Resolution;
         V3.LockFile.Write(Path.Combine(root, "seiko.lock"), resolution.Lock);
         transaction.Commit();
+        var projectedRid = LockV3Projection.ProjectedRid(resolution.Lock, solved.Rid);
+        var lockFile = LockV3Projection.ToLegacy(resolution.Lock, solved.Rid);
+        var installed = PlatformViews.ReadInstalledSnapshot(root);
         return new SyncResult
         {
-            Lock = LockV3Projection.ToLegacy(resolution.Lock, solved.Rid),
+            Lock = lockFile,
             LockV3 = resolution.Lock,
             FilesDeployed = 0,
             Warnings = resolution.Warnings,
+            // The returned package list is the projected slice, whose RID can
+            // differ from the configured platform when the lock falls back.
             Platform = PlatformViews.SingleContext(
                 resolution.Lock,
-                solved.Rid,
-                PlatformViews.ReadInstalledSnapshot(root).Rid
+                projectedRid,
+                installed.Rid
             ),
         };
     }
