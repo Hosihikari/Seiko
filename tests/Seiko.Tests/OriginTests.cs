@@ -483,6 +483,89 @@ public sealed class OriginTests
     }
 
     [Fact]
+    public void LockCheck_FindsWildcardOriginSnapshotWhenOldLockChoseSpecificArtifact()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "win", fileName: "demo-win.sei");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "any", fileName: "demo-any.sei");
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-win.sei\", \"dist/demo-any.sei\"",
+            "selectors = [ { rid = \"win-x64\" }, { rid = \"*\" } ]"
+        );
+        var client = new SeikoClient();
+        client.Add(
+            fixture.Root,
+            fixture.Rel("dist/demo-win.sei"),
+            storeRoot: fixture.StoreDirectory
+        );
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var locked = V3.LockFile.Read(lockPath)!;
+        var wildcard = locked
+            .Sei.SelectMany(sei => sei.Artifacts)
+            .Single(artifact => artifact.OriginPath == "dist/demo-any.sei");
+        // The wildcard variant is chosen only outside Windows, so its old
+        // `when` does not cover win-x64 even though it is a live candidate.
+        Assert.False(
+            V3.LockCondition.Matches(wildcard, V3.ResolutionTarget.Concrete("win-x64"))
+        );
+        Assert.Equal(
+            2,
+            Directory.GetFiles(Path.Combine(fixture.StoreDirectory, "origin"), "*.sei").Length
+        );
+        File.Delete(Path.Combine(fixture.Root, "dist", "demo-any.sei"));
+
+        var check = client.Lock(fixture.Root, fixture.StoreDirectory, check: true);
+
+        Assert.Equal(2, check.Lock.Sei.Sum(sei => sei.Artifacts.Count));
+        var written = client.Lock(fixture.Root, fixture.StoreDirectory);
+        Assert.Equal(2, written.Lock.Sei.Sum(sei => sei.Artifacts.Count));
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "dist", "demo-any.sei")));
+    }
+
+    [Fact]
+    public void LockCheck_RejectsConflictingSnapshotDigestsForSameOriginPath()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "win", fileName: "demo-win.sei");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "any", fileName: "demo-any.sei");
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-win.sei\", \"dist/demo-any.sei\"",
+            "selectors = [ { rid = \"win-x64\" }, { rid = \"*\" } ]"
+        );
+        var client = new SeikoClient();
+        client.Add(
+            fixture.Root,
+            fixture.Rel("dist/demo-win.sei"),
+            storeRoot: fixture.StoreDirectory
+        );
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var lockText = File.ReadAllText(lockPath);
+        var conflicting = lockText.Replace(
+            "\"dist/demo-any.sei\"",
+            "\"dist/demo-win.sei\"",
+            StringComparison.Ordinal
+        );
+        Assert.NotEqual(lockText, conflicting);
+        File.WriteAllText(lockPath, conflicting);
+        File.Delete(Path.Combine(fixture.Root, "dist", "demo-win.sei"));
+        File.Delete(Path.Combine(fixture.Root, "dist", "demo-any.sei"));
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Lock(fixture.Root, fixture.StoreDirectory, check: true)
+        );
+
+        Assert.Equal("checksum", error.Code);
+        Assert.Contains("dist/demo-win.sei", error.Message);
+        Assert.Contains("conflicting digests", error.Message);
+    }
+
+    [Fact]
     public void Capture_RepairsACorruptedSnapshot()
     {
         using var fixture = new Fixture();
