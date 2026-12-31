@@ -1,4 +1,5 @@
 using NuGet.Versioning;
+using Seiko.LockV3;
 
 namespace Seiko;
 
@@ -48,7 +49,8 @@ internal static class OfflineMetadata
         SeikoLock? existing = null,
         string rid = "",
         IReadOnlySet<string>? updateNames = null,
-        bool latestInstallable = false
+        bool latestInstallable = false,
+        OriginFileCache? originFiles = null
     )
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
@@ -62,7 +64,7 @@ internal static class OfflineMetadata
         if (frozenGraph is not null)
         {
             var target = string.IsNullOrWhiteSpace(rid) ? SeikoClient.TargetRid(config) : rid;
-            using var replay = new ProbeSource(config, root, storePath, target);
+            using var replay = new ProbeSource(config, root, storePath, target, originFiles);
             try
             {
                 // The replay binds locked origins before it resolves; the
@@ -91,7 +93,7 @@ internal static class OfflineMetadata
         // whose answer is missing, and the run collects every graph it
         // reaches, so one pass finds the gaps on all of them.
         var targetRid = string.IsNullOrWhiteSpace(rid) ? SeikoClient.TargetRid(config) : rid;
-        using var probe = new ProbeSource(config, root, storePath, targetRid);
+        using var probe = new ProbeSource(config, root, storePath, targetRid, originFiles);
         var resolver = new Resolver(
             [probe],
             // The real run's lock, so a yanked version it already holds stays
@@ -193,13 +195,30 @@ internal static class OfflineMetadata
         private readonly List<HttpSource> _probes = [];
         private readonly Dictionary<string, int> _owner = new(StringComparer.Ordinal);
 
-        public ProbeSource(SeikoConfig config, string root, string storePath, string rid)
+        public ProbeSource(
+            SeikoConfig config,
+            string root,
+            string storePath,
+            string rid,
+            OriginFileCache? originFiles = null
+        )
         {
             try
             {
                 if (config.Origin.Count > 0)
                 {
-                    _real.Add(new OriginSource(config.Origin, root, rid, storePath));
+                    var target = RidIdentity.IsWildcard(rid)
+                        ? ResolutionTarget.Other
+                        : ResolutionTarget.Concrete(rid);
+                    _real.Add(
+                        new OriginSource(
+                            config.Origin,
+                            root,
+                            target,
+                            storePath,
+                            originFiles
+                        )
+                    );
                 }
 
                 foreach (var source in config.Sources)
