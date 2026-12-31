@@ -731,6 +731,67 @@ public sealed class OriginTests
     }
 
     [Fact]
+    public void OfflineProbe_AllowsDuplicateOriginVersionNodesWithDifferentRelations()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "common",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["common.txt"] = "common" } }],
+            }
+        );
+        fixture.AddSei(
+            "win-runtime",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                    [new ArtifactFixture { Files = { ["win-runtime.txt"] = "win-runtime" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "any",
+            rid: null,
+            fileName: "demo-any.sei",
+            dependencies: [("common", "[1.0.0]")]
+        );
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "win",
+            rid: null,
+            fileName: "demo-win.sei",
+            dependencies: [("win-runtime", "[1.0.0]")]
+        );
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-any.sei\", \"dist/demo-win.sei\"",
+            "selectors = [ { rid = \"*\" }, { rid = \"win-x64\" } ]"
+        );
+        var config = ConfigLoader.Load(fixture.Root);
+
+        var precheck = OfflineMetadata.Verify(
+            config,
+            fixture.StoreDirectory,
+            fixture.Root,
+            config.Sei,
+            rid: "win-x64"
+        );
+
+        Assert.Empty(precheck.Missing);
+        Assert.Null(precheck.Failure);
+        precheck.ThrowIfAny();
+    }
+
+    [Fact]
     public void OfflineLock_DoesNotReadAConflictTargetFromRemoteSource()
     {
         using var fixture = new Fixture();

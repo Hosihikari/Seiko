@@ -382,6 +382,7 @@ internal sealed class OriginSource : ISeiSource
             Name = manifest.Name,
             OriginPaths = spec.Paths,
             OriginSelectors = spec.Selectors,
+            FromOrigin = true,
             Versions =
             [
                 new SeiVersionEntry
@@ -567,6 +568,7 @@ internal sealed class OriginSource : ISeiSource
             Name = spec.Name,
             OriginPaths = spec.Paths,
             OriginSelectors = spec.Selectors,
+            FromOrigin = true,
             Versions = versions,
         };
     }

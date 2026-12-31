@@ -127,6 +127,12 @@ public sealed class SeiIndex
     public List<string>? OriginPaths { get; set; }
     public List<OriginSelector>? OriginSelectors { get; set; }
 
+    // Set only in memory by OriginSource: local origin files may repeat the
+    // same version with different version-level relations (lock-format-v3
+    // §5.2). The public origin fields above are display data an ordinary
+    // index can carry too, so they do not prove the source kind.
+    internal bool FromOrigin { get; init; }
+
     public List<SeiVersionEntry> Versions { get; set; } = [];
 
     // Only ever set in memory by the offline probe: an earlier source could

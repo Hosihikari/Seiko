@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace Seiko.Tests;
@@ -243,6 +244,101 @@ public sealed class ResolverValidationTests
 
         Assert.Equal("resolve", error.Code);
         Assert.Contains("duplicate version", error.Message);
+    }
+
+    [Theory]
+    [InlineData("originPaths")]
+    [InlineData("originSelectors")]
+    public void Sync_RejectsDuplicateVersionsOnOrdinaryIndexWithOriginDisplayFields(string field)
+    {
+        using var fixture = DuplicateVersionOrdinaryIndexFixture(field);
+
+        var error = Assert.Throws<SeikoException>(() =>
+            new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory)
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains("duplicate version", error.Message);
+    }
+
+    [Theory]
+    [InlineData("originPaths")]
+    [InlineData("originSelectors")]
+    public void OfflineProbe_RejectsDuplicateVersionsOnOrdinaryIndexWithOriginDisplayFields(
+        string field
+    )
+    {
+        using var fixture = DuplicateVersionOrdinaryIndexFixture(field);
+        var config = ConfigLoader.Load(fixture.Root);
+
+        var precheck = OfflineMetadata.Verify(
+            config,
+            fixture.StoreDirectory,
+            fixture.Root,
+            config.Sei,
+            rid: "win-x64"
+        );
+
+        Assert.Empty(precheck.Missing);
+        Assert.NotNull(precheck.Failure);
+        Assert.Equal("resolve", precheck.Failure!.Code);
+        Assert.Contains("duplicate version", precheck.Failure.Message);
+    }
+
+    private static Fixture DuplicateVersionOrdinaryIndexFixture(string originField)
+    {
+        var fixture = new Fixture();
+        fixture.AddSei(
+            "win-dep",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["win-dep.txt"] = "win" } }],
+            }
+        );
+        fixture.AddSei(
+            "linux-dep",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["linux-dep.txt"] = "linux" } }],
+            }
+        );
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Dependencies = [new DepFixture("win-dep", "[1.0.0]")],
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["demo.txt"] = "win" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Dependencies = [new DepFixture("linux-dep", "[1.0.0]")],
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["demo.txt"] = "linux" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo", "[1.0.0]"));
+        var indexPath = Path.Combine(fixture.SourceDirectory, "sei", "demo.json");
+        var node = JsonNode.Parse(File.ReadAllText(indexPath))!.AsObject();
+        node[originField] = new JsonArray();
+        File.WriteAllText(indexPath, node.ToJsonString());
+        return fixture;
     }
 
     private sealed class SingleSource : ISeiSource
