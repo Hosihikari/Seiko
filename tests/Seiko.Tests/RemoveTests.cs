@@ -232,6 +232,208 @@ public sealed class RemoveTests
         Assert.Equal(beforeLock, File.ReadAllText(lockPath));
     }
 
+    [Fact]
+    public void RemoveNoSync_ExplicitTargetOutsideCurrentPlatform_KeepsLockedSelection()
+    {
+        using var fixture = ExplicitTargetCrossPlatformFixture();
+        var client = new SeikoClient();
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var beforeLock = File.ReadAllBytes(lockPath);
+        var beforeConfig = File.ReadAllBytes(configPath);
+        var linuxSha = V3.LockFile.Read(lockPath)!.Slice("linux-x64").Find("demo")!.Artifact.Sha256;
+
+        var preview = client.Remove(
+            fixture.Root,
+            "extra",
+            storeRoot: fixture.StoreDirectory,
+            dryRun: true,
+            noSync: true
+        );
+
+        Assert.NotNull(preview.Preview);
+        Assert.Contains(
+            preview.Preview!.LockChanges,
+            item =>
+                item.Action == "remove"
+                && item.Name == "extra"
+                && item.Platform == "linux-x64"
+        );
+        Assert.Equal(beforeConfig, File.ReadAllBytes(configPath));
+        Assert.Equal(beforeLock, File.ReadAllBytes(lockPath));
+
+        var actual = client.Remove(
+            fixture.Root,
+            "extra",
+            storeRoot: fixture.StoreDirectory,
+            noSync: true
+        );
+
+        Assert.Equal(0, actual.FilesDeployed);
+        var after = V3.LockFile.Read(lockPath)!;
+        Assert.Equal(linuxSha, after.Slice("linux-x64").Find("demo")!.Artifact.Sha256);
+        Assert.Null(after.Slice("linux-x64").Find("extra"));
+        Assert.Equal(
+            V3.LockFile.Serialize(preview.LockV3!),
+            V3.LockFile.Serialize(after)
+        );
+        Assert.DoesNotContain(
+            ConfigLoader.Load(fixture.Root).Sei,
+            spec => spec.Name == "extra"
+        );
+    }
+
+    [Fact]
+    public void AddManyRemoveNoSync_ExplicitTargetOutsideCurrentPlatform_KeepsLockedSelection()
+    {
+        using var fixture = ExplicitTargetCrossPlatformFixture();
+        fixture.AddSei(
+            "fresh",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["fresh.txt"] = "fresh" } }],
+            }
+        );
+        var client = new SeikoClient();
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var beforeLinuxSha = V3.LockFile.Read(lockPath)!
+            .Slice("linux-x64")
+            .Find("demo")!
+            .Artifact.Sha256;
+
+        var preview = client.AddMany(
+            fixture.Root,
+            ["fresh@[1.0.0]"],
+            ["extra"],
+            storeRoot: fixture.StoreDirectory,
+            dryRun: true,
+            noSync: true
+        );
+
+        Assert.NotNull(preview.Preview);
+        Assert.Contains(
+            preview.Preview!.LockChanges,
+            item =>
+                item.Action == "add" && item.Name == "fresh" && item.Platform == "linux-x64"
+        );
+        Assert.Contains(
+            preview.Preview.LockChanges,
+            item =>
+                item.Action == "remove" && item.Name == "extra" && item.Platform == "linux-x64"
+        );
+
+        var actual = client.AddMany(
+            fixture.Root,
+            ["fresh@[1.0.0]"],
+            ["extra"],
+            storeRoot: fixture.StoreDirectory,
+            noSync: true
+        );
+
+        Assert.Equal(0, actual.FilesDeployed);
+        var after = V3.LockFile.Read(lockPath)!;
+        Assert.Equal(beforeLinuxSha, after.Slice("linux-x64").Find("demo")!.Artifact.Sha256);
+        Assert.NotNull(after.Slice("linux-x64").Find("fresh"));
+        Assert.Null(after.Slice("linux-x64").Find("extra"));
+        Assert.Equal(
+            V3.LockFile.Serialize(preview.LockV3!),
+            V3.LockFile.Serialize(after)
+        );
+    }
+
+    [Fact]
+    public void RemoveNoSync_ExplicitTargetOutsideCurrentPlatform_StillRejectsCoveredSwitch()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "marker",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["marker.txt"] = "marker" } }],
+            }
+        );
+        fixture.AddSei(
+            "host",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture { Files = { ["host.txt"] = "plain" } },
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Prerequisites = [new DepFixture("marker", "*")],
+                        Files = { ["host.txt"] = "preferred" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig(
+            "win-x64",
+            new SpecFixture("host", "[1.0.0]"),
+            new SpecFixture("marker", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["linux-x64"]);
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Remove(
+                fixture.Root,
+                "marker",
+                storeRoot: fixture.StoreDirectory,
+                noSync: true
+            )
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains("would change host", error.Message);
+        Assert.Contains("linux-x64", error.Message);
+    }
+
+    private static Fixture ExplicitTargetCrossPlatformFixture()
+    {
+        var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["demo.txt"] = "win" },
+                    },
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["demo.txt"] = "linux" },
+                    },
+                ],
+            }
+        );
+        fixture.AddSei(
+            "extra",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["extra.txt"] = "extra" } }],
+            }
+        );
+        fixture.WriteConfig(
+            "win-x64",
+            new SpecFixture("demo", "[1.0.0]"),
+            new SpecFixture("extra", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["linux-x64"]);
+        return fixture;
+    }
+
     private static Fixture CrossPlatformHostFixture()
     {
         var fixture = new Fixture();
