@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Xunit;
+using V3 = Seiko.LockV3;
 
 namespace Seiko.Tests;
 
@@ -612,6 +613,96 @@ public sealed class DeployTransactionTests
         DeploymentTransaction.Recover(fixture.Root, stateDirectory);
 
         Assert.Equal("linux-x64", new SeikoClient().ConfigGet(fixture.Root, "rid"));
+    }
+
+    [Fact]
+    public void Lock_RecoversAPendingTransactionBeforeReadingConfigAndWriting()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["a.txt"] = "a" } }],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["b.txt"] = "b" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("a", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var configA = File.ReadAllBytes(configPath);
+        var lockA = File.ReadAllBytes(lockPath);
+        var stateDirectory = Path.Combine(fixture.Root, ".seiko");
+        var transaction = DeploymentTransaction.Begin(fixture.Root, stateDirectory);
+        transaction.WillChange("seiko.conf");
+        transaction.WillChange("seiko.lock");
+        transaction.WriteJournal();
+        fixture.WriteConfig("win-x64", new SpecFixture("b", "[1.0.0]"));
+
+        var result = client.Lock(fixture.Root, fixture.StoreDirectory);
+
+        Assert.True(result.Written);
+        Assert.Equal(configA, File.ReadAllBytes(configPath));
+        Assert.Equal(lockA, File.ReadAllBytes(lockPath));
+        Assert.False(File.Exists(Path.Combine(stateDirectory, "transaction.json")));
+        var locked = V3.LockFile.Read(lockPath)!;
+        Assert.NotNull(locked.Slice("win-x64").Find("a"));
+        Assert.Null(locked.Slice("win-x64").Find("b"));
+
+        DeploymentTransaction.Recover(fixture.Root, stateDirectory);
+        Assert.Equal(configA, File.ReadAllBytes(configPath));
+        Assert.Equal(lockA, File.ReadAllBytes(lockPath));
+    }
+
+    [Fact]
+    public void LockPreview_DoesNotRecoverPendingTransactionAndWarns()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["a.txt"] = "a" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("a", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var configBefore = File.ReadAllBytes(configPath);
+        var lockBefore = File.ReadAllBytes(lockPath);
+        var stateDirectory = Path.Combine(fixture.Root, ".seiko");
+        var transaction = DeploymentTransaction.Begin(fixture.Root, stateDirectory);
+        transaction.WillChange("seiko.conf");
+        transaction.WriteJournal();
+
+        var dry = client.Lock(fixture.Root, fixture.StoreDirectory, dryRun: true);
+
+        Assert.False(dry.Written);
+        Assert.Contains(SeikoClient.PendingTransactionWarning, dry.Warnings);
+        Assert.Equal(configBefore, File.ReadAllBytes(configPath));
+        Assert.Equal(lockBefore, File.ReadAllBytes(lockPath));
+        Assert.True(File.Exists(Path.Combine(stateDirectory, "transaction.json")));
+
+        var check = client.Lock(fixture.Root, fixture.StoreDirectory, check: true);
+
+        Assert.False(check.Written);
+        Assert.Contains(SeikoClient.PendingTransactionWarning, check.Warnings);
+        Assert.Equal(configBefore, File.ReadAllBytes(configPath));
+        Assert.Equal(lockBefore, File.ReadAllBytes(lockPath));
+        Assert.True(File.Exists(Path.Combine(stateDirectory, "transaction.json")));
     }
 
     [Fact]

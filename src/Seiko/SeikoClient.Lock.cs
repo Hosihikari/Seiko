@@ -50,8 +50,18 @@ public sealed partial class SeikoClient
             throw new SeikoException("--check and --dry-run are mutually exclusive", "usage");
         }
 
+        var preview = check || dryRun;
         var storePath = Path.GetFullPath(storeRoot ?? DefaultStorePath());
-        using var rootLock = (check || dryRun) ? null : EnterRoot(storePath, root);
+        using var rootLock = preview ? null : EnterRoot(storePath, root);
+        var pendingTransaction =
+            preview
+            && File.Exists(Path.Combine(root, ".seiko", "transaction.json"));
+        // A real lock write owns the root, so it must first settle any
+        // interrupted transaction that still owns seiko.conf/seiko.lock;
+        // otherwise it resolves half-written declarations and the next
+        // recovery would overwrite the lock it just wrote. Read-only modes
+        // leave recovery to the next writer and report it as a warning.
+        RecoverUnlessPreview(root, preview);
         var config = ConfigLoader.Load(root);
         var lockPath = Path.Combine(root, "seiko.lock");
         V3.SeikoLock? existing;
@@ -121,9 +131,14 @@ public sealed partial class SeikoClient
 
         var newLock = resolution.Lock;
         var warnings = resolution.Warnings.ToList();
-        if (offline && (check || dryRun))
+        if (offline && preview)
         {
             warnings.Add(OfflineCacheWarning);
+        }
+
+        if (pendingTransaction)
+        {
+            warnings.Add(PendingTransactionWarning);
         }
 
         // Ordinary lock updates obey the same origin identity rule as sync and
