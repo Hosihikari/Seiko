@@ -391,6 +391,162 @@ public sealed class LockV3ProductTests
     }
 
     [Fact]
+    public void ListAllPlatforms_UniversalOverlayComparesInstalledAndLocked()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "one" } }],
+            }
+        );
+        fixture.AddSei(
+            "extra",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["extra.txt"] = "extra" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        var initial = client.ListAllPlatforms(fixture.Root);
+        Assert.Empty(initial.Targets);
+        var ok = Assert.Single(initial.Other.Packages);
+        Assert.Equal("hello", ok.Name);
+        Assert.Equal("1.0.0", ok.Installed);
+        Assert.Equal("1.0.0", ok.Locked);
+        Assert.Equal("ok", ok.Status);
+
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "two" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[2.0.0]"));
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var updated = client.ListAllPlatforms(fixture.Root);
+        Assert.Empty(updated.Targets);
+        var update = Assert.Single(updated.Other.Packages);
+        Assert.Equal("1.0.0", update.Installed);
+        Assert.Equal("2.0.0", update.Locked);
+        Assert.Equal("update", update.Status);
+
+        var data = RunCli(
+            fixture,
+            "list",
+            "--root",
+            fixture.Root,
+            "--all-platforms"
+        );
+        Assert.Empty(data["targets"]!.AsArray());
+        var row = Assert.Single(data["other"]!["packages"]!.AsArray());
+        Assert.Equal("1.0.0", row!["installed"]!.GetValue<string>());
+        Assert.Equal("2.0.0", row["locked"]!.GetValue<string>());
+        Assert.Equal("update", row["status"]!.GetValue<string>());
+
+        fixture.WriteConfig("win-x64", new SpecFixture("extra", "[1.0.0]"));
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var changed = client.ListAllPlatforms(fixture.Root);
+        Assert.Empty(changed.Targets);
+        var rows = changed.Other.Packages.ToDictionary(package => package.Name);
+        Assert.Equal("pending", rows["extra"].Status);
+        Assert.Null(rows["extra"].Installed);
+        Assert.Equal("1.0.0", rows["extra"].Locked);
+        Assert.Equal("removed", rows["hello"].Status);
+        Assert.Equal("1.0.0", rows["hello"].Installed);
+        Assert.Null(rows["hello"].Locked);
+    }
+
+    [Fact]
+    public void ListAllPlatforms_CoverageOtherOverlayComparesInstalledAndLocked()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture { Files = { ["demo.txt"] = "any1" } },
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["demo.txt"] = "linux1" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        var lockFile = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock.json"))!;
+        Assert.NotNull(lockFile.Coverage);
+        Assert.True(lockFile.Coverage!.Other);
+        Assert.Equal(["linux-x64"], lockFile.Coverage.Supported);
+
+        var initial = client.ListAllPlatforms(fixture.Root);
+        var linux = Assert.Single(initial.Targets);
+        Assert.Equal("linux-x64", linux.Rid);
+        Assert.Equal("pending", Assert.Single(linux.Packages).Status);
+        var ok = Assert.Single(initial.Other.Packages);
+        Assert.Equal("demo", ok.Name);
+        Assert.Equal("1.0.0", ok.Installed);
+        Assert.Equal("1.0.0", ok.Locked);
+        Assert.Equal("ok", ok.Status);
+
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture { Files = { ["demo.txt"] = "any2" } },
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["demo.txt"] = "linux2" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo", "[2.0.0]"));
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var updatedLock = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock.json"))!;
+        Assert.True(updatedLock.Coverage!.Other);
+        var updated = client.ListAllPlatforms(fixture.Root);
+        var updatedLinux = Assert.Single(updated.Targets);
+        Assert.Equal("pending", Assert.Single(updatedLinux.Packages).Status);
+        var update = Assert.Single(updated.Other.Packages);
+        Assert.Equal("1.0.0", update.Installed);
+        Assert.Equal("2.0.0", update.Locked);
+        Assert.Equal("update", update.Status);
+
+        var data = RunCli(
+            fixture,
+            "list",
+            "--root",
+            fixture.Root,
+            "--all-platforms"
+        );
+        Assert.Equal("coverage", data["platform"]!["mode"]!.GetValue<string>());
+        Assert.Equal("linux-x64", Assert.Single(data["targets"]!.AsArray())!["rid"]!.GetValue<string>());
+        var otherRow = Assert.Single(data["other"]!["packages"]!.AsArray());
+        Assert.Equal("1.0.0", otherRow!["installed"]!.GetValue<string>());
+        Assert.Equal("2.0.0", otherRow["locked"]!.GetValue<string>());
+        Assert.Equal("update", otherRow["status"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void Audit_MergesSameSourceNameVersionAcrossPlatformsAndScopesRidInstalled()
     {
         using var fixture = new Fixture();

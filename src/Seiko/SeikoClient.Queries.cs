@@ -313,11 +313,18 @@ public sealed partial class SeikoClient
         var installedRid = snapshot.Rid is null
             ? null
             : PlatformViews.NormalizeRid(snapshot.Rid);
+        var classes = PlatformViews.Classes(lockFile);
+        var concreteRids = classes
+            .Where(platform => !platform.Target.IsOther)
+            .Select(platform => platform.Label)
+            .ToHashSet(StringComparer.Ordinal);
+        var installedInConcreteClass =
+            installedRid is not null && concreteRids.Contains(installedRid);
         var installedByName =
             snapshot.Available && snapshot.Slice is { Supported: true }
                 ? snapshot.Packages.ToDictionary(package => package.Name, StringComparer.Ordinal)
                 : new Dictionary<string, V3.LockSlicePackage>(StringComparer.Ordinal);
-        foreach (var platform in PlatformViews.Classes(lockFile))
+        foreach (var platform in classes)
         {
             var packages = new List<ListPackage>();
             if (lockedOnly)
@@ -341,9 +348,16 @@ public sealed partial class SeikoClient
                 }
             }
             else if (
-                !platform.Target.IsOther
-                && installedRid is not null
-                && string.Equals(platform.Label, installedRid, StringComparison.Ordinal)
+                installedRid is not null
+                && (
+                    (
+                        !platform.Target.IsOther
+                        && string.Equals(platform.Label, installedRid, StringComparison.Ordinal)
+                    )
+                    // A universal lock or a coverage lock with Other=true covers
+                    // an installed RID that has no concrete class of its own.
+                    || (platform.Target.IsOther && !installedInConcreteClass)
+                )
             )
             {
                 var lockedByName = platform.Supported
