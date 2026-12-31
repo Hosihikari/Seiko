@@ -25,6 +25,58 @@ public sealed partial class SeikoClient
         IReadOnlySet<string>? authorizedNames = null
     )
     {
+        var solved = SolveWithoutDeploy(
+            config,
+            root,
+            storePath,
+            proxy,
+            session,
+            allowPrerelease,
+            updateNames,
+            latestInstallable,
+            allowCritical,
+            offline,
+            forbidRemoteMetadata: offline,
+            removedNames,
+            authorizedNames
+        );
+        var resolution = solved.Resolution;
+        V3.LockFile.Write(Path.Combine(root, "seiko.lock"), resolution.Lock);
+        transaction.Commit();
+        return new SyncResult
+        {
+            Lock = LockV3Projection.ToLegacy(resolution.Lock, solved.Rid),
+            LockV3 = resolution.Lock,
+            FilesDeployed = 0,
+            Warnings = resolution.Warnings,
+            Platform = PlatformViews.SingleContext(
+                resolution.Lock,
+                solved.Rid,
+                PlatformViews.ReadInstalledSnapshot(root).Rid
+            ),
+        };
+    }
+
+    // The full solve and the lock-safety checks shared by --no-sync and its
+    // --dry-run preview. The preview only skips the write and deployment plan;
+    // it must not be a different solver or skip a coverage check.
+    private static NoDeploySolve SolveWithoutDeploy(
+        SeikoConfig config,
+        string root,
+        string storePath,
+        string? proxy,
+        DownloadSession session,
+        bool allowPrerelease,
+        IReadOnlySet<string>? updateNames,
+        bool latestInstallable,
+        bool allowCritical,
+        bool offline,
+        bool forbidRemoteMetadata,
+        IReadOnlySet<string>? removedNames,
+        IReadOnlySet<string>? authorizedNames,
+        SourceScope? preloaded = null
+    )
+    {
         var rid = TargetRid(config);
         var lockPath = Path.Combine(root, "seiko.lock");
         var existingV3 = V3.LockFile.Read(lockPath);
@@ -35,7 +87,8 @@ public sealed partial class SeikoClient
             session,
             storePath,
             offline,
-            offline
+            forbidRemoteMetadata,
+            preloaded
         );
         var resolution = ResolveAllPlatforms(
             sources,
@@ -55,20 +108,137 @@ public sealed partial class SeikoClient
             LockDiff.EnsureNoCoverageLoss(existingV3, resolution.Lock, resolution);
         }
 
-        V3.LockFile.Write(lockPath, resolution.Lock);
-        transaction.Commit();
-        return new SyncResult
+        return new NoDeploySolve(rid, existingV3, resolution);
+    }
+
+    private sealed record NoDeploySolve(
+        string Rid,
+        V3.SeikoLock? ExistingV3,
+        V3.MultiPlatformResolution Resolution
+    );
+
+    private SyncResult PreviewNoSyncWithoutWriting(
+        string root,
+        string storePath,
+        IReadOnlyList<SeiSpec> specs,
+        bool allowPrerelease,
+        int jobs,
+        string? proxy,
+        IProgress<SyncProgress>? progress,
+        Action<string>? log,
+        CancellationToken cancellationToken,
+        IReadOnlySet<string>? updateNames,
+        bool latestInstallable,
+        bool allowCritical,
+        bool offline,
+        bool resetPreserved,
+        SourceScope? preloaded,
+        IReadOnlyList<OriginSpec>? origins,
+        IReadOnlySet<string>? removedNames,
+        IReadOnlySet<string>? authorizedNames
+    )
+    {
+        var config = ConfigLoader.Load(root);
+        config.Sei = specs.ToList();
+        if (origins is not null)
         {
-            Lock = LockV3Projection.ToLegacy(resolution.Lock, rid),
-            LockV3 = resolution.Lock,
-            FilesDeployed = 0,
-            Warnings = resolution.Warnings,
-            Platform = PlatformViews.SingleContext(
-                resolution.Lock,
-                rid,
-                PlatformViews.ReadInstalledSnapshot(root).Rid
-            ),
-        };
+            config.Origin = [.. origins];
+        }
+
+        DownloadSession? ownSession = null;
+        try
+        {
+            DownloadSession session;
+            if (preloaded?.Session is { } existingSession)
+            {
+                session = existingSession;
+                session.Progress = progress;
+                session.Log = log;
+            }
+            else
+            {
+                session = ownSession = new DownloadSession(jobs, cancellationToken)
+                {
+                    Progress = progress,
+                    Log = log,
+                };
+            }
+
+            var solved = SolveWithoutDeploy(
+                config,
+                root,
+                storePath,
+                proxy,
+                session,
+                allowPrerelease,
+                updateNames,
+                latestInstallable,
+                allowCritical,
+                offline,
+                // --dry-run --offline previews from the cache; the lock is not
+                // being generated, so remote cached metadata stays readable.
+                forbidRemoteMetadata: false,
+                removedNames,
+                authorizedNames,
+                preloaded
+            );
+            var rid = solved.Rid;
+            var lockFileV3 = solved.Resolution.Lock;
+            var lockFile = LockV3Projection.ToLegacy(lockFileV3, rid);
+            var existingV3 = solved.ExistingV3;
+            var existingLock =
+                existingV3 is null ? null : LockV3Projection.ToLegacy(existingV3, rid);
+            var pendingTransaction = File.Exists(
+                Path.Combine(root, ".seiko", "transaction.json")
+            );
+            var warnings = pendingTransaction
+                ? solved.Resolution.Warnings.Concat([PendingTransactionWarning]).ToList()
+                : solved.Resolution.Warnings.ToList();
+            var resolved = PreviewResolution(solved.Resolution, rid);
+            return new SyncResult
+            {
+                Lock = lockFile,
+                LockV3 = lockFileV3,
+                FilesDeployed = 0,
+                Warnings = warnings,
+                Preview = Preview(
+                    existingLock,
+                    lockFile,
+                    existingV3,
+                    lockFileV3,
+                    rid,
+                    resolved,
+                    SyncMode.Normal,
+                    warnings,
+                    resetPreserved,
+                    ReadStateRecords(root),
+                    PlatformViews.ReadInstalledSnapshot(root),
+                    noDeployment: true
+                ),
+            };
+        }
+        finally
+        {
+            ownSession?.Dispose();
+        }
+    }
+
+    private static IReadOnlyList<ResolvedSei> PreviewResolution(
+        V3.MultiPlatformResolution full,
+        string rid
+    )
+    {
+        var (resolved, supported) = CurrentResolution(full, rid);
+        if (supported || resolved.Count > 0)
+        {
+            return resolved;
+        }
+
+        // An explicit-target lock can exclude the current device platform;
+        // --no-sync still solves and previews that target, so use its first
+        // supported platform for the legacy per-package view instead of
+        // pretending the preview has no plan at all.
+        return full.Platforms.FirstOrDefault(platform => platform.Supported)?.Resolved ?? [];
     }
 
     private static SyncResult WriteSpecsAndLockNoSync(

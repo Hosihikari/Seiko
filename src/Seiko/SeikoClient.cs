@@ -887,7 +887,8 @@ public sealed partial class SeikoClient
         IReadOnlyList<string> warnings,
         bool resetPreserved,
         IReadOnlyDictionary<string, DeployedFile> state,
-        InstalledSnapshot installed
+        InstalledSnapshot installed,
+        bool noDeployment = false
     )
     {
         var previous = existing?.Sei.ToDictionary(sei => sei.Name, StringComparer.Ordinal)
@@ -1062,7 +1063,10 @@ public sealed partial class SeikoClient
         {
             Changes = changes,
             LockChanges = LockPreview.DiffLock(existingV3, proposedV3),
-            DeploymentChanges = LockPreview.DiffDeployment(installed, proposedV3, rid),
+            DeploymentChanges =
+                noDeployment
+                    ? []
+                    : LockPreview.DiffDeployment(installed, proposedV3, rid),
             Platform = PlatformViews.SingleContext(proposedV3, rid, installed.Rid),
             DeploymentPlatform = PlatformViews.NormalizeRid(rid),
             Blocked = blocked,
@@ -1686,7 +1690,8 @@ public sealed partial class SeikoClient
                     preloaded,
                     config.Origin,
                     removedNames: removedNames,
-                    authorizedNames: addNames
+                    authorizedNames: addNames,
+                    noSync: noSync
                 );
             }
 
@@ -1809,34 +1814,56 @@ public sealed partial class SeikoClient
         SourceScope? preloaded = null,
         IReadOnlyList<OriginSpec>? origins = null,
         IReadOnlySet<string>? removedNames = null,
-        IReadOnlySet<string>? authorizedNames = null
+        IReadOnlySet<string>? authorizedNames = null,
+        bool noSync = false
     ) =>
-        SyncLocked(
-            root,
-            storePath,
-            allowPrerelease,
-            mode,
-            jobs,
-            proxy,
-            progress,
-            log,
-            cancellationToken,
-            updateNames,
-            latestInstallable,
-            allowCritical,
-            transaction: null,
-            dryRun: true,
-            specs,
-            origins,
-            originsOverrideAllowed: true,
-            adopt,
-            force,
-            offline,
-            resetPreserved,
-            preloaded,
-            removedNames,
-            authorizedNames
-        );
+        noSync
+            ? PreviewNoSyncWithoutWriting(
+                root,
+                storePath,
+                specs,
+                allowPrerelease,
+                jobs,
+                proxy,
+                progress,
+                log,
+                cancellationToken,
+                updateNames,
+                latestInstallable,
+                allowCritical,
+                offline,
+                resetPreserved,
+                preloaded,
+                origins,
+                removedNames,
+                authorizedNames
+            )
+            : SyncLocked(
+                root,
+                storePath,
+                allowPrerelease,
+                mode,
+                jobs,
+                proxy,
+                progress,
+                log,
+                cancellationToken,
+                updateNames,
+                latestInstallable,
+                allowCritical,
+                transaction: null,
+                dryRun: true,
+                specs,
+                origins,
+                originsOverrideAllowed: true,
+                adopt,
+                force,
+                offline,
+                resetPreserved,
+                preloaded,
+                removedNames,
+                authorizedNames
+            );
 
     private static SyncResult WriteSpecsAndSync(
         string root,
@@ -2337,7 +2364,8 @@ public sealed partial class SeikoClient
                     resetPreserved,
                     preloaded,
                     config.Origin,
-                    removedNames: removedNames
+                    removedNames: removedNames,
+                    noSync: noSync
                 );
             }
 
@@ -2573,7 +2601,8 @@ public sealed partial class SeikoClient
                     force,
                     offline,
                     resetPreserved,
-                    preloaded
+                    preloaded,
+                    noSync: noSync
                 );
             }
 
