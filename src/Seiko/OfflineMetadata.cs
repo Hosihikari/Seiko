@@ -714,7 +714,7 @@ internal static class OfflineMetadata
     public static void EnsureArtifacts(Store store, IReadOnlyList<ResolvedSei> resolved)
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var sei in resolved.Where(sei => sei.Source is HttpSource))
+        foreach (var sei in resolved.Where(sei => SourceInterop.IsHttp(sei.Source)))
         {
             try
             {

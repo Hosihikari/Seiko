@@ -20,7 +20,7 @@ public static class LockReplay
         var found = sources.FirstOrDefault(source =>
             string.Equals(source.Id, OriginPaths.SourceId, StringComparison.Ordinal)
         );
-        found = found is ISourceWrapper wrapper ? wrapper.InnerSource : found;
+        found = found is null ? null : SourceInterop.Unwrap(found);
         if (found is not OriginSource origin)
         {
             return;
@@ -463,14 +463,19 @@ public static class LockReplay
     // and replay must not call a reordering a metadata change.
     private static bool DependenciesEqual(List<SeiDependency>? left, List<SeiDependency>? right)
     {
-        var a = (left ?? [])
-            .OrderBy(d => d.Name, StringComparer.Ordinal)
-            .ThenBy(d => VersionIdentity.RangeKey(d.Version), StringComparer.Ordinal)
-            .ToList();
-        var b = (right ?? [])
-            .OrderBy(d => d.Name, StringComparer.Ordinal)
-            .ThenBy(d => VersionIdentity.RangeKey(d.Version), StringComparer.Ordinal)
-            .ToList();
+        // A v3 lock stores each (name, range) once; the source declaration may
+        // repeat the same relation, which merges to the same semantic set.
+        static List<SeiDependency> Distinct(IEnumerable<SeiDependency>? relations) =>
+            (relations ?? [])
+                .GroupBy(
+                    d => (d.Name, RangeKey: VersionIdentity.RangeKey(d.Version))
+                )
+                .Select(group => group.First())
+                .OrderBy(d => d.Name, StringComparer.Ordinal)
+                .ThenBy(d => VersionIdentity.RangeKey(d.Version), StringComparer.Ordinal)
+                .ToList();
+        var a = Distinct(left);
+        var b = Distinct(right);
         return a.Count == b.Count
             && a.Zip(b)
                 .All(pair =>

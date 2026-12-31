@@ -49,6 +49,16 @@ public sealed record ListEnvelope(int SchemaVersion, string Command, List<ListIt
 
 public sealed record SyncEnvelope(int SchemaVersion, string Command, SyncData Data);
 
+public sealed record LockData(
+    bool Written,
+    bool Changed,
+    List<string> Changes,
+    List<string> Warnings,
+    bool OfflineCacheBased
+);
+
+public sealed record LockEnvelope(int SchemaVersion, string Command, LockData Data);
+
 public sealed record RollbackEnvelope(int SchemaVersion, string Command, RollbackData Data);
 
 public sealed record InitEnvelope(int SchemaVersion, string Command, InitData Data);
@@ -158,6 +168,7 @@ public sealed record ErrorEnvelope(int SchemaVersion, string Command, ErrorData 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(ListEnvelope))]
 [JsonSerializable(typeof(SyncEnvelope))]
+[JsonSerializable(typeof(LockEnvelope))]
 [JsonSerializable(typeof(PreviewEnvelope))]
 [JsonSerializable(typeof(PreviewData))]
 [JsonSerializable(typeof(PlannedChange))]

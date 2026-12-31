@@ -688,7 +688,7 @@ public sealed class Store
         if (
             !RelationsEqual(manifest.Artifact.Dependencies, sei.Artifact.Dependencies)
             || (
-                sei.Source is not OriginSource
+                !SourceInterop.IsOrigin(sei.Source)
                 && !RelationsEqual(manifest.Artifact.Prerequisites, sei.Artifact.Prerequisites)
             )
             || !RelationsEqual(manifest.Artifact.OptionalPeers, sei.Artifact.OptionalPeers)

@@ -442,7 +442,7 @@ public sealed class RidIdentityTests
             "hello.txt",
             "one",
             rid: "win-x64",
-            fileName: "one.sei"
+            fileName: "hello-one.sei"
         );
         fixture.WriteOrigin(
             "hello",
@@ -450,7 +450,7 @@ public sealed class RidIdentityTests
             "hello.txt",
             "two",
             rid: "win-x64",
-            fileName: "two.sei"
+            fileName: "hello-two.sei"
         );
         var configPath = Path.Combine(fixture.Root, "seiko.conf");
         var text = File.ReadAllText(configPath);
@@ -458,7 +458,7 @@ public sealed class RidIdentityTests
             configPath,
             text.Replace(
                 "sei = []",
-                "origin = [ { name = \"hello\", paths = [\"dist/one.sei\", \"dist/two.sei\"], "
+                "origin = [ { name = \"hello\", paths = [\"dist/hello-one.sei\", \"dist/hello-two.sei\"], "
                     + "selectors = [ { rid = \"win-x64\" }, { rid = \"WIN-X64\" } ] } ]\n"
                     + "sei = [ { name = \"hello\", version = \"[1.0.0]\" } ]",
                 StringComparison.Ordinal

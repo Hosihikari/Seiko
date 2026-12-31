@@ -11,6 +11,7 @@ public sealed class PlatformResolution
     public IReadOnlyList<ResolvedSei> Resolved { get; init; } = [];
     public IReadOnlyList<ResolvedSei> Sei => Resolved;
     public string? Problem { get; init; }
+    public IReadOnlyList<string> Warnings { get; init; } = [];
 }
 
 // The complete result of one multi-platform solve: the canonical lock plus
@@ -166,13 +167,15 @@ public sealed class MultiPlatformResolver : IDisposable
             try
             {
                 var resolved = resolver.Resolve(specs);
-                warnings[target] = resolver.Warnings().ToList();
+                var targetWarnings = resolver.Warnings().ToList();
+                warnings[target] = targetWarnings;
                 return new TargetSolve(
                     new PlatformResolution
                     {
                         Target = target,
                         Supported = true,
                         Resolved = resolved,
+                        Warnings = targetWarnings,
                     },
                     null
                 );
@@ -332,10 +335,19 @@ public sealed class MultiPlatformResolver : IDisposable
 
                 if (supported.Count == 0)
                 {
+                    var hintSource =
+                        other.Unsolvable
+                        ?? results
+                            .Values.Select(item => item.Unsolvable)
+                            .FirstOrDefault(item => item is not null);
                     throw new SeikoException(
                         $"no platform has a valid solution (Other: {other.Platform.Problem})",
                         "resolve"
-                    );
+                    )
+                    {
+                        Hint = hintSource?.Hint,
+                        HintKey = hintSource?.HintKey,
+                    };
                 }
 
                 coverage = new LockCoverage
@@ -380,6 +392,71 @@ public sealed class MultiPlatformResolver : IDisposable
             Platforms = platforms,
             Warnings = distinctWarnings,
         };
+    }
+
+    // Solves one platform in the same target-aware source and preference
+    // context used by the full operation. `Resolve` remains the only path
+    // that composes and writes a whole lock document.
+    public PlatformResolution ResolvePlatform(
+        IReadOnlyList<SeiSpec> specs,
+        ResolutionTarget target,
+        SeikoLock? existingLock = null,
+        bool allowPrerelease = false,
+        IReadOnlySet<string>? updateNames = null,
+        bool latestInstallable = false,
+        bool allowCritical = false
+    )
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(specs);
+        _budget.Reset();
+        var baseWrappers = _baseSources
+            .Select(source => new SharedMetadataSource(source, _budget))
+            .ToList();
+        var originFiles = new OriginFileCache(_budget);
+        var sources = new List<ISeiSource>(baseWrappers.Count + 1);
+        if (_origins.Count > 0)
+        {
+            sources.Add(
+                new SharedMetadataSource(
+                    new OriginSource(_origins, _root, target, _storeRoot, originFiles),
+                    _budget,
+                    countMetadata: false
+                )
+            );
+        }
+
+        sources.AddRange(baseWrappers);
+        var resolver = new Resolver(
+            sources,
+            PreferenceLock(existingLock, target),
+            target,
+            allowPrerelease,
+            updateNames,
+            latestInstallable,
+            allowCritical,
+            globalBudget: _budget
+        );
+        try
+        {
+            var resolved = resolver.Resolve(specs);
+            return new PlatformResolution
+            {
+                Target = target,
+                Supported = true,
+                Resolved = resolved,
+                Warnings = resolver.Warnings().ToList(),
+            };
+        }
+        catch (SeikoException ex) when (ex.IsUnsolvable)
+        {
+            return new PlatformResolution
+            {
+                Target = target,
+                Supported = false,
+                Problem = ex.Message,
+            };
+        }
     }
 
     private List<string> DiscoverRids(

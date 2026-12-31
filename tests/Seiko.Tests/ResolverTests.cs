@@ -124,10 +124,7 @@ public sealed class ResolverTests
             new VersionFixture
             {
                 Version = "2.0.0",
-                Artifacts =
-                [
-                    new ArtifactFixture { Rid = "linux-x64", Files = { ["a.txt"] = "two" } },
-                ],
+                Artifacts = [],
             }
         );
         fixture.WriteConfig("win-x64", new SpecFixture("a", "*"));

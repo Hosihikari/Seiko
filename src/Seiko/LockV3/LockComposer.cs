@@ -202,11 +202,19 @@ internal static class LockComposer
             ? null
             : LockText.NormalizeConcreteRid(rid, "artifact rid");
 
-    internal static string NormalizedSha(ResolvedSei resolved) =>
-        LockText.NormalizeSha256(
-            resolved.Artifact.Source?.Sha256 ?? "",
-            $"{resolved.Name} artifact sha256"
-        );
+    internal static string NormalizedSha(ResolvedSei resolved)
+    {
+        var sha = resolved.Artifact.Source?.Sha256 ?? "";
+        if (!LockText.TryNormalizeSha256(sha, out var normalized))
+        {
+            throw new SeikoException(
+                $"{resolved.Name} artifact sha256 '{sha}' is not a SHA-256 digest",
+                "checksum"
+            );
+        }
+
+        return normalized;
+    }
 
     internal static string? OriginPath(ResolvedSei resolved) =>
         string.Equals(resolved.Source.Id, OriginPaths.SourceId, StringComparison.Ordinal)

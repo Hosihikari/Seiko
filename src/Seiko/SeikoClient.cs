@@ -2,12 +2,14 @@ using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using NuGet.Versioning;
+using V3 = Seiko.LockV3;
 
 namespace Seiko;
 
 public sealed class SyncResult
 {
     public required SeikoLock Lock { get; init; }
+    public Seiko.LockV3.SeikoLock? LockV3 { get; init; }
     public required int FilesDeployed { get; init; }
     public IReadOnlyList<string> Warnings { get; init; } = [];
     public int SeiInstalled => Lock.Sei.Count;
@@ -49,7 +51,7 @@ public sealed record CacheFinding(string Severity, string Code, string Message, 
 
 public sealed record CacheCleanResult(int Removed, long Bytes);
 
-public sealed class SeikoClient
+public sealed partial class SeikoClient
 {
     internal const string PendingTransactionWarning =
         "an interrupted deployment transaction exists; run `sk sync` without --dry-run to recover it";
@@ -244,11 +246,46 @@ public sealed class SeikoClient
         var config = ConfigLoader.Load(root);
         var rid = TargetRid(config);
         var lockPath = Path.Combine(root, "seiko.lock.json");
-        var existingLock = LockFile.Read(lockPath);
+        var existingV3 = V3.LockFile.Read(lockPath);
+        var existingLock =
+            existingV3 is null ? null : LockV3Projection.ToLegacy(existingV3, rid);
         var specs = specsOverride ?? config.Sei;
         if (originsOverride is not null)
         {
             config.Origin = [.. originsOverride];
+        }
+
+        if (mode is SyncMode.Frozen or SyncMode.Locked && existingV3 is null)
+        {
+            throw new SeikoException(
+                mode == SyncMode.Frozen
+                    ? "--frozen requires seiko.lock.json"
+                    : "--locked requires seiko.lock.json",
+                "lock"
+            );
+        }
+
+        if (existingV3?.Target is { } explicitTarget)
+        {
+            var targetsRid = explicitTarget.Rids.Any(candidate =>
+                V3.LockText.RidEquivalent(candidate, rid)
+            );
+            if (!targetsRid)
+            {
+                if (mode == SyncMode.Frozen)
+                {
+                    throw new SeikoException(
+                        $"--frozen: lock targets rid '{string.Join(", ", explicitTarget.Rids)}', but the config selects '{rid}'; generate a lock for this platform first",
+                        "lock"
+                    );
+                }
+
+                var prefix = mode == SyncMode.Locked ? "--locked: " : "";
+                throw new SeikoException(
+                    $"{prefix}platform '{rid}' is outside lock target (target.rids: {string.Join(", ", explicitTarget.Rids)})",
+                    "lock"
+                );
+            }
         }
 
         if (offline)
@@ -258,90 +295,215 @@ public sealed class SeikoClient
             // replays; every other mode resolves with the options below.
             // The proposed set, not the on-disk one: an `add` has not written
             // its declarations yet, so the file would still name the old set.
-            OfflineMetadata
-                .Verify(
-                    config,
-                    storePath,
-                    root,
-                    specs,
-                    // Only `--frozen` reads no resolver; `--locked` resolves like a
-                    // normal run and then compares against the lock.
-                    frozenGraph: mode == SyncMode.Frozen ? existingLock : null,
-                    allowPrerelease: allowPrerelease,
-                    allowCritical: allowCritical,
-                    // The probe must resolve what this run will: same lock (for
-                    // yanked versions it may keep), same platform and options.
-                    existing: existingLock,
-                    rid: rid,
-                    updateNames: updateNames,
-                    latestInstallable: latestInstallable
-                )
-                .ThrowIfAny();
+            try
+            {
+                OfflineMetadata
+                    .Verify(
+                        config,
+                        storePath,
+                        root,
+                        specs,
+                        // Only `--frozen` reads no resolver; `--locked` resolves like a
+                        // normal run and then compares against the lock.
+                        frozenGraph: mode == SyncMode.Frozen ? existingLock : null,
+                        allowPrerelease: allowPrerelease,
+                        allowCritical: allowCritical,
+                        // The probe must resolve what this run will: same lock (for
+                        // yanked versions it may keep), same platform and options.
+                        existing: existingLock,
+                        rid: rid,
+                        updateNames: updateNames,
+                        latestInstallable: latestInstallable
+                    )
+                    .ThrowIfAny();
+            }
+            catch (SeikoException ex) when (mode is SyncMode.Frozen or SyncMode.Locked)
+            {
+                throw OfflineIncomplete(ex);
+            }
         }
 
-        // Only sources this call built are the scope's to release; a
-        // preloaded scope keeps its own and is disposed by whoever made it.
-        var sources = preloaded?.Sources
-            ?? LoadSources(config, root, proxy, session, storePath, offline);
-        if (preloaded is null)
-        {
-            scope.Sources = sources;
-        }
+        using var lockSources =
+            mode == SyncMode.Frozen
+                ? null
+                : LockSourceSet.Open(
+                    config,
+                    root,
+                    proxy,
+                    session,
+                    storePath,
+                    offline,
+                    mode == SyncMode.Normal && offline && !dryRun,
+                    preloaded
+                );
 
         IReadOnlyList<ResolvedSei> resolved;
+        V3.SeikoLock lockFileV3;
         SeikoLock lockFile;
         IReadOnlyList<string> warnings;
+        var lockChanged = false;
+        var writeLock = false;
 
         if (mode == SyncMode.Frozen)
         {
-            if (existingLock is null)
+            var sources =
+                preloaded?.Sources
+                ?? LoadSources(config, root, proxy, session, storePath, offline);
+            if (preloaded is null)
             {
-                throw new SeikoException("--frozen requires seiko.lock.json", "lock");
+                scope.Sources = sources;
             }
 
-            if (!RidIdentity.TargetEquivalent(existingLock.Target.Rid, rid))
-            {
-                throw new SeikoException(
-                    $"--frozen: lock targets rid '{existingLock.Target.Rid}', but the config selects '{rid}'; generate a lock for this platform first",
-                    "lock"
-                );
-            }
-
-            BindLockedOrigins(sources, existingLock);
-            resolved = LockReplay.Resolve(sources, existingLock, specs);
-            lockFile = existingLock;
+            var replayLock = LockV3Replay.SliceLock(existingV3!, rid);
+            BindLockedOrigins(sources, replayLock);
+            resolved = LockReplay.Resolve(sources, replayLock, specs);
+            lockFileV3 = existingV3!;
+            lockFile = replayLock;
             warnings = Retirement.Warnings(resolved);
+            if (offline)
+            {
+                warnings = warnings.Concat([OfflineCacheWarning]).ToList();
+            }
         }
-        else
+        else if (mode == SyncMode.Locked)
         {
-            var resolver = new Resolver(
-                sources,
-                existingLock,
-                rid,
+            var target = V3.ResolutionTarget.Concrete(rid);
+            var current = ResolveTargetPlatform(
+                lockSources!,
+                specs,
+                target,
+                existingV3,
                 allowPrerelease,
                 updateNames,
                 latestInstallable,
                 allowCritical
             );
-            resolved = resolver.Resolve(specs);
-            warnings = resolver.Warnings();
-            EnsureOriginDigestsUnchanged(existingLock, resolved);
-            lockFile = LockFile.FromResolution(rid, sources, resolved);
-
-            if (mode == SyncMode.Locked)
+            var difference = LockV3Replay.ComparePlatform(existingV3!, target, current, specs);
+            if (difference is not null)
             {
-                if (existingLock is null)
-                {
-                    throw new SeikoException("--locked requires seiko.lock.json", "lock");
-                }
+                throw new SeikoException(
+                    $"--locked: lock is out of date ({difference})",
+                    "lock"
+                );
+            }
 
-                var difference = LockReplay.Compare(existingLock, lockFile);
-                if (difference is not null)
+            resolved = current.Supported ? current.Resolved : [];
+            lockFileV3 = existingV3!;
+            lockFile = LockV3Replay.SliceLock(existingV3!, rid);
+            warnings = current.Warnings;
+            if (offline)
+            {
+                warnings = warnings.Concat([OfflineCacheWarning]).ToList();
+            }
+        }
+        else
+        {
+            if (existingV3 is null)
+            {
+                var full = ResolveAllPlatforms(
+                    lockSources!,
+                    specs,
+                    allowPrerelease,
+                    updateNames,
+                    latestInstallable,
+                    allowCritical,
+                    null,
+                    null,
+                    false
+                );
+                var current = CurrentResolution(full, rid);
+                resolved = current.Resolved;
+                lockFileV3 = full.Lock;
+                lockFile = LockV3Replay.SliceLock(lockFileV3, rid);
+                warnings = full.Warnings;
+                lockChanged = true;
+                writeLock = true;
+            }
+            else if (!LockV3Replay.DirectDeclarationsSatisfied(existingV3, specs))
+            {
+                var full = ResolveAllPlatforms(
+                    lockSources!,
+                    specs,
+                    allowPrerelease,
+                    updateNames,
+                    latestInstallable,
+                    allowCritical,
+                    existingV3,
+                    existingV3.Target?.Rids,
+                    false
+                );
+                EnsureOriginDigestsUnchanged(existingV3, full);
+                LockDiff.EnsureNoCoverageLoss(existingV3, full.Lock, full);
+                var current = CurrentResolution(full, rid);
+                resolved = current.Resolved;
+                lockChanged = !string.Equals(
+                    V3.LockFile.Serialize(existingV3),
+                    V3.LockFile.Serialize(full.Lock),
+                    StringComparison.Ordinal
+                );
+                lockFileV3 = lockChanged ? full.Lock : existingV3;
+                lockFile = LockV3Replay.SliceLock(lockFileV3, rid);
+                warnings = full.Warnings;
+                writeLock = lockChanged;
+            }
+            else
+            {
+                var target = V3.ResolutionTarget.Concrete(rid);
+                var current = ResolveTargetPlatform(
+                    lockSources!,
+                    specs,
+                    target,
+                    existingV3,
+                    allowPrerelease,
+                    updateNames,
+                    latestInstallable,
+                    allowCritical
+                );
+                var difference = LockV3Replay.ComparePlatform(
+                    existingV3,
+                    target,
+                    current,
+                    specs
+                );
+                if (difference is null)
                 {
-                    throw new SeikoException(
-                        $"--locked: lock is out of date ({difference})",
-                        "lock"
+                    resolved = current.Supported ? current.Resolved : [];
+                    if (existingLock is not null && resolved.Count > 0)
+                    {
+                        EnsureOriginDigestsUnchanged(existingLock, resolved);
+                    }
+
+                    lockFileV3 = existingV3;
+                    lockFile = LockV3Replay.SliceLock(existingV3, rid);
+                    warnings = current.Warnings;
+                    writeLock = false;
+                }
+                else
+                {
+                    var full = ResolveAllPlatforms(
+                        lockSources!,
+                        specs,
+                        allowPrerelease,
+                        updateNames,
+                        latestInstallable,
+                        allowCritical,
+                        existingV3,
+                        existingV3.Target?.Rids,
+                        false
                     );
+                    EnsureOriginDigestsUnchanged(existingV3, full);
+                    LockDiff.EnsureNoCoverageLoss(existingV3, full.Lock, full);
+                    var next = CurrentResolution(full, rid);
+                    resolved = next.Resolved;
+                    lockChanged = !string.Equals(
+                        V3.LockFile.Serialize(existingV3),
+                        V3.LockFile.Serialize(full.Lock),
+                        StringComparison.Ordinal
+                    );
+                    lockFileV3 = lockChanged ? full.Lock : existingV3;
+                    lockFile = LockV3Replay.SliceLock(lockFileV3, rid);
+                    warnings = full.Warnings;
+                    writeLock = lockChanged;
                 }
             }
         }
@@ -381,6 +543,7 @@ public sealed class SeikoClient
             return new SyncResult
             {
                 Lock = lockFile,
+                LockV3 = lockFileV3,
                 FilesDeployed = 0,
                 Warnings = previewWarnings,
                 Preview = Preview(
@@ -435,10 +598,11 @@ public sealed class SeikoClient
                 deployedSei,
                 stateDirectory,
                 lockFile,
-                writeLock: mode == SyncMode.Normal,
+                writeLock: writeLock,
                 adopt: adopt,
                 force: force,
-                resetPreserved: resetPreserved
+                resetPreserved: resetPreserved,
+                lockV3: lockFileV3
             )
             : Deployer.DeployInTransaction(
                 root,
@@ -446,10 +610,11 @@ public sealed class SeikoClient
                 stateDirectory,
                 lockFile,
                 transaction,
-                writeLock: mode == SyncMode.Normal,
+                writeLock: writeLock,
                 adopt: adopt,
                 force: force,
-                resetPreserved: resetPreserved
+                resetPreserved: resetPreserved,
+                lockV3: lockFileV3
             );
 
         var described = new List<PreviewDiagnostic>();
@@ -486,6 +651,7 @@ public sealed class SeikoClient
         return new SyncResult
         {
             Lock = lockFile,
+            LockV3 = lockFileV3,
             FilesDeployed = deployment.FileCount,
             Warnings = resultWarnings,
             Diagnostics = described,
@@ -520,7 +686,7 @@ public sealed class SeikoClient
         // Only a real origin artifact is unverified; an indexed artifact may
         // carry the same field purely as display data.
         var origin =
-            sei.Source is OriginSource && sei.Artifact.OriginPath is { } path
+            SourceInterop.IsOrigin(sei.Source) && sei.Artifact.OriginPath is { } path
                 ? $"; from origin {path}, not index-verified"
                 : "";
         diagnostics.Add(
@@ -725,7 +891,7 @@ public sealed class SeikoClient
                     sei.Version,
                     sei.Source.Id,
                     sei.Artifact.Source.Sha256,
-                    sei.Source is not OriginSource
+                    !SourceInterop.IsOrigin(sei.Source)
                 )
             );
         }
@@ -1055,7 +1221,8 @@ public sealed class SeikoClient
         bool adopt = false,
         bool force = false,
         bool offline = false,
-        bool resetPreserved = false
+        bool resetPreserved = false,
+        bool noSync = false
     ) =>
         AddMany(
             root,
@@ -1074,7 +1241,8 @@ public sealed class SeikoClient
             adopt,
             force,
             offline,
-            resetPreserved
+            resetPreserved,
+            noSync
         );
 
     public SyncResult AddMany(
@@ -1094,7 +1262,8 @@ public sealed class SeikoClient
         bool adopt = false,
         bool force = false,
         bool offline = false,
-        bool resetPreserved = false
+        bool resetPreserved = false,
+        bool noSync = false
     )
     {
         root = Path.GetFullPath(root);
@@ -1371,7 +1540,7 @@ public sealed class SeikoClient
                 EnsureUnambiguousPaths(
                     bare,
                     config,
-                    preloaded!.Sources.Where(source => source is not OriginSource).ToList(),
+                    preloaded!.Sources.Where(source => !SourceInterop.IsOrigin(source)).ToList(),
                     root,
                     storePath
                 );
@@ -1386,15 +1555,35 @@ public sealed class SeikoClient
             )
             {
                 var rid = TargetRid(config);
-                var resolved = new Resolver(
-                    preloaded.Sources,
-                    existingLock,
-                    rid,
-                    allowPrerelease,
-                    updateNames: null,
-                    latestInstallable,
-                    allowCritical
-                ).Resolve(config.Sei);
+                IReadOnlyList<ResolvedSei> resolved;
+                try
+                {
+                    resolved = new Resolver(
+                        preloaded.Sources,
+                        existingLock,
+                        rid,
+                        allowPrerelease,
+                        updateNames: null,
+                        latestInstallable,
+                        allowCritical
+                    ).Resolve(config.Sei);
+                }
+                catch (SeikoException ex) when (ex.Code == "resolve")
+                {
+                    // The current platform may have no solution while another
+                    // covered platform does; the full-platform run that follows
+                    // still decides the real outcome. This pre-pass only picks
+                    // default ranges and checks an authorized removal.
+                    resolved = ResolvePrePassAcrossPlatforms(
+                        preloaded.Sources,
+                        config,
+                        root,
+                        storePath,
+                        allowPrerelease,
+                        latestInstallable,
+                        allowCritical
+                    );
+                }
 
                 foreach (var target in defaultRangeTargets)
                 {
@@ -1436,6 +1625,38 @@ public sealed class SeikoClient
                     resetPreserved,
                     preloaded,
                     config.Origin
+                );
+            }
+
+            if (noSync)
+            {
+                using var noSyncCts = CancellationTokenSource.CreateLinkedTokenSource(
+                    cancellationToken
+                );
+                using var noSyncSession = new DownloadSession(jobs, noSyncCts.Token)
+                {
+                    Progress = progress,
+                    Log = log,
+                };
+                return WriteSpecsAndLockNoSync(
+                    root,
+                    config.Sei,
+                    config.Origin,
+                    writeConfig: true,
+                    transaction =>
+                        SyncWithoutDeploy(
+                            config,
+                            root,
+                            storePath,
+                            proxy,
+                            noSyncSession,
+                            allowPrerelease,
+                            updateNames: null,
+                            latestInstallable,
+                            allowCritical,
+                            offline,
+                            transaction
+                        )
                 );
             }
 
@@ -1615,7 +1836,8 @@ public sealed class SeikoClient
         {
             // Only a real origin artifact is a local file; the index may mirror
             // the field on an ordinary artifact too, where it is display data.
-            if (sei.Source is not OriginSource origin || sei.Artifact.OriginPath is not { } stored)
+            var source = SourceInterop.Unwrap(sei.Source);
+            if (source is not OriginSource origin || sei.Artifact.OriginPath is not { } stored)
             {
                 continue;
             }
@@ -1658,7 +1880,7 @@ public sealed class SeikoClient
             // same version is the point of the feature, so only a previous
             // origin lock can conflict.
             if (
-                sei.Source is not OriginSource
+                !SourceInterop.IsOrigin(sei.Source)
                 || !locked.TryGetValue(sei.Name, out var previous)
                 || previous.Source != OriginPaths.SourceId
                 || !VersionIdentity.Equivalent(previous.Version, sei.Version)
@@ -1682,6 +1904,58 @@ public sealed class SeikoClient
                 HintKey = "hint.origin-changed",
             };
         }
+    }
+
+    // The pre-pass before a dependency operation still resolves on the
+    // current platform when it can, because most checks are platform-local.
+    // When that platform is unsupported but another covered platform solves,
+    // use the full-platform result for the proposed declarations instead of
+    // failing before the real full-platform solve runs.
+    private static IReadOnlyList<ResolvedSei> ResolvePrePassAcrossPlatforms(
+        IReadOnlyList<ISeiSource> sources,
+        SeikoConfig config,
+        string root,
+        string storePath,
+        bool allowPrerelease,
+        bool latestInstallable,
+        bool allowCritical
+    )
+    {
+        V3.SeikoLock? existing = null;
+        try
+        {
+            existing = V3.LockFile.Read(Path.Combine(root, "seiko.lock.json"));
+        }
+        catch (SeikoException)
+        {
+            // A legacy or broken lock still fails the real run in its own way.
+        }
+
+        var baseSources = sources
+            .Where(source => !SourceInterop.IsOrigin(source))
+            .ToList();
+        using var resolver = new Seiko.LockV3.MultiPlatformResolver(
+            baseSources,
+            config.Origin,
+            root,
+            storePath
+        );
+        var full = resolver.Resolve(
+            config.Sei,
+            existing,
+            existing?.Target?.Rids,
+            allowPrerelease,
+            updateNames: null,
+            latestInstallable,
+            allowCritical,
+            regenerate: false
+        );
+        return full
+            .Platforms.Where(platform => platform.Supported)
+            .SelectMany(platform => platform.Resolved)
+            .GroupBy(sei => sei.Name, StringComparer.Ordinal)
+            .Select(group => group.First())
+            .ToList();
     }
 
     private static void RequireOnline(bool offline, bool dryRun, string command) =>
@@ -1833,7 +2107,8 @@ public sealed class SeikoClient
         bool adopt = false,
         bool force = false,
         bool offline = false,
-        bool resetPreserved = false
+        bool resetPreserved = false,
+        bool noSync = false
     )
     {
         root = Path.GetFullPath(root);
@@ -1880,15 +2155,32 @@ public sealed class SeikoClient
             if (preloaded is not null)
             {
                 var rid = TargetRid(config);
-                var resolved = new Resolver(
-                    preloaded.Sources,
-                    existingLock,
-                    rid,
-                    allowPrerelease,
-                    updateNames: null,
-                    latestInstallable,
-                    allowCritical
-                ).Resolve(config.Sei);
+                IReadOnlyList<ResolvedSei> resolved;
+                try
+                {
+                    resolved = new Resolver(
+                        preloaded.Sources,
+                        existingLock,
+                        rid,
+                        allowPrerelease,
+                        updateNames: null,
+                        latestInstallable,
+                        allowCritical
+                    ).Resolve(config.Sei);
+                }
+                catch (SeikoException ex) when (ex.Code == "resolve")
+                {
+                    resolved = ResolvePrePassAcrossPlatforms(
+                        preloaded.Sources,
+                        config,
+                        root,
+                        storePath,
+                        allowPrerelease,
+                        latestInstallable,
+                        allowCritical
+                    );
+                }
+
                 EnsureRemoveKeepsSelections(
                     existingLock!,
                     resolved,
@@ -1919,6 +2211,45 @@ public sealed class SeikoClient
                     resetPreserved,
                     preloaded,
                     config.Origin
+                );
+            }
+
+            if (noSync)
+            {
+                using var noSyncCts = CancellationTokenSource.CreateLinkedTokenSource(
+                    cancellationToken
+                );
+                using var noSyncSession = new DownloadSession(jobs, noSyncCts.Token)
+                {
+                    Progress = progress,
+                    Log = log,
+                };
+                return WriteSpecsAndLockNoSync(
+                    root,
+                    config.Sei,
+                    config.Origin,
+                    writeConfig: true,
+                    transaction =>
+                        SyncWithoutDeploy(
+                            config,
+                            root,
+                            storePath,
+                            proxy,
+                            noSyncSession,
+                            allowPrerelease,
+                            updateNames: null,
+                            latestInstallable,
+                            allowCritical,
+                            offline,
+                            transaction
+                        ),
+                    purge
+                        ? transaction =>
+                        {
+                            transaction.MoveToTrash(PurgeConfigPath(name));
+                            transaction.MoveToTrash(PurgeDataPath(name));
+                        }
+                        : null
                 );
             }
 
@@ -1992,7 +2323,8 @@ public sealed class SeikoClient
         bool adopt = false,
         bool force = false,
         bool offline = false,
-        bool resetPreserved = false
+        bool resetPreserved = false,
+        bool noSync = false
     )
     {
         root = Path.GetFullPath(root);
@@ -2113,6 +2445,38 @@ public sealed class SeikoClient
                     offline,
                     resetPreserved,
                     preloaded
+                );
+            }
+
+            if (noSync)
+            {
+                using var noSyncCts = CancellationTokenSource.CreateLinkedTokenSource(
+                    cancellationToken
+                );
+                using var noSyncSession = new DownloadSession(jobs, noSyncCts.Token)
+                {
+                    Progress = progress,
+                    Log = log,
+                };
+                return WriteSpecsAndLockNoSync(
+                    root,
+                    config.Sei,
+                    config.Origin,
+                    writeConfig,
+                    transaction =>
+                        SyncWithoutDeploy(
+                            config,
+                            root,
+                            storePath,
+                            proxy,
+                            noSyncSession,
+                            allowPrerelease,
+                            updateNames,
+                            latestInstallable,
+                            allowCritical,
+                            offline,
+                            transaction
+                        )
                 );
             }
 

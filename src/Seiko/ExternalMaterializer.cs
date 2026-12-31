@@ -30,7 +30,7 @@ internal static class ExternalMaterializer
 
         // A local source is a directory copy and never fetches; keep the same
         // rule the source layer already applies to hosted artifact URLs.
-        if (sei.Source is LocalSource)
+        if (SourceInterop.IsLocal(sei.Source))
         {
             throw new SeikoException(
                 $"{sei.Name}: a local source cannot serve external files",

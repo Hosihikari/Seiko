@@ -82,7 +82,12 @@ internal static class LockText
             text = range.ToNormalizedString();
         }
 
-        normalized = string.Concat(text.Where(c => !char.IsWhiteSpace(c)));
+        // NuGet compares prerelease labels case-insensitively while
+        // ToNormalizedString keeps their display case; fold it so the writer
+        // emits one deterministic spelling for equivalent ranges.
+        normalized = string
+            .Concat(text.Where(c => !char.IsWhiteSpace(c)))
+            .ToLowerInvariant();
         normalized = string.IsNullOrWhiteSpace(normalized) || normalized == "*" ? null : normalized;
         return true;
     }
