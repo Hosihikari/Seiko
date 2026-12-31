@@ -7125,6 +7125,134 @@ public sealed class OriginTests
         );
     }
 
+    [Fact]
+    public void RemoveNoSync_ExplicitTargetOutsideCurrentPlatform_IgnoresMissingUncoveredOrigin()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.AddSei(
+            "extra",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["extra.txt"] = "extra" } }],
+            }
+        );
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "win", fileName: "demo-win.sei");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "linux", fileName: "demo-linux.sei");
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-win.sei\", \"dist/demo-linux.sei\"",
+            "selectors = [ { rid = \"win-x64\" }, { rid = \"linux-x64\" } ]",
+            alsoDirect: "extra@[1.0.0]"
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["linux-x64"]);
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var linuxSha = V3.LockFile.Read(lockPath)!
+            .Slice("linux-x64")
+            .Find("demo")!
+            .Artifact.Sha256;
+        var beforeLock = File.ReadAllBytes(lockPath);
+        var beforeConfig = File.ReadAllBytes(configPath);
+        File.Delete(Path.Combine(fixture.Root, "dist", "demo-win.sei"));
+
+        var preview = client.Remove(
+            fixture.Root,
+            "extra",
+            storeRoot: fixture.StoreDirectory,
+            dryRun: true,
+            noSync: true
+        );
+
+        Assert.NotNull(preview.Preview);
+        Assert.Contains(
+            preview.Preview!.LockChanges,
+            item =>
+                item.Action == "remove"
+                && item.Name == "extra"
+                && item.Platform == "linux-x64"
+        );
+        Assert.Equal(beforeConfig, File.ReadAllBytes(configPath));
+        Assert.Equal(beforeLock, File.ReadAllBytes(lockPath));
+
+        var actual = client.Remove(
+            fixture.Root,
+            "extra",
+            storeRoot: fixture.StoreDirectory,
+            noSync: true
+        );
+
+        Assert.Equal(0, actual.FilesDeployed);
+        var after = V3.LockFile.Read(lockPath)!;
+        Assert.Equal(linuxSha, after.Slice("linux-x64").Find("demo")!.Artifact.Sha256);
+        Assert.Null(after.Slice("linux-x64").Find("extra"));
+        Assert.Equal(V3.LockFile.Serialize(preview.LockV3!), V3.LockFile.Serialize(after));
+        Assert.DoesNotContain(
+            ConfigLoader.Load(fixture.Root).Sei,
+            spec => spec.Name == "extra"
+        );
+    }
+
+    [Fact]
+    public void AddManyRemoveNoSync_ExplicitTargetOutsideCurrentPlatform_IgnoresMissingUncoveredOrigin()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.AddSei(
+            "extra",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["extra.txt"] = "extra" } }],
+            }
+        );
+        fixture.AddSei(
+            "fresh",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["fresh.txt"] = "fresh" } }],
+            }
+        );
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "win", fileName: "demo-win.sei");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "linux", fileName: "demo-linux.sei");
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-win.sei\", \"dist/demo-linux.sei\"",
+            "selectors = [ { rid = \"win-x64\" }, { rid = \"linux-x64\" } ]",
+            alsoDirect: "extra@[1.0.0]"
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["linux-x64"]);
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var linuxSha = V3.LockFile.Read(lockPath)!
+            .Slice("linux-x64")
+            .Find("demo")!
+            .Artifact.Sha256;
+        File.Delete(Path.Combine(fixture.Root, "dist", "demo-win.sei"));
+
+        var actual = client.AddMany(
+            fixture.Root,
+            ["fresh@[1.0.0]"],
+            ["extra"],
+            storeRoot: fixture.StoreDirectory,
+            noSync: true
+        );
+
+        Assert.Equal(0, actual.FilesDeployed);
+        var after = V3.LockFile.Read(lockPath)!;
+        Assert.Equal(linuxSha, after.Slice("linux-x64").Find("demo")!.Artifact.Sha256);
+        Assert.NotNull(after.Slice("linux-x64").Find("fresh"));
+        Assert.Null(after.Slice("linux-x64").Find("extra"));
+        var specs = ConfigLoader.Load(fixture.Root).Sei;
+        Assert.Contains(specs, spec => spec.Name == "fresh");
+        Assert.DoesNotContain(specs, spec => spec.Name == "extra");
+    }
+
     // Two http sources in order; each fixture serves its own directory.
     private static void WriteTwoSourceConfig(
         Fixture fixture,

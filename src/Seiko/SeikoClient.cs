@@ -1600,37 +1600,18 @@ public sealed partial class SeikoClient
             )
             {
                 var rid = TargetRid(config);
-                IReadOnlyList<ResolvedSei> resolved;
-                PrePassResolution? prePass = null;
-                try
-                {
-                    resolved = new Resolver(
-                        preloaded.Sources,
-                        existingLock,
-                        rid,
-                        allowPrerelease,
-                        updateNames: null,
-                        latestInstallable,
-                        allowCritical
-                    ).Resolve(config.Sei);
-                }
-                catch (SeikoException ex) when (ex.Code == "resolve")
-                {
-                    // The current platform may have no solution while another
-                    // covered platform does; the full-platform run that follows
-                    // still decides the real outcome. This pre-pass only picks
-                    // default ranges and checks an authorized removal.
-                    prePass = ResolvePrePassAcrossPlatforms(
-                        preloaded.Sources,
-                        config,
-                        root,
-                        storePath,
-                        allowPrerelease,
-                        latestInstallable,
-                        allowCritical
-                    );
-                    resolved = prePass.Flattened;
-                }
+                var resolved = ResolveDependencyPrePass(
+                    preloaded.Sources,
+                    config,
+                    root,
+                    storePath,
+                    existingLock,
+                    rid,
+                    allowPrerelease,
+                    latestInstallable,
+                    allowCritical,
+                    out var prePass
+                );
 
                 foreach (var target in defaultRangeTargets)
                 {
@@ -1985,6 +1966,73 @@ public sealed partial class SeikoClient
         }
     }
 
+    // The single-platform pre-pass resolves on the configured platform only
+    // while that platform is inside the old lock's actual target. An explicit
+    // target or closed coverage can exclude it; solving the target scope
+    // directly keeps uncovered origin files out of the pre-pass and picks
+    // default ranges from versions the covered platforms can install
+    // (lock-format-v3 §2.3, §11.4). The full-platform solve that follows still
+    // decides the real outcome, so only an unsolvable current platform falls
+    // back after the single-platform attempt.
+    private static IReadOnlyList<ResolvedSei> ResolveDependencyPrePass(
+        IReadOnlyList<ISeiSource> sources,
+        SeikoConfig config,
+        string root,
+        string storePath,
+        SeikoLock? existingLock,
+        string rid,
+        bool allowPrerelease,
+        bool latestInstallable,
+        bool allowCritical,
+        out PrePassResolution? prePass
+    )
+    {
+        prePass = null;
+        if (existingLock is not null && !ProjectionTargetsPlatform(existingLock, rid))
+        {
+            prePass = ResolvePrePassAcrossPlatforms(
+                sources,
+                config,
+                root,
+                storePath,
+                allowPrerelease,
+                latestInstallable,
+                allowCritical
+            );
+            return prePass.Flattened;
+        }
+
+        try
+        {
+            return new Resolver(
+                sources,
+                existingLock,
+                rid,
+                allowPrerelease,
+                updateNames: null,
+                latestInstallable,
+                allowCritical
+            ).Resolve(config.Sei);
+        }
+        catch (SeikoException ex) when (ex.Code == "resolve")
+        {
+            // The current platform may have no solution while another
+            // covered platform does; the full-platform run that follows
+            // still decides the real outcome. This pre-pass only picks
+            // default ranges and checks an authorized removal.
+            prePass = ResolvePrePassAcrossPlatforms(
+                sources,
+                config,
+                root,
+                storePath,
+                allowPrerelease,
+                latestInstallable,
+                allowCritical
+            );
+            return prePass.Flattened;
+        }
+    }
+
     // The pre-pass before a dependency operation still resolves on the
     // current platform when it can, because most checks are platform-local.
     // When that platform is unsupported but another covered platform solves,
@@ -2247,33 +2295,18 @@ public sealed partial class SeikoClient
             if (preloaded is not null)
             {
                 var rid = TargetRid(config);
-                IReadOnlyList<ResolvedSei> resolved;
-                PrePassResolution? prePass = null;
-                try
-                {
-                    resolved = new Resolver(
-                        preloaded.Sources,
-                        existingLock,
-                        rid,
-                        allowPrerelease,
-                        updateNames: null,
-                        latestInstallable,
-                        allowCritical
-                    ).Resolve(config.Sei);
-                }
-                catch (SeikoException ex) when (ex.Code == "resolve")
-                {
-                    prePass = ResolvePrePassAcrossPlatforms(
-                        preloaded.Sources,
-                        config,
-                        root,
-                        storePath,
-                        allowPrerelease,
-                        latestInstallable,
-                        allowCritical
-                    );
-                    resolved = prePass.Flattened;
-                }
+                var resolved = ResolveDependencyPrePass(
+                    preloaded.Sources,
+                    config,
+                    root,
+                    storePath,
+                    existingLock,
+                    rid,
+                    allowPrerelease,
+                    latestInstallable,
+                    allowCritical,
+                    out var prePass
+                );
 
                 if (prePass?.Existing is not null)
                 {
