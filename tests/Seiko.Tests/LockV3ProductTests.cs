@@ -878,6 +878,117 @@ public sealed class LockV3ProductTests
     }
 
     [Fact]
+    public void CliInfo_MarksDeployedVersionInstalledAfterNoSyncUpdate()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["demo.txt"] = "one" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo", "*"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["demo.txt"] = "two" } }],
+            }
+        );
+        var env = new Dictionary<string, string>
+        {
+            ["SEIKO_STORE"] = fixture.StoreDirectory,
+        };
+        var (updateStdout, updateStderr, updateExit) = Cli.Run(
+            [
+                "update",
+                "demo",
+                "--latest",
+                "--no-sync",
+                "--root",
+                fixture.Root,
+                "--store",
+                fixture.StoreDirectory,
+                "--quiet",
+            ],
+            env
+        );
+        Assert.True(
+            updateExit == 0,
+            $"exit {updateExit}\nstderr:\n{updateStderr}\nstdout:\n{updateStdout}"
+        );
+        var lockFile = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
+        Assert.Equal("2.0.0", lockFile.Slice("win-x64").Find("demo")!.Version);
+        Assert.Equal("one", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+
+        var (stdout, stderr, exitCode) = Cli.Run(
+            ["info", "demo", "--versions", "--root", fixture.Root, "--quiet"],
+            env
+        );
+        Assert.True(exitCode == 0, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
+        Assert.Contains("1.0.0 installed", stdout);
+        Assert.DoesNotContain("2.0.0 installed", stdout);
+    }
+
+    [Fact]
+    public void CliInfo_DoesNotInferInstalledVersionFromLockBeforeDeployment()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["demo.txt"] = "one" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo", "[1.0.0]"));
+        new SeikoClient().Lock(fixture.Root, fixture.StoreDirectory);
+
+        var (stdout, stderr, exitCode) = Cli.Run(
+            ["info", "demo", "--versions", "--root", fixture.Root, "--quiet"],
+            new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory }
+        );
+
+        Assert.True(exitCode == 0, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
+        Assert.Contains("1.0.0", stdout);
+        Assert.DoesNotContain(" installed", stdout);
+    }
+
+    [Fact]
+    public void CliInfo_DoesNotInferInstalledVersionWhenGenerationUnavailable()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["demo.txt"] = "one" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo", "[1.0.0]"));
+        new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+        File.Delete(
+            Path.Combine(fixture.Root, ".seiko", "generations", "1", "lock.json")
+        );
+
+        var (stdout, stderr, exitCode) = Cli.Run(
+            ["info", "demo", "--versions", "--root", fixture.Root, "--quiet"],
+            new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory }
+        );
+
+        Assert.True(exitCode == 0, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
+        Assert.Contains("1.0.0", stdout);
+        Assert.DoesNotContain(" installed", stdout);
+    }
+
+    [Fact]
     public void UpdateLatestInstallable_SolvesOtherPlatformsWhenCurrentPlatformIsUnchanged()
     {
         using var fixture = new Fixture();
