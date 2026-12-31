@@ -853,6 +853,41 @@ public sealed class LockV3SyncTests
     }
 
     [Fact]
+    public void Sync_NuGetStyleNamesRoundTripThroughRelationsAndLock()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "core.lib-2",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["core.txt"] = "core" } }],
+            }
+        );
+        fixture.AddSei(
+            "app_1",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Dependencies = [new DepFixture("core.lib-2", "[1.0.0]")],
+                Artifacts = [new ArtifactFixture { Files = { ["app.txt"] = "app" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("app_1", "[1.0.0]"));
+        new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        var text = File.ReadAllText(LockPath(fixture));
+        var parsed = V3.LockFile.Parse(text);
+        Assert.Equal(text, V3.LockFile.Serialize(parsed));
+        var app = parsed.Slice("win-x64").Find("app_1")!;
+        var dependency = Assert.Single(app.Package.Dependencies);
+        Assert.Equal("core.lib-2", dependency.Name);
+        Assert.Equal("[1.0.0]", dependency.Version);
+        Assert.Contains("\"core.lib-2@[1.0.0]\"", text);
+        Assert.NotNull(parsed.Slice("win-x64").Find("core.lib-2"));
+    }
+
+    [Fact]
     public void CliLock_JsonCheckAndConflictingFlagsUseTheExpectedContract()
     {
         using var fixture = new Fixture();
