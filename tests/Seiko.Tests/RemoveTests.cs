@@ -1,4 +1,5 @@
 using Xunit;
+using V3 = Seiko.LockV3;
 
 namespace Seiko.Tests;
 
@@ -126,5 +127,153 @@ public sealed class RemoveTests
 
         Assert.Equal("resolve", error.Code);
         Assert.Contains("would change host", error.Message);
+    }
+
+    [Fact]
+    public void Remove_BlocksSilentArtifactSwitchOnAnotherPlatform()
+    {
+        using var fixture = CrossPlatformHostFixture();
+        var client = new SeikoClient();
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var beforeLock = V3.LockFile.Read(lockPath)!;
+        var beforeLockText = File.ReadAllText(lockPath);
+        var beforeConfig = File.ReadAllText(configPath);
+        var beforeWin = beforeLock.Slice("win-x64").Find("host")!.Artifact.Sha256;
+        var beforeLinux = beforeLock.Slice("linux-x64").Find("host")!.Artifact.Sha256;
+        Assert.NotEqual(beforeWin, beforeLinux);
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Remove(fixture.Root, "marker", storeRoot: fixture.StoreDirectory)
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains("would change host", error.Message);
+        Assert.Contains("linux-x64", error.Message);
+        Assert.Equal(beforeConfig, File.ReadAllText(configPath));
+        Assert.Equal(beforeLockText, File.ReadAllText(lockPath));
+
+        client.AddMany(
+            fixture.Root,
+            ["host@[1.0.0]"],
+            ["marker"],
+            storeRoot: fixture.StoreDirectory
+        );
+
+        var afterLock = V3.LockFile.Read(lockPath)!;
+        Assert.DoesNotContain(afterLock.Sei, sei => sei.Name == "marker");
+        var afterWin = afterLock.Slice("win-x64").Find("host")!.Artifact.Sha256;
+        var afterLinux = afterLock.Slice("linux-x64").Find("host")!.Artifact.Sha256;
+        Assert.Equal(beforeWin, afterWin);
+        Assert.NotEqual(beforeLinux, afterLinux);
+        Assert.Equal(afterWin, afterLinux);
+    }
+
+    [Fact]
+    public void RemovePreviewAndNoSync_BlockSilentArtifactSwitchOnAnotherPlatform()
+    {
+        using var fixture = CrossPlatformHostFixture();
+        var client = new SeikoClient();
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var beforeLock = File.ReadAllText(lockPath);
+        var beforeConfig = File.ReadAllText(configPath);
+
+        var preview = Assert.Throws<SeikoException>(() =>
+            client.Remove(
+                fixture.Root,
+                "marker",
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true
+            )
+        );
+        Assert.Equal("resolve", preview.Code);
+        Assert.Contains("would change host", preview.Message);
+        Assert.Contains("linux-x64", preview.Message);
+
+        var noSync = Assert.Throws<SeikoException>(() =>
+            client.Remove(
+                fixture.Root,
+                "marker",
+                storeRoot: fixture.StoreDirectory,
+                noSync: true
+            )
+        );
+        Assert.Equal("resolve", noSync.Code);
+        Assert.Contains("would change host", noSync.Message);
+        Assert.Contains("linux-x64", noSync.Message);
+        Assert.Equal(beforeConfig, File.ReadAllText(configPath));
+        Assert.Equal(beforeLock, File.ReadAllText(lockPath));
+    }
+
+    [Fact]
+    public void AddMany_BlocksSilentArtifactSwitchOnAnotherPlatform()
+    {
+        using var fixture = CrossPlatformHostFixture();
+        var client = new SeikoClient();
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var beforeLock = File.ReadAllText(lockPath);
+        var beforeConfig = File.ReadAllText(configPath);
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.AddMany(
+                fixture.Root,
+                ["other@[1.0.0]"],
+                ["marker"],
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains("would change host", error.Message);
+        Assert.Contains("linux-x64", error.Message);
+        Assert.Equal(beforeConfig, File.ReadAllText(configPath));
+        Assert.Equal(beforeLock, File.ReadAllText(lockPath));
+    }
+
+    private static Fixture CrossPlatformHostFixture()
+    {
+        var fixture = new Fixture();
+        fixture.AddSei(
+            "marker",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["marker.txt"] = "marker" } }],
+            }
+        );
+        fixture.AddSei(
+            "host",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture { Files = { ["host.txt"] = "plain" } },
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Prerequisites = [new DepFixture("marker", "*")],
+                        Files = { ["host.txt"] = "preferred" },
+                    },
+                ],
+            }
+        );
+        fixture.AddSei(
+            "other",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["other.txt"] = "other" } }],
+            }
+        );
+        fixture.WriteConfig(
+            "win-x64",
+            new SpecFixture("host", "[1.0.0]"),
+            new SpecFixture("marker", "[1.0.0]")
+        );
+        new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+        return fixture;
     }
 }
