@@ -15,9 +15,15 @@ internal sealed class OriginFileCache
     private readonly Dictionary<string, long> _sizes = new(StringComparer.Ordinal);
     private readonly ResolutionBudget? _budget;
 
+    // Lets a test observe the operation's caches instead of timing file
+    // reads; the shared cache keeps each file's reads at most once per
+    // operation.
+    internal static AsyncLocal<Action<OriginFileCache>?> CreatedForTests { get; } = new();
+
     public OriginFileCache(ResolutionBudget? budget = null)
     {
         _budget = budget;
+        CreatedForTests.Value?.Invoke(this);
     }
 
     public long ManifestReads { get; private set; }

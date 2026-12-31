@@ -1516,6 +1516,11 @@ public sealed partial class SeikoClient
         // origin and options as the run, minus what the run adds itself.
         if (offline)
         {
+            // One immutable origin file view for this whole offline precheck:
+            // automatic-coverage discovery and every per-RID probe share the
+            // manifests, sizes and whole-file digests instead of reading the
+            // same origin paths once per platform.
+            var originFiles = new OriginFileCache();
             V3.SeikoLock? existingV3 = null;
             IReadOnlyList<string> precheckRids = [TargetRid(config)];
             SortedSet<string>? discoveryMissing = null;
@@ -1538,7 +1543,8 @@ public sealed partial class SeikoClient
                         config,
                         storePath,
                         root,
-                        existingV3
+                        existingV3,
+                        originFiles
                     );
                 }
             }
@@ -1552,7 +1558,8 @@ public sealed partial class SeikoClient
                 existingV3,
                 allowPrerelease,
                 allowCritical,
-                latestInstallable
+                latestInstallable,
+                originFiles
             );
             if (discoveryMissing is not null)
             {
@@ -2260,13 +2267,13 @@ public sealed partial class SeikoClient
         SeikoConfig config,
         string storePath,
         string root,
-        V3.SeikoLock? existingV3
+        V3.SeikoLock? existingV3,
+        OriginFileCache originFiles
     )
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
         var rids = new SortedSet<string>(StringComparer.Ordinal);
         var budget = new V3.ResolutionBudget();
-        var originFiles = new OriginFileCache(budget);
         var sources = new List<ISeiSource>();
         var owned = new List<IDisposable>();
         try
@@ -2426,12 +2433,16 @@ public sealed partial class SeikoClient
         V3.SeikoLock? existingV3,
         bool allowPrerelease,
         bool allowCritical,
-        bool latestInstallable
+        bool latestInstallable,
+        OriginFileCache originFiles
     )
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
         SeikoException? failure = null;
         var incomplete = false;
+        // Every RID keeps its own selector context; the shared cache is the
+        // one immutable manifest/digest view for this precheck, including
+        // discovery and snapshot fallback verification.
         foreach (var rid in rids)
         {
             var existing = PrecheckExistingLock(existingLock, existingV3, rid);
@@ -2444,7 +2455,8 @@ public sealed partial class SeikoClient
                 allowCritical: allowCritical,
                 existing: existing,
                 rid: rid,
-                latestInstallable: latestInstallable
+                latestInstallable: latestInstallable,
+                originFiles: originFiles
             );
             missing.UnionWith(result.Missing);
             incomplete |= result.Incomplete;

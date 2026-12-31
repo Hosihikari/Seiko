@@ -7612,6 +7612,149 @@ public sealed class OriginTests
         Assert.Contains("sei/linux-lib.json", error.Message);
     }
 
+    [Fact]
+    public void OfflineAddNoSync_MultiTargetPrecheckSharesOriginFileReads()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "win", fileName: "demo-win.sei");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "any", fileName: "demo-any.sei");
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-win.sei\", \"dist/demo-any.sei\"",
+            "selectors = [ { rid = \"win-x64\" }, { rid = \"*\" } ]"
+        );
+        var client = new SeikoClient();
+        client.Lock(
+            fixture.Root,
+            fixture.StoreDirectory,
+            rids: ["linux-x64", "osx-x64"]
+        );
+        var locked = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
+        var anyDigest = locked.Slice("linux-x64").Find("demo")!.Artifact.Sha256;
+        OriginSnapshot.Capture(
+            fixture.StoreDirectory,
+            "demo",
+            Path.Combine(fixture.Root, "dist", "demo-any.sei"),
+            anyDigest
+        );
+        File.Delete(Path.Combine(fixture.Root, "dist", "demo-any.sei"));
+        var fresh = fixture.WriteOrigin(
+            "fresh",
+            "1.0.0",
+            "fresh.txt",
+            "fresh",
+            fileName: "fresh.sei"
+        );
+
+        var caches = new List<OriginFileCache>();
+        var hook = typeof(OriginFileCache).GetProperty(
+            "CreatedForTests",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic
+        );
+        Assert.NotNull(hook);
+        var created = (AsyncLocal<Action<OriginFileCache>?>)
+            hook!.GetValue(null)!;
+        created.Value = caches.Add;
+        try
+        {
+            var preview = client.Add(
+                fixture.Root,
+                fixture.Rel(fresh),
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: true
+            );
+
+            Assert.NotNull(preview.Preview);
+        }
+        finally
+        {
+            created.Value = null;
+        }
+
+        // One cache for the shared precheck and one for the full solve; each
+        // reads the snapshot and fresh manifest once despite two target RIDs.
+        Assert.Equal(2, caches.Count);
+        Assert.All(caches, cache => Assert.Equal(2, cache.DigestReads));
+        Assert.All(caches, cache => Assert.Equal(2, cache.ManifestReads));
+    }
+
+    [Fact]
+    public void OfflineAddNoSync_AutoCoveragePrecheckSharesOriginReadsWithDiscovery()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "any",
+            fileName: "demo-any.sei"
+        );
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "dist/demo-any.sei",
+            "selectors = [ { rid = \"*\" } ]"
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var locked = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
+        Assert.Null(locked.Coverage);
+        var digest = locked.Sei.Single().Artifacts.Single().Sha256;
+        OriginSnapshot.Capture(
+            fixture.StoreDirectory,
+            "demo",
+            Path.Combine(fixture.Root, "dist", "demo-any.sei"),
+            digest
+        );
+        File.Delete(Path.Combine(fixture.Root, "dist", "demo-any.sei"));
+        var fresh = fixture.WriteOrigin(
+            "fresh",
+            "1.0.0",
+            "fresh.txt",
+            "fresh",
+            fileName: "fresh.sei"
+        );
+
+        var caches = new List<OriginFileCache>();
+        var hook = typeof(OriginFileCache).GetProperty(
+            "CreatedForTests",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic
+        );
+        Assert.NotNull(hook);
+        var created = (AsyncLocal<Action<OriginFileCache>?>)
+            hook!.GetValue(null)!;
+        created.Value = caches.Add;
+        try
+        {
+            var preview = client.Add(
+                fixture.Root,
+                fixture.Rel(fresh),
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: true
+            );
+
+            Assert.NotNull(preview.Preview);
+        }
+        finally
+        {
+            created.Value = null;
+        }
+
+        // Discovery and the Other probe share the precheck cache: the snapshot
+        // is hashed once there (plus once for the full solve), rather than a
+        // separate cache for discovery plus one per platform.
+        Assert.Equal(2, caches.Count);
+        Assert.All(caches, cache => Assert.Equal(2, cache.DigestReads));
+        Assert.All(caches, cache => Assert.Equal(2, cache.ManifestReads));
+    }
+
     // Two http sources in order; each fixture serves its own directory.
     private static void WriteTwoSourceConfig(
         Fixture fixture,
