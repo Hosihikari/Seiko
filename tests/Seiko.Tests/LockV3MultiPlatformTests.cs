@@ -786,6 +786,114 @@ public sealed class LockV3MultiPlatformTests
     }
 
     [Fact]
+    public void Discovery_DoesNotReadNonDependencyRelationTargets()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            Version(
+                "1.0.0",
+                Art(content: "demo", dependencies: [new DepFixture("dep", "[1.0.0]")])
+            )
+        );
+        fixture.AddSei(
+            "dep",
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Prerequisites = [new DepFixture("pre", "*")],
+                Artifacts = [Art(content: "dep2")],
+            },
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                OptionalPeers = [new DepFixture("peer", "*")],
+                Conflicts = [new DepFixture("conflict", "*")],
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files = Files("dep1"),
+                        OptionalPeers = [new DepFixture("artifact-peer", "*")],
+                        Conflicts = [new DepFixture("artifact-conflict", "*")],
+                        DependencyGroups =
+                        [
+                            new GroupFixture(
+                                OptionalPeers: [new DepFixture("group-peer", "*")],
+                                Conflicts: [new DepFixture("group-conflict", "*")]
+                            ),
+                        ],
+                    },
+                ],
+            }
+        );
+        foreach (
+            var name in new[]
+            {
+                "pre",
+                "peer",
+                "conflict",
+                "artifact-peer",
+                "artifact-conflict",
+                "group-peer",
+                "group-conflict",
+            }
+        )
+        {
+            fixture.AddSei(name, Version("1.0.0", Art(content: name)));
+        }
+
+        fixture.WriteConfig("win-x64", new SpecFixture("demo"));
+        var budget = new ResolutionBudget();
+
+        var result = Resolve(fixture, budget: budget);
+
+        Assert.Null(result.Lock.Coverage);
+        Assert.Equal(
+            ["demo", "dep"],
+            result.Lock.Sei.Select(item => item.Name).OrderBy(name => name).ToArray()
+        );
+        Assert.Equal("1.0.0", result.Lock.Sei.Single(item => item.Name == "dep").Version);
+        Assert.Equal(2, budget.MetadataReads);
+    }
+
+    [Fact]
+    public void OriginDiscovery_FollowsDependencies()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "tool",
+            Version(
+                "1.0.0",
+                Art(content: "tool-any"),
+                Art("linux-arm64", "tool-linux")
+            )
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo"));
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "bin/demo.txt",
+            "demo",
+            dependencies: [("tool", "[1.0.0]")]
+        );
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            ["dist/demo.sei"],
+            ["{ rid = \"*\" }"],
+            new SpecFixture("demo")
+        );
+
+        var result = Resolve(fixture);
+
+        var linux = result.Find("linux-arm64");
+        Assert.NotNull(linux);
+        Assert.True(linux!.Supported);
+        Assert.Equal("tool-linux", ArtifactContent(fixture, linux, "tool"));
+    }
+
+    [Fact]
     public void Discovery_FindsTransitivePlatformForkAndPreservesCoverage()
     {
         using var fixture = new Fixture();

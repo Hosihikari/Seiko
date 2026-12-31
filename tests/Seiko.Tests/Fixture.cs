@@ -268,7 +268,9 @@ internal sealed class Fixture : IDisposable
         string? dependencyLevel = null,
         (string Name, string? Version)[]? artifactPrerequisites = null,
         List<GroupFixture>? groups = null,
-        ArtifactFormat archiveFormat = ArtifactFormat.Zip
+        ArtifactFormat archiveFormat = ArtifactFormat.Zip,
+        (string Name, string? Version)[]? optionalPeers = null,
+        (string Name, string? Version)[]? conflicts = null
     )
     {
         var directory = Path.Combine(Root, "dist");
@@ -293,6 +295,12 @@ internal sealed class Fixture : IDisposable
                     item.Name,
                     item.Version
                 ))
+            ),
+            OptionalPeers = ToDependencies(
+                (optionalPeers ?? []).Select(item => new DepFixture(item.Name, item.Version))
+            ),
+            Conflicts = ToDependencies(
+                (conflicts ?? []).Select(item => new DepFixture(item.Name, item.Version))
             ),
             Artifact = new ArtifactManifest
             {
