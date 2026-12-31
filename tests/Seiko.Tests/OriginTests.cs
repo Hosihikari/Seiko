@@ -574,6 +574,80 @@ public sealed class OriginTests
     }
 
     [Fact]
+    public void Sync_DeploysSelectedOriginFileWithItsOwnVersionRelations()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "common",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["common.txt"] = "common" } }],
+            }
+        );
+        fixture.AddSei(
+            "win-runtime",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                    [new ArtifactFixture { Files = { ["win-runtime.txt"] = "win-runtime" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64");
+        // The wildcard selector is declared first, but the concrete selector
+        // wins on Windows. The concrete manifest's own version dependency must
+        // follow the artifact into the lock instead of the first manifest's.
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "any",
+            rid: null,
+            fileName: "demo-any.sei",
+            dependencies: [("common", "[1.0.0]")]
+        );
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "win",
+            rid: null,
+            fileName: "demo-win.sei",
+            dependencies: [("win-runtime", "[1.0.0]")]
+        );
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-any.sei\", \"dist/demo-win.sei\"",
+            "selectors = [ { rid = \"*\" }, { rid = \"win-x64\" } ]"
+        );
+
+        new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal("win", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+        var lockFile = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
+        var win = lockFile.Slice("win-x64");
+        Assert.Equal("dist/demo-win.sei", win.Find("demo")!.Artifact.OriginPath);
+        Assert.Equal(
+            ["win-runtime"],
+            win.Find("demo")!.Dependencies.Select(item => item.Name)
+        );
+        Assert.NotNull(win.Find("win-runtime"));
+        Assert.Null(win.Find("common"));
+        var other = lockFile.Slice(V3.ResolutionTarget.Other);
+        Assert.Equal("dist/demo-any.sei", other.Find("demo")!.Artifact.OriginPath);
+        Assert.Equal(["common"], other.Find("demo")!.Dependencies.Select(item => item.Name));
+        Assert.NotNull(other.Find("common"));
+        Assert.Null(other.Find("win-runtime"));
+        Assert.Equal(2, lockFile.Sei.Count(item => item.Name == "demo"));
+
+        new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory, mode: SyncMode.Locked);
+        new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory, mode: SyncMode.Frozen);
+        Assert.Equal("win", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+    }
+
+    [Fact]
     public void Sync_KeepsOriginPathWhenTheFileIsGone()
     {
         using var fixture = new Fixture();

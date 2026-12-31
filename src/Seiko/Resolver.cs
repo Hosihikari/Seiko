@@ -17,6 +17,14 @@ public sealed class ResolvedSei
     public int? GroupIndex { get; set; }
     public string? PackageDeprecated { get; init; }
     public string Version => ParsedVersion.ToNormalizedString();
+
+    // Every version node the source offered for this exact version, so
+    // artifact ranking and ambiguity still see sibling nodes that only differ
+    // in version-level relations (local origin files, lock-format-v3 §5.2).
+    internal IReadOnlyList<SeiVersionEntry> VersionEntries { get; init; } = [];
+
+    internal IReadOnlyList<SeiVersionEntry> NodesForVersion() =>
+        VersionEntries.Count > 0 ? VersionEntries : [Entry];
 }
 
 // Depth-first search over package versions with chronological backtracking.
@@ -401,12 +409,7 @@ public sealed class Resolver
                 continue;
             }
 
-            var units = resolved
-                .Entry.Artifacts.Where(artifact =>
-                    artifact is not null && MatchesArtifactRid(artifact.Rid)
-                )
-                .SelectMany(UnitsOf)
-                .ToList();
+            var units = CandidateUnits(resolved);
             if (units.Count < 2)
             {
                 continue;
@@ -420,7 +423,8 @@ public sealed class Resolver
             var solvable = units
                 .Where(unit =>
                     (
-                        ReferenceEquals(unit.Artifact, resolved.Artifact)
+                        ReferenceEquals(unit.Entry, resolved.Entry)
+                        && ReferenceEquals(unit.Artifact, resolved.Artifact)
                         && unit.Group == resolved.GroupIndex
                     )
                     || (
@@ -452,6 +456,7 @@ public sealed class Resolver
 
             _forced[resolved.Name] = new ForcedPick(
                 resolved.ParsedVersion,
+                chosen.Entry,
                 chosen.Artifact,
                 chosen.Group
             );
@@ -561,6 +566,7 @@ public sealed class Resolver
                 Artifact = sei.Artifact,
                 GroupIndex = sei.GroupIndex,
                 PackageDeprecated = sei.PackageDeprecated,
+                VersionEntries = sei.VersionEntries,
             })
             .ToList();
         // The listener's verdict is part of the leaf's verdict: if it fails,
@@ -940,7 +946,7 @@ public sealed class Resolver
             return false;
         }
 
-        foreach (var (entry, version) in Order(requirement.Name, candidates))
+        foreach (var (entries, version) in OrderVersions(requirement.Name, candidates))
         {
             if (!_budget.TryConsume())
             {
@@ -954,9 +960,10 @@ public sealed class Resolver
             {
                 Name = requirement.Name,
                 ParsedVersion = version,
-                Entry = entry,
+                Entry = entries[0],
                 Source = source,
                 PackageDeprecated = indexData.Deprecated,
+                VersionEntries = entries,
             };
             _assigned[requirement.Name] = resolved;
             if (indexData.ProbeShadowed)
@@ -964,7 +971,7 @@ public sealed class Resolver
                 _shadowed.Add(requirement.Name);
             }
 
-            if (entry.ProbeUnknown || indexData.ProbeShadowed)
+            if (entries.Any(entry => entry.ProbeUnknown) || indexData.ProbeShadowed)
             {
                 // Everything already pending for the name is a known range
                 // too; the untrusted answer satisfies all of them at once,
@@ -991,17 +998,13 @@ public sealed class Resolver
             var constraintsBefore = Snapshot();
 
             var pendingBeforeVersion = _pending.Count;
-            AddDependencies(entry.Dependencies, requirement.Name, requirement.Name);
-            var ridArtifacts = entry
-                .Artifacts.Where(artifact =>
-                    artifact is not null && MatchesArtifactRid(artifact.Rid)
-                )
-                .ToList();
-            if (ridArtifacts.Count == 0)
+            var units = CandidateUnits(resolved);
+            if (units.Count == 0)
             {
-                _lastConflict = Fail(NoArtifactMessage(resolved));
+                _lastConflict = Fail(
+                    NoArtifactMessage(requirement.Name, version, entries)
+                );
                 _lastConflictUnsolvable = true;
-                _pending.RemoveRange(pendingBeforeVersion, _pending.Count - pendingBeforeVersion);
                 _assigned.Remove(requirement.Name);
                 Restore(constraintsBefore);
                 if (_latestInstallable)
@@ -1017,8 +1020,7 @@ public sealed class Resolver
                 return false;
             }
 
-            var artifactCandidates = ridArtifacts
-                .SelectMany(UnitsOf)
+            var artifactCandidates = units
                 .Where(candidate => CanStillMatch(candidate, resolved))
                 // An artifact already proven dead against a placeholder is
                 // dropped before its dependencies join the search, exactly
@@ -1028,7 +1030,8 @@ public sealed class Resolver
 
             // A probe pins the sibling it is testing, so the search must not
             // silently fall back to the other one. Sources hand out fresh
-            // index objects per read, so the artifact is matched by identity.
+            // index objects per read, so the candidate is matched by its
+            // manifest relations and artifact content, not object identity.
             if (_forced.TryGetValue(requirement.Name, out var forced))
             {
                 artifactCandidates = artifactCandidates
@@ -1041,9 +1044,10 @@ public sealed class Resolver
 
             if (artifactCandidates.Count == 0)
             {
-                _lastConflict = Fail(NoArtifactMessage(resolved));
+                _lastConflict = Fail(
+                    NoArtifactMessage(requirement.Name, version, entries)
+                );
                 _lastConflictUnsolvable = true;
-                _pending.RemoveRange(pendingBeforeVersion, _pending.Count - pendingBeforeVersion);
                 _assigned.Remove(requirement.Name);
                 Restore(constraintsBefore);
                 continue;
@@ -1057,9 +1061,22 @@ public sealed class Resolver
                     throw Fail("dependency resolution exceeded the work budget");
                 }
 
-                resolved.Artifact = candidate.Artifact;
-                resolved.GroupIndex = candidate.Group;
-                var pendingBeforeArtifact = _pending.Count;
+                _assigned[requirement.Name] = new ResolvedSei
+                {
+                    Name = requirement.Name,
+                    ParsedVersion = version,
+                    Entry = candidate.Entry,
+                    Source = source,
+                    PackageDeprecated = indexData.Deprecated,
+                    Artifact = candidate.Artifact,
+                    GroupIndex = candidate.Group,
+                    VersionEntries = entries,
+                };
+                AddDependencies(
+                    candidate.Entry.Dependencies,
+                    requirement.Name,
+                    requirement.Name
+                );
                 AddDependencies(
                     candidate.Dependencies,
                     requirement.Name,
@@ -1071,7 +1088,7 @@ public sealed class Resolver
                     break;
                 }
 
-                _pending.RemoveRange(pendingBeforeArtifact, _pending.Count - pendingBeforeArtifact);
+                _pending.RemoveRange(pendingBeforeVersion, _pending.Count - pendingBeforeVersion);
                 Restore(constraintsBefore);
                 if (_hintsGrew)
                 {
@@ -1222,11 +1239,15 @@ public sealed class Resolver
 
     // One candidate per (artifact, group). An artifact without groups is a
     // single candidate with no group scope (ADR-0045).
-    private static IEnumerable<ArtifactCandidate> UnitsOf(ArtifactEntry artifact)
+    private static IEnumerable<ArtifactCandidate> UnitsOf(
+        SeiVersionEntry entry,
+        ArtifactEntry artifact
+    )
     {
         if (artifact.DependencyGroups is not { Count: > 0 })
         {
             yield return new ArtifactCandidate(
+                entry,
                 artifact,
                 null,
                 artifact.Dependencies ?? [],
@@ -1240,6 +1261,7 @@ public sealed class Resolver
         for (var index = 0; index < artifact.DependencyGroups.Count; index++)
         {
             yield return new ArtifactCandidate(
+                entry,
                 artifact,
                 index,
                 DependencyGroups.Dependencies(artifact, index),
@@ -1250,11 +1272,27 @@ public sealed class Resolver
         }
     }
 
-    private string NoArtifactMessage(ResolvedSei resolved)
+    private List<ArtifactCandidate> CandidateUnits(ResolvedSei resolved) =>
+        resolved
+            .NodesForVersion()
+            .SelectMany(entry =>
+                entry
+                    .Artifacts.Where(artifact =>
+                        artifact is not null && MatchesArtifactRid(artifact.Rid)
+                    )
+                    .SelectMany(artifact => UnitsOf(entry, artifact))
+            )
+            .ToList();
+
+    private string NoArtifactMessage(
+        string name,
+        NuGetVersion version,
+        IReadOnlyList<SeiVersionEntry> entries
+    )
     {
         var graphNames = _assigned.Keys.OrderBy(name => name, StringComparer.Ordinal);
         var message =
-            $"no artifact of {resolved.Name} {resolved.Version} matches rid '{_rid}' and sei [{string.Join(", ", graphNames)}]";
+            $"no artifact of {name} {version.ToNormalizedString()} matches rid '{_rid}' and sei [{string.Join(", ", graphNames)}]";
 
         // A group that lost every candidate is worth naming: without it the
         // error only says "the artifact", and the artifact is often the one
@@ -1263,7 +1301,7 @@ public sealed class Resolver
         // has to be absent — so a positive and a negative condition that
         // share the same text cannot be judged by the same check.
         var blocked = new List<string>();
-        foreach (var artifact in resolved.Entry.Artifacts)
+        foreach (var artifact in entries.SelectMany(entry => entry.Artifacts))
         {
             for (var index = 0; index < (artifact?.DependencyGroups?.Count ?? 0); index++)
             {
@@ -1326,6 +1364,15 @@ public sealed class Resolver
             || constraints.Any(constraint => RangeAllowsPrerelease(constraint.Range));
         var candidates = new List<(SeiVersionEntry Entry, NuGetVersion Version)>();
         var seenVersions = new HashSet<NuGetVersion>();
+        // Origin files may declare the same version with different
+        // version-level relations; OriginSource groups equal relations into
+        // one node and leaves the rest as distinct nodes to choose from. A
+        // wrapper (the offline probe) can hide the source instance, so the
+        // origin metadata on the index is the reliable marker.
+        var allowDuplicateVersions =
+            string.Equals(source.Id, OriginPaths.SourceId, StringComparison.Ordinal)
+            || index.OriginPaths is not null
+            || index.OriginSelectors is not null;
         if (!_validatedIndexes.Contains(index))
         {
             SourceValidation.EnsureIndex(index, source.Id, "resolve");
@@ -1346,7 +1393,7 @@ public sealed class Resolver
                 throw Fail($"source '{source.Id}': invalid version '{entry.Version}' for {name}");
             }
 
-            if (!seenVersions.Add(version))
+            if (!seenVersions.Add(version) && !allowDuplicateVersions)
             {
                 throw Fail($"source '{source.Id}': duplicate version '{entry.Version}' for {name}");
             }
@@ -1395,7 +1442,14 @@ public sealed class Resolver
         return candidates;
     }
 
-    private IEnumerable<(SeiVersionEntry Entry, NuGetVersion Version)> Order(
+    // A version is one choice in the search even when an origin supplies
+    // several nodes for it with different version-level relations. The
+    // candidates of one version resolve together as alternatives, so their
+    // artifacts compete under the same selector/rid/group ranking.
+    private IEnumerable<(
+        IReadOnlyList<SeiVersionEntry> Entries,
+        NuGetVersion Version
+    )> OrderVersions(
         string name,
         List<(SeiVersionEntry Entry, NuGetVersion Version)> candidates
     )
@@ -1406,22 +1460,29 @@ public sealed class Resolver
                 string.Equals(requirement.Name, name, StringComparison.Ordinal)
                 && RangeAllowsPrerelease(requirement.Range)
             );
+        var groups = candidates
+            .GroupBy(candidate => candidate.Version)
+            .Select(group => (
+                Entries: (IReadOnlyList<SeiVersionEntry>)
+                    group.Select(candidate => candidate.Entry).ToList(),
+                Version: group.Key
+            ))
+            .ToList();
         var ordered = explicitPrerelease
-            ? candidates.OrderByDescending(candidate => candidate.Version).ToList()
-            : candidates
-                .OrderBy(candidate => candidate.Version.IsPrerelease)
-                .ThenByDescending(candidate => candidate.Version)
+            ? groups.OrderByDescending(group => group.Version).ToList()
+            : groups
+                .OrderBy(group => group.Version.IsPrerelease)
+                .ThenByDescending(group => group.Version)
                 .ToList();
         var lockedVersion = GetLockedVersion(name);
         if (lockedVersion is not null)
         {
-            var locked = ordered.FirstOrDefault(candidate =>
-                candidate.Version.Equals(lockedVersion)
-            );
-            if (locked.Entry is not null)
+            var locked = ordered.FindIndex(group => group.Version.Equals(lockedVersion));
+            if (locked >= 0)
             {
-                ordered.Remove(locked);
-                ordered.Insert(0, locked);
+                var item = ordered[locked];
+                ordered.RemoveAt(locked);
+                ordered.Insert(0, item);
             }
         }
 
@@ -1668,12 +1729,7 @@ public sealed class Resolver
 
         foreach (var resolved in _assigned.Values)
         {
-            var units = resolved
-                .Entry.Artifacts.Where(artifact =>
-                    artifact is not null && MatchesArtifactRid(artifact.Rid)
-                )
-                .SelectMany(UnitsOf)
-                .ToList();
+            var units = CandidateUnits(resolved);
             if (units.Count < 2)
             {
                 continue;
@@ -1685,7 +1741,8 @@ public sealed class Resolver
             // out against the current assignment first.
             var verdicts = units
                 .Select(unit =>
-                    ReferenceEquals(unit.Artifact, resolved.Artifact)
+                    ReferenceEquals(unit.Entry, resolved.Entry)
+                    && ReferenceEquals(unit.Artifact, resolved.Artifact)
                     && unit.Group == resolved.GroupIndex
                         ? (Unit: unit, Verdict: SolveVerdict.Solvable)
                         : (Unit: unit, Verdict: TrySolveWith(unit, resolved))
@@ -1763,7 +1820,12 @@ public sealed class Resolver
                 _openTies.Add(
                     (
                         resolved.Name,
-                        new ForcedPick(resolved.ParsedVersion, item.Unit.Artifact, item.Unit.Group)
+                        new ForcedPick(
+                            resolved.ParsedVersion,
+                            item.Unit.Entry,
+                            item.Unit.Artifact,
+                            item.Unit.Group
+                        )
                     )
                 );
             }
@@ -1811,6 +1873,7 @@ public sealed class Resolver
         {
             [owner.Name] = new ForcedPick(
                 owner.ParsedVersion,
+                candidate.Entry,
                 candidate.Artifact,
                 candidate.Group
             ),
@@ -1917,6 +1980,7 @@ public sealed class Resolver
             StringComparison.OrdinalIgnoreCase
         )
         && candidate.Group == forced.Group
+        && SameVersionRelations(candidate.Entry, forced.Entry)
         && SameRelations(
             candidate.Dependencies,
             DependencyGroups.Dependencies(forced.Artifact, forced.Group)
@@ -1933,6 +1997,12 @@ public sealed class Resolver
             candidate.Conflicts,
             DependencyGroups.Conflicts(forced.Artifact, forced.Group)
         );
+
+    private static bool SameVersionRelations(SeiVersionEntry left, SeiVersionEntry right) =>
+        SameRelations(left.Dependencies, right.Dependencies)
+        && SameRelations(left.Prerequisites, right.Prerequisites)
+        && SameRelations(left.OptionalPeers, right.OptionalPeers)
+        && SameRelations(left.Conflicts, right.Conflicts);
 
     private static bool SameRelations(List<SeiDependency>? left, List<SeiDependency>? right) =>
         (left ?? []).Count == (right ?? []).Count
@@ -2172,12 +2242,18 @@ public sealed class Resolver
         private long _used;
     }
 
-    private sealed record ForcedPick(NuGetVersion Version, ArtifactEntry Artifact, int? Group);
+    private sealed record ForcedPick(
+        NuGetVersion Version,
+        SeiVersionEntry Entry,
+        ArtifactEntry Artifact,
+        int? Group
+    );
 
-    // One (artifact, group) resolution unit. Group is the position in the
-    // artifact's DependencyGroups, or null when it declares none. The four
-    // lists are the artifact's common relations merged with the group's.
+    // One (entry, artifact, group) resolution unit. Group is the position in
+    // the artifact's DependencyGroups, or null when it declares none. The
+    // four lists are the artifact's common relations merged with the group's.
     private sealed record ArtifactCandidate(
+        SeiVersionEntry Entry,
         ArtifactEntry Artifact,
         int? Group,
         List<SeiDependency> Dependencies,

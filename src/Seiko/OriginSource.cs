@@ -462,7 +462,7 @@ internal sealed class OriginSource : ISeiSource
     private SeiIndex BuildChosen(OriginSpec spec)
     {
         var chosen = Choose(spec);
-        var artifacts = new List<ArtifactEntry>();
+        var selected = new List<(SeiManifest Manifest, ArtifactEntry Artifact)>();
         SeiManifest? first = null;
         foreach (var (stored, selector) in chosen)
         {
@@ -490,31 +490,64 @@ internal sealed class OriginSource : ISeiSource
             }
 
             var artifact = manifest.Artifact!;
-            artifacts.Add(
-                new ArtifactEntry
-                {
-                    // The selector already filtered by rid; this is the manifest's
-                    // own field, so the store's index cross-check still holds.
-                    Rid = artifact.Rid,
-                    Prerequisites = Merge(artifact.Prerequisites, selector.Prerequisites),
-                    Dependencies = artifact.Dependencies,
-                    OptionalPeers = artifact.OptionalPeers,
-                    Conflicts = artifact.Conflicts,
-                    Layout = artifact.Layout,
-                    Modes = artifact.Modes,
-                    Preserve = artifact.Preserve,
-                    DependencyGroups = artifact.DependencyGroups,
-                    Source = new ArtifactLocation
+            selected.Add(
+                (
+                    manifest,
+                    new ArtifactEntry
                     {
-                        Url = path,
-                        Sha256 = DigestOf(path),
-                        Size = SizeOf(path),
-                    },
-                    OriginPath = stored,
-                    OriginSelectorRank =
-                        RidIdentity.IsWildcard(selector.Rid) ? 0 : 1,
-                }
+                        // The selector already filtered by rid; this is the manifest's
+                        // own field, so the store's index cross-check still holds.
+                        Rid = artifact.Rid,
+                        Prerequisites = Merge(artifact.Prerequisites, selector.Prerequisites),
+                        Dependencies = artifact.Dependencies,
+                        OptionalPeers = artifact.OptionalPeers,
+                        Conflicts = artifact.Conflicts,
+                        Layout = artifact.Layout,
+                        Modes = artifact.Modes,
+                        Preserve = artifact.Preserve,
+                        DependencyGroups = artifact.DependencyGroups,
+                        Source = new ArtifactLocation
+                        {
+                            Url = path,
+                            Sha256 = DigestOf(path),
+                            Size = SizeOf(path),
+                        },
+                        OriginPath = stored,
+                        OriginSelectorRank =
+                            RidIdentity.IsWildcard(selector.Rid) ? 0 : 1,
+                    }
+                )
             );
+        }
+
+        // Each manifest's version-level relations belong to its own artifact;
+        // two origin files share a version node only when those relations are
+        // equivalent (lock-format-v3 §5.2). Declaration order is kept within
+        // each node; the resolver still ranks artifacts by selector priority.
+        var versions = new List<SeiVersionEntry>();
+        foreach (var (manifest, artifact) in selected)
+        {
+            var entry = versions.FirstOrDefault(candidate =>
+                SameVersionRelations(candidate, manifest)
+            );
+            if (entry is null)
+            {
+                versions.Add(
+                    new SeiVersionEntry
+                    {
+                        Version = manifest.Version,
+                        Dependencies = manifest.Dependencies,
+                        Prerequisites = manifest.Prerequisites,
+                        OptionalPeers = manifest.OptionalPeers,
+                        Conflicts = manifest.Conflicts,
+                        Artifacts = [artifact],
+                    }
+                );
+            }
+            else
+            {
+                entry.Artifacts.Add(artifact);
+            }
         }
 
         return new SeiIndex
@@ -522,20 +555,15 @@ internal sealed class OriginSource : ISeiSource
             Name = spec.Name,
             OriginPaths = spec.Paths,
             OriginSelectors = spec.Selectors,
-            Versions =
-            [
-                new SeiVersionEntry
-                {
-                    Version = first!.Version,
-                    Dependencies = first.Dependencies,
-                    Prerequisites = first.Prerequisites,
-                    OptionalPeers = first.OptionalPeers,
-                    Conflicts = first.Conflicts,
-                    Artifacts = artifacts,
-                },
-            ],
+            Versions = versions,
         };
     }
+
+    private static bool SameVersionRelations(SeiVersionEntry entry, SeiManifest manifest) =>
+        SameRelations(entry.Dependencies, manifest.Dependencies)
+        && SameRelations(entry.Prerequisites, manifest.Prerequisites)
+        && SameRelations(entry.OptionalPeers, manifest.OptionalPeers)
+        && SameRelations(entry.Conflicts, manifest.Conflicts);
 
     // Both sets must hold for the file to apply, so the artifact carries the
     // union and the resolver evaluates it like any other condition. A name in

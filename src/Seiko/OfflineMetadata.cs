@@ -379,7 +379,9 @@ internal static class OfflineMetadata
                     Source = _real[_owner[sei.Name]],
                     Direct = sei.Direct,
                     Artifact = sei.Artifact,
+                    GroupIndex = sei.GroupIndex,
                     PackageDeprecated = sei.PackageDeprecated,
+                    VersionEntries = sei.VersionEntries,
                 })
                 .ToList();
             if (owned.Count == 0)
