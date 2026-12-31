@@ -1111,6 +1111,84 @@ public sealed class LockV3SyncTests
         Assert.Equal("v1", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
     }
 
+    [Theory]
+    [InlineData("missing-rid")]
+    [InlineData("corrupt")]
+    public void NoSyncUpdateDryRun_ToleratesUnreadableDeploymentState(string damage)
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["demo.txt"] = "v1" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["demo.txt"] = "v2" } }],
+            }
+        );
+        var statePath = Path.Combine(fixture.Root, ".seiko", "state.json");
+        if (damage == "missing-rid")
+        {
+            var node = JsonNode.Parse(File.ReadAllText(statePath))!.AsObject();
+            node.Remove("rid");
+            File.WriteAllText(statePath, node.ToJsonString());
+        }
+        else
+        {
+            File.WriteAllText(statePath, "{");
+        }
+
+        var stateBefore = File.ReadAllBytes(statePath);
+        var configBefore = File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.conf"));
+        var lockBefore = File.ReadAllBytes(LockPath(fixture));
+
+        var preview = client.Update(
+            fixture.Root,
+            "demo",
+            storeRoot: fixture.StoreDirectory,
+            dryRun: true,
+            noSync: true
+        );
+
+        Assert.NotNull(preview.Preview);
+        Assert.Empty(preview.Preview!.DeploymentChanges);
+        Assert.Contains(
+            preview.Preview.LockChanges,
+            item =>
+                item.Action == "update"
+                && item.Name == "demo"
+                && item.To == "2.0.0"
+        );
+        Assert.Equal(stateBefore, File.ReadAllBytes(statePath));
+        Assert.Equal(configBefore, File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.conf")));
+        Assert.Equal(lockBefore, File.ReadAllBytes(LockPath(fixture)));
+
+        var actual = client.Update(
+            fixture.Root,
+            "demo",
+            storeRoot: fixture.StoreDirectory,
+            noSync: true
+        );
+
+        Assert.Equal(0, actual.FilesDeployed);
+        Assert.Equal(stateBefore, File.ReadAllBytes(statePath));
+        Assert.Equal("v1", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+        Assert.Equal(
+            V3.LockFile.Serialize(preview.LockV3!),
+            V3.LockFile.Serialize(ReadLock(fixture))
+        );
+    }
+
     [Fact]
     public void Sync_NuGetStyleNamesRoundTripThroughRelationsAndLock()
     {

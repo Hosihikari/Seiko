@@ -195,6 +195,14 @@ public sealed partial class SeikoClient
                 ? solved.Resolution.Warnings.Concat([PendingTransactionWarning]).ToList()
                 : solved.Resolution.Warnings.ToList();
             var resolved = PreviewResolution(solved.Resolution, rid);
+            var installed = PlatformViews.ReadInstalledSnapshot(root);
+            // --no-sync touches no deployed files, so its preview must not
+            // require a readable deployment state either. Deployment-owned
+            // file and preserve records are unknown here; the installed
+            // snapshot is the same tolerant read the real run uses.
+            IReadOnlyDictionary<string, DeployedFile> state = new Dictionary<string, DeployedFile>(
+                StringComparer.Ordinal
+            );
             return new SyncResult
             {
                 Lock = lockFile,
@@ -211,8 +219,8 @@ public sealed partial class SeikoClient
                     SyncMode.Normal,
                     warnings,
                     resetPreserved,
-                    ReadStateRecords(root),
-                    PlatformViews.ReadInstalledSnapshot(root),
+                    state,
+                    installed,
                     noDeployment: true
                 ),
             };
