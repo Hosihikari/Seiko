@@ -393,6 +393,33 @@ public sealed class RemoveTests
         Assert.Contains("linux-x64", error.Message);
     }
 
+    [Fact]
+    public void Remove_AcceptsUtf8BomInRootLock()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "hello" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        File.WriteAllBytes(
+            lockPath,
+            new byte[] { 0xEF, 0xBB, 0xBF }.Concat(File.ReadAllBytes(lockPath)).ToArray()
+        );
+
+        client.Remove(fixture.Root, "hello", storeRoot: fixture.StoreDirectory);
+
+        Assert.Empty(ConfigLoader.Load(fixture.Root).Sei);
+        Assert.DoesNotContain(client.ReadLock(fixture.Root)!.Sei, sei => sei.Name == "hello");
+    }
+
     private static Fixture ExplicitTargetCrossPlatformFixture()
     {
         var fixture = new Fixture();

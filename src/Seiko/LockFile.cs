@@ -26,8 +26,9 @@ public static class LockFile
             throw new SeikoException($"cannot read lock file: {path} ({ex.Message})", "io", ex);
         }
 
-        return ReadSchemaVersion(bytes, path) == Seiko.LockV3.SeikoLock.CurrentSchemaVersion
-            ? Seiko.LockV3.LockFile.Parse(bytes, path)
+        var json = Seiko.LockV3.LockFile.NormalizeBytes(bytes);
+        return ReadSchemaVersion(json) == Seiko.LockV3.SeikoLock.CurrentSchemaVersion
+            ? Seiko.LockV3.LockFile.Parse(json, path)
             : null;
     }
 
@@ -48,10 +49,11 @@ public static class LockFile
             throw new SeikoException($"cannot read lock file: {path} ({ex.Message})", "io", ex);
         }
 
-        var schemaVersion = ReadSchemaVersion(bytes, path);
+        var json = Seiko.LockV3.LockFile.NormalizeBytes(bytes);
+        var schemaVersion = ReadSchemaVersion(json);
         if (schemaVersion == Seiko.LockV3.SeikoLock.CurrentSchemaVersion)
         {
-            var value = Seiko.LockV3.LockFile.Read(path)!;
+            var value = Seiko.LockV3.LockFile.Parse(json, path);
             var rid = preferredRid ?? InferRid(path);
             return LockV3Projection.ToLegacy(value, rid);
         }
@@ -59,7 +61,7 @@ public static class LockFile
         SeikoLock? parsed;
         try
         {
-            parsed = JsonSerializer.Deserialize(bytes, SeikoJsonContext.Default.SeikoLock);
+            parsed = JsonSerializer.Deserialize(json.Span, SeikoJsonContext.Default.SeikoLock);
         }
         catch (JsonException ex)
         {
@@ -151,7 +153,7 @@ public static class LockFile
         Seiko.LockV3.LockFile.Write(path, LockV3Projection.FromLegacy(value));
     }
 
-    private static int? ReadSchemaVersion(byte[] bytes, string path)
+    private static int? ReadSchemaVersion(ReadOnlyMemory<byte> bytes)
     {
         try
         {

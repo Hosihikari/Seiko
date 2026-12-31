@@ -35,15 +35,20 @@ public static class LockFile
         return Parse(Encoding.UTF8.GetBytes(json), sourcePath);
     }
 
-    internal static SeikoLock Parse(byte[] bytes, string? sourcePath)
+    internal static SeikoLock Parse(byte[] bytes, string? sourcePath) =>
+        Parse(NormalizeBytes(bytes), sourcePath);
+
+    // JSON input normalization shared with the compat reader's schema probe
+    // and fallback decoder: a UTF-8 BOM is accepted even though canonical
+    // writes omit it (lock-format-v3 §15.1).
+    internal static ReadOnlyMemory<byte> NormalizeBytes(byte[] bytes) =>
+        bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+            ? bytes.AsMemory(3)
+            : bytes;
+
+    internal static SeikoLock Parse(ReadOnlyMemory<byte> json, string? sourcePath)
     {
         var label = sourcePath ?? "<memory>";
-        ReadOnlyMemory<byte> json = bytes;
-        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
-        {
-            json = bytes.AsMemory(3);
-        }
-
         JsonDocument document;
         try
         {
