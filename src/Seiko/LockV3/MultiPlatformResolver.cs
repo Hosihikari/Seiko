@@ -140,7 +140,8 @@ public sealed class MultiPlatformResolver : IDisposable
                     _root,
                     target,
                     _storeRoot,
-                    originFiles
+                    originFiles,
+                    existingLock
                 );
                 // The shared origin file cache accounts for every manifest
                 // read; the per-target index cache must not count it twice.
@@ -522,7 +523,8 @@ public sealed class MultiPlatformResolver : IDisposable
                 _root,
                 ResolutionTarget.Other,
                 _storeRoot,
-                originFiles
+                originFiles,
+                existingLock
             );
             discovery.Discover(null, AddRid, name => AddName(name));
         }

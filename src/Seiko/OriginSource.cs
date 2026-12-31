@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Seiko.LockV3;
+using V3 = Seiko.LockV3;
 
 namespace Seiko;
 
@@ -21,7 +22,8 @@ internal sealed class OriginSource : ISeiSource
     private readonly ResolutionTarget _target;
     private readonly string _rid;
     private readonly OriginFileCache? _files;
-    private SeikoLock? _rootLock;
+    private readonly V3.SeikoLock? _lockDocument;
+    private V3.SeikoLock? _rootLock;
     private bool _rootLockLoaded;
 
     public OriginSource(
@@ -43,7 +45,8 @@ internal sealed class OriginSource : ISeiSource
         string root,
         ResolutionTarget target,
         string? storeRoot = null,
-        OriginFileCache? files = null
+        OriginFileCache? files = null,
+        V3.SeikoLock? lockDocument = null
     )
     {
         _specs = specs.ToDictionary(spec => spec.Name, StringComparer.Ordinal);
@@ -52,6 +55,7 @@ internal sealed class OriginSource : ISeiSource
         _rid = target.IsOther ? "Other" : target.Rid!;
         StoreRoot = storeRoot;
         _files = files;
+        _lockDocument = lockDocument;
     }
 
     public string Id => OriginPaths.SourceId;
@@ -205,19 +209,48 @@ internal sealed class OriginSource : ISeiSource
     {
         if (!_rootLockLoaded)
         {
-            _rootLock = LockFile.Read(Path.Combine(Root, "seiko.lock"));
+            _rootLock = _lockDocument ?? V3.LockFile.Read(Path.Combine(Root, "seiko.lock"));
             _rootLockLoaded = true;
         }
 
-        var locked = _rootLock?.Sei.FirstOrDefault(entry =>
-            string.Equals(entry.Source, OriginPaths.SourceId, StringComparison.Ordinal)
-            && string.Equals(entry.Name, name, StringComparison.Ordinal)
-            && entry.OriginPath is not null
-            && OriginPaths.SameFile(entry.OriginPath, storedPath, Root)
+        if (_rootLock is null)
+        {
+            return null;
+        }
+
+        // Bind by origin source, name and declared path across the whole lock:
+        // another platform's artifact is still an authorized snapshot for its
+        // own path when the configured RID uses a different slice.
+        var candidates = _rootLock
+            .Sei.Where(entry =>
+                string.Equals(entry.Source, OriginPaths.SourceId, StringComparison.Ordinal)
+                && string.Equals(entry.Name, name, StringComparison.Ordinal)
+            )
+            .SelectMany(entry => entry.Artifacts)
+            .Where(artifact =>
+                artifact.OriginPath is not null
+                && OriginPaths.SameFile(artifact.OriginPath, storedPath, Root)
+            )
+            .ToList();
+        if (candidates.Count == 0)
+        {
+            return null;
+        }
+
+        var applicable = candidates
+            .Where(artifact => V3.LockCondition.Matches(artifact, _target))
+            .ToList();
+        // Discovery scans every declared path under the Other target; a path
+        // used only by a concrete class still has a binding there.
+        if (_target.IsOther && applicable.Count == 0)
+        {
+            applicable = candidates;
+        }
+
+        var locked = applicable.FirstOrDefault(artifact =>
+            !string.IsNullOrWhiteSpace(artifact.Sha256)
         );
-        return locked is null || string.IsNullOrWhiteSpace(locked.Artifact.Sha256)
-            ? null
-            : Hashing.NormalizeSha256(locked.Artifact.Sha256);
+        return locked is null ? null : Hashing.NormalizeSha256(locked.Sha256);
     }
 
     private SeiIndex Build(OriginSpec spec)

@@ -35,7 +35,7 @@ public static class LockFile
         return Parse(Encoding.UTF8.GetBytes(json), sourcePath);
     }
 
-    private static SeikoLock Parse(byte[] bytes, string? sourcePath)
+    internal static SeikoLock Parse(byte[] bytes, string? sourcePath)
     {
         var label = sourcePath ?? "<memory>";
         ReadOnlyMemory<byte> json = bytes;

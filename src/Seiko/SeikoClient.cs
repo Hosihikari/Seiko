@@ -3136,6 +3136,28 @@ public sealed partial class SeikoClient
             {
                 foreach (var lockPath in RootLockPaths(registered))
                 {
+                    // Cache references come from the complete v3 document:
+                    // every platform's artifact and origin snapshot is still
+                    // referenced even when the configured RID uses another
+                    // slice.
+                    var fullLock = LockFile.ReadV3(lockPath);
+                    if (fullLock is not null)
+                    {
+                        foreach (var sei in fullLock.Sei)
+                        {
+                            foreach (var artifact in sei.Artifacts)
+                            {
+                                var digest = artifact.Sha256?.ToLowerInvariant();
+                                if (Hashing.IsSha256(digest))
+                                {
+                                    referenced.Add(digest!);
+                                }
+                            }
+                        }
+
+                        continue;
+                    }
+
                     var lockFile = LockFile.Read(lockPath);
                     if (lockFile is null)
                     {
