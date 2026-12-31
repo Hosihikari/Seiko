@@ -237,20 +237,32 @@ internal sealed class OriginSource : ISeiSource
             return null;
         }
 
-        var applicable = candidates
-            .Where(artifact => V3.LockCondition.Matches(artifact, _target))
+        // `when` records where the artifact was selected, not where its path
+        // may be read: a wildcard candidate stays bound even when the old lock
+        // chose a specific origin path for this platform (lock-format-v3
+        // §8.2). Bind by the full lock's origin source, name and declared path;
+        // a path bound to different digests is ambiguous and must be rejected.
+        var digests = candidates
+            .Where(artifact => !string.IsNullOrWhiteSpace(artifact.Sha256))
+            .Select(artifact => Hashing.NormalizeSha256(artifact.Sha256))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(digest => digest, StringComparer.Ordinal)
             .ToList();
-        // Discovery scans every declared path under the Other target; a path
-        // used only by a concrete class still has a binding there.
-        if (_target.IsOther && applicable.Count == 0)
+        if (digests.Count == 0)
         {
-            applicable = candidates;
+            return null;
         }
 
-        var locked = applicable.FirstOrDefault(artifact =>
-            !string.IsNullOrWhiteSpace(artifact.Sha256)
-        );
-        return locked is null ? null : Hashing.NormalizeSha256(locked.Sha256);
+        if (digests.Count > 1)
+        {
+            throw new SeikoException(
+                $"{name}: origin path '{storedPath}' has conflicting digests in the lock "
+                    + $"({string.Join(", ", digests)})",
+                "checksum"
+            );
+        }
+
+        return digests[0];
     }
 
     private SeiIndex Build(OriginSpec spec)
