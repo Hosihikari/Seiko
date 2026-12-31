@@ -320,6 +320,25 @@ public sealed partial class SeikoClient
             .ToHashSet(StringComparer.Ordinal);
         var installedInConcreteClass =
             installedRid is not null && concreteRids.Contains(installedRid);
+        var installedRepresented =
+            installedInConcreteClass
+            || classes.Any(platform => platform.Target.IsOther);
+        if (!lockedOnly && installedRid is not null && !installedRepresented)
+        {
+            // The current lock has no concrete class or Other class carrying
+            // the actual deployment platform (explicit target outside the
+            // installed RID, or closed coverage omitting it). Keep a category
+            // for the actual installation RID so the default all-platforms view
+            // still shows it alongside the project lock.
+            var installedTarget = V3.ResolutionTarget.Concrete(installedRid);
+            classes.Add(
+                new LockPlatformClass(
+                    installedTarget,
+                    new V3.LockSlice { Target = installedTarget }
+                )
+            );
+        }
+
         var installedByName =
             snapshot.Available && snapshot.Slice is { Supported: true }
                 ? snapshot.Packages.ToDictionary(package => package.Name, StringComparer.Ordinal)
