@@ -52,7 +52,7 @@ Upgrade by re-running the installer; uninstall by deleting `sk` and `seiko-mcp` 
 ```bash
 sk init            # write seiko.conf with the default source
 sk add <name>      # add a direct declaration and sync
-sk list            # inspect the lock
+sk list            # compare installed and locked packages
 ```
 
 ## Commands
@@ -66,18 +66,21 @@ sk list            # inspect the lock
 | `sk add <name>[@range]... [--remove <name>]...` | Edits direct declarations and syncs in one transaction. Adding without a range records `[version, next-major)` (or the next minor for `0.y.z`); repeating `add A` re-resolves A within its range.                                                                                       |
 | `sk add <path>`                                 | Installs a local `.sei` file instead; see [Local `.sei` files](#local-sei-files).                                                                                                                                                                                                       |
 | `sk remove <name> [--purge]`                    | Removes a direct declaration and syncs. `--purge` moves `config/seiko/<name>.conf` and `data/seiko/<name>/` into the transaction trash and deletes them on commit; config/data are kept by default.                                                                                     |
-| `sk update [name] [--latest]`                   | Updates direct declarations and syncs in one transaction.                                                                                                                                                                                                                               |
-| `sk rollback [--to <n>] [--proxy <url>]`        | Restores a generation's config, lock, and deployment from the store; missing target artifacts are downloaded again.                                                                                                                                                                     |
+| `sk update [name] [--latest]`                   | Updates direct declarations and syncs in one transaction; `--no-sync` updates declarations and the lock without deploying.                                                                                                                                                               |
+| `sk lock [--rid <rid>]... [--universal] [--regenerate]` | Resolves the full coverage scope and writes `seiko.lock.json` without deploying or creating a generation; `--check` verifies without writing and `--dry-run` previews lock changes.                                                                                               |
+| `sk rollback [--to <n>] [--allow-rid-change]`   | Restores a generation's config, full v3 lock, actual deployed RID, and deployment from the store; cross-RID rollback requires `--allow-rid-change`; missing target artifacts are downloaded again.                                                                                       |
 
 ### Inspect
 
-| Command            | Description                                                     |
-| ------------------ | --------------------------------------------------------------- |
-| `sk list`          | Lists installed sei from the lock.                              |
-| `sk info <name>`   | Shows versions, dependencies, and artifact counts.              |
-| `sk why <name>`    | Shows the dependency chains to a sei.                           |
-| `sk search <term>` | Searches sei names in the configured indexes.                   |
-| `sk outdated`      | Shows newer in-range, overall, and latest installable versions. |
+| Command              | Description                                                                                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sk list`            | Compares the actual installed result with the project lock (`--installed`, `--locked`, or `--all-platforms` to query every platform slice).                                          |
+| `sk info <name>`     | Shows versions, dependencies, and artifact counts.                                                                                                                                    |
+| `sk why <name>`      | Shows dependency chains for the current platform slice (`--rid <rid>` or `--all-platforms`; identical graphs merge, diverging graphs stay separate).                                  |
+| `sk tree`            | Shows the dependency graph for the current platform slice (`--rid <rid>` or `--all-platforms`; never unions dependencies across platforms).                                           |
+| `sk search <term>`   | Searches sei names in the configured indexes.                                                                                                                                         |
+| `sk outdated`        | Shows newer in-range, overall, and latest installable versions for the current platform (`--rid <rid>` or `--all-platforms`; installability is evaluated per platform).                |
+| `sk audit [--rid <rid> \| --installed]` | Audits all locked platforms by default and merges identical source/name/version findings with their affected platform range; reports packages with unavailable security data as unknown. |
 
 ### Sources and config
 
@@ -93,7 +96,7 @@ sk list            # inspect the lock
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sk index verify [path] [--check-artifacts] [--strict]` | Validates an index directory: schema, names, versions, artifact URLs, and SHA-256. `--check-artifacts` also downloads artifact bytes and verifies the embedded `sei.json`; with `--offline` local artifacts are still verified and remote artifacts are reported as offline gaps without network access; `--strict` also fails on warnings. |
 | `sk cache status\|verify\|clean`                        | Inspects the store, verifies artifacts, or removes artifacts not referenced by any registered root's current lock or its retained rollback generations. Sync and rollback re-download artifacts whose digest metadata or payload is missing or corrupt.                                                                                     |
-| `sk doctor [--clean]`                                   | Checks the lock, store, deployment, and residual partial downloads, and reports an unfinished transaction as an error; `sk check` is its read-only form.                                                                                                                                                                                    |
+| `sk doctor [--clean] [--strict]`                        | Checks the whole v3 lock, the current generation snapshot, managed files, direct declarations, coverage, actual deployed vs configured RID, store, and residual downloads; reports `lock updated but not deployed` and `lock generated but never deployed` as info. Only errors fail by default; `--strict` also fails on warnings. `sk check` is its read-only form. |
 | `sk completion bash\|zsh\|fish\|powershell`             | Prints a completion script that calls `sk "[suggest]"`.                                                                                                                                                                                                                                                                                     |
 
 ## Behavior
@@ -110,12 +113,14 @@ Relations come in four kinds: `dependencies` (installed and kept alive), `prereq
 
 Common options and modes:
 
-- `--dry-run` prints the planned `changes` and `blocked` constraints and resolves without downloading payloads or writing config, lock, or deployment.
+- `--dry-run` reports structured `lockChanges` (including coverage changes and every lock platform) and `deploymentChanges` for the platform being deployed, plus `blocked` constraints, without downloading payloads or writing config, lock, or deployment.
 - `--diagnostics` adds relation and constraint details.
 - `--offline` limits work to the lock, store, and cached index metadata.
 - `sync`, `add`, and `update` accept `--latest-installable` to skip versions with no artifact for the resolved graph; the default remains the highest version.
 - `--adopt` keeps existing or edited files and records them as adopted; `--force` overwrites them. Both work on unmanaged paths and modified managed files; modified managed files are otherwise blocked before deployment.
-- `sk sync --frozen` replays `seiko.lock.json` without resolving; the declared direct set must match the lock's direct entries, and the lock must target the configured `rid`. `--locked` fails if the lock is out of date. Neither replay mode rewrites the lock; `sk install` aliases `sk sync`.
+- The v3 lock describes one complete solution per platform class and slices it for each `rid`/`Other`. `sk sync --frozen` replays the current slice without resolving; the declared direct set must match the lock's direct entries, and the configured `rid` must be covered by the lock. `--locked` re-resolves the current platform and fails if it differs from its locked slice. Neither replay mode rewrites the lock; `sk install` aliases `sk sync`.
+- `add`, `remove`, and `update` resolve all covered platforms and deploy the configured platform atomically; `--no-sync` updates declarations and the full lock only, without downloading deployment payloads or creating a generation.
+- `sk lock` solves and writes the full lock only. The lock it writes may be ahead of the deployment until the next sync.
 
 ### Sources and authentication
 
@@ -132,6 +137,7 @@ Every selected version is cross-checked against other sources for conflicting di
 ### Store and deployment
 
 - `sk sync` reads each artifact by its bytes as tar (plain, or compressed with deflate, zlib, gzip, or Brotli) or zip (Stored, Deflate, or Deflate64), extracts it into the content-addressed store, and deploys files into the install root.
+- Local state (`schemaVersion: 4`) records the generation actually deployed and its actual deployed `rid`; `config.rid` is the platform the next operation targets. The installed result is derived from the current state, actual RID, and that generation's full v3 lock snapshot — never from the project lock, which can be ahead after `sk lock` or `--no-sync`. Queries show both sides side by side (`installedRid` is omitted until something has been deployed).
 - Payload files are deployed by reflink when the filesystem supports it (APFS, btrfs, XFS), otherwise by hardlink on the same volume, otherwise by copy. The store records a SHA-256 for every file, so a corrupt cached artifact is downloaded again and `sk cache verify` checks the payload too. Hardlinked payload files must not be edited in place; editing them also edits the store.
 - Unix modes are limited to `0000–0777`: setuid, setgid, and sticky bits are rejected by deployment and `sk index verify`. Extraction is capped at 100,000 entries, 1 GiB per entry, and 4 GiB total; artifact inputs are also capped at 4 GiB, whether downloaded or copied from an origin file.
 - Payload paths must be unique ignoring case and Unicode normalization. A deployment that would write both `A.txt`/`a.txt` or NFC/NFD forms of one name is rejected, so roots stay consistent across case-sensitive, case-insensitive, and Unicode-normalizing volumes.
@@ -143,6 +149,8 @@ Seiko manages files in the install root and shared content-addressed store, not 
 ### Output and diagnostics
 
 - `--json` emits a `{schemaVersion, command, data}` envelope for machine use; errors use the same envelope with an error code. Exit codes are 0 success, 1 domain error, 2 usage error; a dry-run with blockers still exits 0.
+- Single-platform query and preview data carry `platform: {mode, rid, installedRid?}` plus `packages` and `diagnostics`; full-platform queries carry `platform: {mode}`, `targets: [{rid, packages}]`, and `other: {packages}`. `installedRid` appears only when an actual deployment platform exists. MCP results use the same fields, and the raw `lock` tool returns the complete v3 document.
+- `sk doctor`/`sk check` findings use levels: lock/generation/managed-file damage is an error; declaration mismatch, uncovered operation platform, and deployed-vs-operation RID mismatch are warnings; lock updated but not deployed and lock generated but never deployed are info. They never access the network or re-resolve.
 - `-v/--verbose` adds debug logs and demystified stack traces; `-q/--quiet` suppresses progress and log output. Progress bars appear only on an interactive stdout.
 
 ## MCP server
@@ -169,6 +177,17 @@ Claude Desktop (`claude_desktop_config.json`):
 ```
 
 Add `"--allow-mutations"` to `args` to enable mutation tools. `seiko-mcp --help` lists the options and `seiko-mcp --version` prints the build.
+
+## Upgrading to lock format v3
+
+The v2 lock format is retired without an automatic migration or downgrade tool; a v3 client rejects it. Rebuild the lock explicitly:
+
+```bash
+sk lock --regenerate
+sk sync
+```
+
+Existing deployment state (`schemaVersion: 3`) and its file ownership, digests, adopted files, and preserved marks are kept and upgraded to `schemaVersion: 4` by the first successful v3 sync, which also records the actual deployed RID and starts a new rollbackable generation. Generations created before the upgrade are not rollbackable. The content-addressed cache remains valid.
 
 ## Default source
 

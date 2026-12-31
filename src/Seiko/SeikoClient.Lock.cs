@@ -9,6 +9,8 @@ public sealed class LockResult
     public bool Changed { get; init; }
     public bool Written { get; init; }
     public IReadOnlyList<string> Changes { get; init; } = [];
+    public IReadOnlyList<PreviewChange> LockChanges { get; init; } = [];
+    public PlatformContext Platform { get; init; } = new(PlatformViews.Universal);
     public IReadOnlyList<string> Warnings { get; init; } = [];
     public bool OfflineCacheBased { get; init; }
 }
@@ -147,12 +149,24 @@ public sealed partial class SeikoClient
                 Changed = false,
                 Written = false,
                 Changes = [],
+                LockChanges = [],
+                Platform = PlatformViews.SingleContext(
+                    newLock,
+                    TargetRid(config),
+                    PlatformViews.ReadInstalledSnapshot(root).Rid
+                ),
                 Warnings = warnings,
                 OfflineCacheBased = offline,
             };
         }
 
         var changes = LockDiff.DescribeChanges(existing, newLock);
+        var lockChanges = LockPreview.DiffLock(existing, newLock);
+        var platform = PlatformViews.SingleContext(
+            newLock,
+            TargetRid(config),
+            PlatformViews.ReadInstalledSnapshot(root).Rid
+        );
         var changed =
             existing is null
             || !string.Equals(
@@ -168,6 +182,8 @@ public sealed partial class SeikoClient
                 Changed = changed,
                 Written = false,
                 Changes = changes,
+                LockChanges = lockChanges,
+                Platform = platform,
                 Warnings = warnings,
                 OfflineCacheBased = offline,
             };
@@ -180,6 +196,8 @@ public sealed partial class SeikoClient
             Changed = changed,
             Written = true,
             Changes = changes,
+            LockChanges = lockChanges,
+            Platform = platform,
             Warnings = warnings,
             OfflineCacheBased = offline,
         };

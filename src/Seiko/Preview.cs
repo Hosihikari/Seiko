@@ -22,7 +22,13 @@ public sealed record PreviewPreserve(string Name, string Path);
 
 public sealed class PreviewResult
 {
+    // Legacy per-package plan on the current platform; CLI/MCP use the
+    // structured lockChanges/deploymentChanges below.
     public IReadOnlyList<PlannedChange> Changes { get; init; } = [];
+    public IReadOnlyList<PreviewChange> LockChanges { get; init; } = [];
+    public IReadOnlyList<PreviewChange> DeploymentChanges { get; init; } = [];
+    public PlatformContext Platform { get; init; } = new(PlatformViews.Universal);
+    public string? DeploymentPlatform { get; init; }
     public IReadOnlyList<PreviewBlock> Blocked { get; init; } = [];
     public IReadOnlyList<PreviewDiagnostic> Diagnostics { get; init; } = [];
     public IReadOnlyList<string> Warnings { get; init; } = [];

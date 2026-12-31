@@ -14,6 +14,7 @@ public sealed class SyncResult
     public IReadOnlyList<string> Warnings { get; init; } = [];
     public int SeiInstalled => Lock.Sei.Count;
     public PreviewResult? Preview { get; init; }
+    public PlatformContext? Platform { get; init; }
     public IReadOnlyList<PreviewDiagnostic> Diagnostics { get; init; } = [];
     public int ExternalItems { get; init; }
     public IReadOnlyList<string> ExternalHosts { get; init; } = [];
@@ -24,6 +25,7 @@ public sealed class RollbackResult
     public required int Generation { get; init; }
     public required int SeiInstalled { get; init; }
     public required int FilesDeployed { get; init; }
+    public PlatformContext? Platform { get; init; }
 }
 
 public sealed record OutdatedSei(
@@ -549,11 +551,15 @@ public sealed partial class SeikoClient
                 Preview = Preview(
                     existingLock,
                     lockFile,
+                    existingV3,
+                    lockFileV3,
+                    rid,
                     resolved,
                     mode,
                     previewWarnings,
                     resetPreserved,
-                    ReadStateRecords(root)
+                    ReadStateRecords(root),
+                    PlatformViews.ReadInstalledSnapshot(root)
                 ),
             };
         }
@@ -659,6 +665,7 @@ public sealed partial class SeikoClient
             Diagnostics = described,
             ExternalItems = external.Items,
             ExternalHosts = external.Hosts,
+            Platform = PlatformViews.SingleContext(lockFileV3, rid, rid),
         };
     }
 
@@ -849,11 +856,15 @@ public sealed partial class SeikoClient
     private static PreviewResult Preview(
         SeikoLock? existing,
         SeikoLock proposed,
+        V3.SeikoLock? existingV3,
+        V3.SeikoLock proposedV3,
+        string rid,
         IReadOnlyList<ResolvedSei> resolved,
         SyncMode mode,
         IReadOnlyList<string> warnings,
         bool resetPreserved,
-        IReadOnlyDictionary<string, DeployedFile> state
+        IReadOnlyDictionary<string, DeployedFile> state,
+        InstalledSnapshot installed
     )
     {
         var previous = existing?.Sei.ToDictionary(sei => sei.Name, StringComparer.Ordinal)
@@ -1027,6 +1038,10 @@ public sealed partial class SeikoClient
         return new PreviewResult
         {
             Changes = changes,
+            LockChanges = LockPreview.DiffLock(existingV3, proposedV3),
+            DeploymentChanges = LockPreview.DiffDeployment(installed, proposedV3, rid),
+            Platform = PlatformViews.SingleContext(proposedV3, rid, installed.Rid),
+            DeploymentPlatform = PlatformViews.NormalizeRid(rid),
             Blocked = blocked,
             Diagnostics = diagnostics,
             Warnings = warnings,
@@ -3524,6 +3539,11 @@ public sealed partial class SeikoClient
             Generation = target,
             SeiInstalled = snapshotLock.Sei.Count,
             FilesDeployed = deployment.FileCount,
+            Platform = PlatformViews.SingleContext(
+                targetSnapshot.LockV3,
+                targetSnapshot.Rid,
+                targetSnapshot.Rid
+            ),
         };
     }
 
@@ -3637,6 +3657,8 @@ public sealed partial class SeikoClient
             removed.Add(path);
         }
 
+        var currentInstalled = PlatformViews.ReadInstalledSnapshot(root);
+        var targetRid = targetSnapshot.Rid;
         return new RollbackPreview(
             state.Generation,
             target,
@@ -3646,7 +3668,11 @@ public sealed partial class SeikoClient
             removed,
             replaced,
             adopted,
-            missing.Distinct(StringComparer.Ordinal).ToList()
+            missing.Distinct(StringComparer.Ordinal).ToList(),
+            PlatformViews.SingleContext(targetSnapshot.LockV3, targetRid, state.Rid),
+            LockPreview.DiffLock(currentLock, targetSnapshot.LockV3),
+            LockPreview.DiffDeployment(currentInstalled, targetSnapshot.LockV3, targetRid),
+            PlatformViews.NormalizeRid(targetRid)
         );
     }
 
@@ -5013,7 +5039,8 @@ public sealed partial class SeikoClient
         string? proxy,
         DownloadSession session,
         string? storePath = null,
-        bool offline = false
+        bool offline = false,
+        string? rid = null
     )
     {
         // Origin entries answer before any configured source (ADR-0044).
@@ -5022,8 +5049,9 @@ public sealed partial class SeikoClient
         {
             if (config.Origin.Count > 0)
             {
-                var rid = TargetRid(config);
-                sources.Add(new OriginSource(config.Origin, root, rid, storePath));
+                sources.Add(
+                    new OriginSource(config.Origin, root, rid ?? TargetRid(config), storePath)
+                );
             }
 
             foreach (var source in config.Sources)

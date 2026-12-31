@@ -357,7 +357,11 @@ public sealed class McpDryRunWriteTests
                 ["offline"] = true,
             }
         );
-        Assert.Contains(add["changes"]!.AsArray(), change =>
+        Assert.Contains(add["lockChanges"]!.AsArray(), change =>
+            change!["action"]!.GetValue<string>() == "add"
+            && change["name"]!.GetValue<string>() == "extra"
+        );
+        Assert.Contains(add["deploymentChanges"]!.AsArray(), change =>
             change!["action"]!.GetValue<string>() == "add"
             && change["name"]!.GetValue<string>() == "extra"
         );
@@ -374,7 +378,11 @@ public sealed class McpDryRunWriteTests
                 ["offline"] = true,
             }
         );
-        Assert.Contains(remove["changes"]!.AsArray(), change =>
+        Assert.Contains(remove["lockChanges"]!.AsArray(), change =>
+            change!["action"]!.GetValue<string>() == "remove"
+            && change["name"]!.GetValue<string>() == "hello"
+        );
+        Assert.Contains(remove["deploymentChanges"]!.AsArray(), change =>
             change!["action"]!.GetValue<string>() == "remove"
             && change["name"]!.GetValue<string>() == "hello"
         );
@@ -391,9 +399,15 @@ public sealed class McpDryRunWriteTests
                 ["offline"] = true,
             }
         );
-        Assert.Contains(update["changes"]!.AsArray(), change =>
+        Assert.Contains(update["lockChanges"]!.AsArray(), change =>
             change!["action"]!.GetValue<string>() == "update"
             && change["name"]!.GetValue<string>() == "hello"
+            && change["to"]!.GetValue<string>() == "3.0.0"
+        );
+        Assert.Contains(update["deploymentChanges"]!.AsArray(), change =>
+            change!["action"]!.GetValue<string>() == "update"
+            && change["name"]!.GetValue<string>() == "hello"
+            && change["from"]!.GetValue<string>() == "2.0.0"
             && change["to"]!.GetValue<string>() == "3.0.0"
         );
 
@@ -408,15 +422,10 @@ public sealed class McpDryRunWriteTests
                 ["offline"] = true,
             }
         );
-        Assert.True(
-            sync["changes"]!.AsArray().Any(change =>
-                change!["action"]!.GetValue<string>() == "keep"
-                && change["name"]!.GetValue<string>() == "hello"
-                && change["from"]!.GetValue<string>() == "2.0.0"
-                && change["to"]!.GetValue<string>() == "2.0.0"
-            ),
-            sync.ToJsonString()
-        );
+        Assert.Equal("win-x64", sync["platform"]!["rid"]!.GetValue<string>());
+        Assert.Equal("win-x64", sync["platform"]!["installedRid"]!.GetValue<string>());
+        Assert.Empty(sync["lockChanges"]!.AsArray());
+        Assert.Empty(sync["deploymentChanges"]!.AsArray());
 
         var rollback = CallOk(
             mcp,
@@ -430,8 +439,8 @@ public sealed class McpDryRunWriteTests
                 ["offline"] = true,
             }
         );
-        Assert.Equal(2, rollback["from"]!.GetValue<int>());
-        Assert.Equal(1, rollback["to"]!.GetValue<int>());
+        Assert.Equal(2, rollback["fromGeneration"]!.GetValue<int>());
+        Assert.Equal(1, rollback["toGeneration"]!.GetValue<int>());
 
         var sourceAdd = CallOk(
             mcp,

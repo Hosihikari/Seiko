@@ -214,7 +214,7 @@ public sealed class OutdatedDiagnosticsTests
         );
 
         Assert.False(result["isError"]!.GetValue<bool>());
-        var items = JsonNode.Parse(ToolText(result))!.AsArray();
+        var items = JsonNode.Parse(ToolText(result))!["packages"]!.AsArray();
         var lib = Assert.Single(items, item => item!["name"]!.GetValue<string>() == "lib")!;
         Assert.Equal("1.0.0", lib["latestInRange"]!.GetValue<string>());
         Assert.Contains(lib["blockers"]!.AsArray(), blocker =>

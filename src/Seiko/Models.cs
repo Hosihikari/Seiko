@@ -379,7 +379,11 @@ public sealed record RollbackPreview(
     IReadOnlyList<string> Removed,
     IReadOnlyList<string> Replaced,
     IReadOnlyList<string> Adopted,
-    IReadOnlyList<string> MissingStore
+    IReadOnlyList<string> MissingStore,
+    PlatformContext? Platform = null,
+    IReadOnlyList<PreviewChange>? LockChangeEntries = null,
+    IReadOnlyList<PreviewChange>? DeploymentChangeEntries = null,
+    string? DeploymentPlatform = null
 );
 
 // One audit finding. `fix` is the newest version without that advisory, or

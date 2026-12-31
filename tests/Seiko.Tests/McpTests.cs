@@ -63,6 +63,7 @@ public sealed class McpTests
             "cache_status",
             "cache_verify",
             "why",
+            "tree",
             "outdated",
             "audit",
             "index_verify",
@@ -479,7 +480,11 @@ public sealed class McpTests
 
         Assert.False(result["isError"]!.GetValue<bool>());
         var data = JsonNode.Parse(ToolText(result))!.AsObject();
-        Assert.Equal("add", data["changes"]![0]!["action"]!.GetValue<string>());
+        var change = Assert.Single(
+            data["lockChanges"]!.AsArray(),
+            item => item!["name"]?.GetValue<string>() == "hello"
+        )!;
+        Assert.Equal("add", change["action"]!.GetValue<string>());
         Assert.False(data["downloaded"]!.GetValue<bool>());
         Assert.Empty(ConfigLoader.Load(fixture.Root).Sei);
         Assert.False(File.Exists(Path.Combine(fixture.Root, "hello.txt")));
@@ -512,7 +517,8 @@ public sealed class McpTests
 
         var result = CallTool(server, "outdated", new JsonObject { ["root"] = fixture.Root });
 
-        var item = JsonNode.Parse(ToolText(result))!.AsArray().Single()!;
+        var data = JsonNode.Parse(ToolText(result))!.AsObject();
+        var item = data["packages"]!.AsArray().Single()!;
         var blocker = item["blockers"]!.AsArray().Single()!;
         Assert.Equal("declaration", blocker["relation"]!.GetValue<string>());
         Assert.Equal("[1.0.0]", blocker["range"]!.GetValue<string>());

@@ -340,7 +340,7 @@ public sealed class AddSpecMergeTests
         Assert.True(dryExitCode == 0, dryStderr);
         using (var document = JsonDocument.Parse(dryStdout))
         {
-            var changes = document.RootElement.GetProperty("data").GetProperty("changes");
+            var changes = document.RootElement.GetProperty("data").GetProperty("lockChanges");
             var planned = Assert.Single(
                 changes.EnumerateArray(),
                 change => change.GetProperty("name").GetString() == "userlib"

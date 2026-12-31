@@ -52,7 +52,7 @@ sha256sum -c SHA256SUMS --ignore-missing
 ```bash
 sk init            # 写入带默认源的 seiko.conf
 sk add <name>      # 添加直接声明并同步
-sk list            # 查看锁
+sk list            # 对比实际安装与锁定结果
 ```
 
 ## 命令
@@ -66,18 +66,21 @@ sk list            # 查看锁
 | `sk add <name>[@range]... [--remove <name>]...` | 在同一事务里修改直接声明并同步。不带范围写入 `[版本, 下一主版本)`（`0.y.z` 为下一小版本）；重复 `add A` 在现有范围内重新解析 A。                                                        |
 | `sk add <path>`                                 | 改为安装本地 `.sei` 文件；见[本地 `.sei` 文件](#本地-sei-文件)。                                                                                                                        |
 | `sk remove <name> [--purge]`                    | 移除直接声明并同步。`--purge` 把 `config/seiko/<name>.conf` 与 `data/seiko/<name>/` 移入事务 trash，提交后删除；默认保留 config/data。                                                  |
-| `sk update [name] [--latest]`                   | 在同一事务里更新直接声明并同步。                                                                                                                                                        |
-| `sk rollback [--to <n>] [--proxy <url>]`        | 从存储恢复某一代的配置、锁与部署；目标代缺失的构件会重新下载。                                                                                                                          |
+| `sk update [name] [--latest]`                   | 在同一事务里更新直接声明并同步；`--no-sync` 只更新声明与完整锁，不部署。                                                                                                                                             |
+| `sk lock [--rid <rid>]... [--universal] [--regenerate]` | 求解完整覆盖范围并写入 `seiko.lock.json`，不部署也不创建代际；`--check` 只校验不写，`--dry-run` 预览锁变化。                                                                                                       |
+| `sk rollback [--to <n>] [--allow-rid-change]`   | 从存储恢复某一代的配置、完整 v3 锁、实际部署 RID 与部署；跨 RID 回滚必须传 `--allow-rid-change`；目标代缺失的构件会重新下载。                                                                                          |
 
 ### 查看
 
-| 命令               | 说明                               |
-| ------------------ | ---------------------------------- |
-| `sk list`          | 读锁列出已安装的 sei。             |
-| `sk info <name>`   | 显示版本、依赖与构件数。           |
-| `sk why <name>`    | 显示到某个 sei 的依赖链。          |
-| `sk search <term>` | 在配置的索引里搜索 sei 名。        |
-| `sk outdated`      | 显示范围内、整体与最新可安装版本。 |
+| 命令                | 说明                                                                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sk list`           | 同时展示实际安装结果与锁定结果（`--installed`、`--locked`，或 `--all-platforms` 按平台切片查询）。                                                                  |
+| `sk info <name>`    | 显示版本、依赖与构件数。                                                                                                                                           |
+| `sk why <name>`     | 显示当前平台切片的依赖链（支持 `--rid <rid>` 与 `--all-platforms`；相同图合并展示，分叉图分别展示）。                                                               |
+| `sk tree`           | 显示当前平台切片的依赖图（支持 `--rid <rid>` 与 `--all-platforms`；禁止跨平台依赖并集）。                                                                          |
+| `sk search <term>`  | 在配置的索引里搜索 sei 名。                                                                                                                                        |
+| `sk outdated`       | 显示当前平台的范围内、整体与最新可安装版本（支持 `--rid <rid>` 与 `--all-platforms`；各平台独立判断可安装版本）。                                                   |
+| `sk audit [--rid <rid> \| --installed]` | 默认审计全部锁定平台；相同来源、包名与版本合并展示并标明受影响平台范围；无法取得安全信息时报告未知。                                                              |
 
 ### 源与配置
 
@@ -93,7 +96,7 @@ sk list            # 查看锁
 | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sk index verify [path] [--check-artifacts] [--strict]` | 校验索引目录的 schema、名称、版本、构件 URL 与 SHA-256。`--check-artifacts` 还会下载构件并校验字节与根级 `sei.json`；加 `--offline` 时仍校验本地构件，远端构件不联网而报为离线缺口；`--strict` 把警告也视为失败。 |
 | `sk cache status\|verify\|clean`                        | 查看存储、校验构件，或清理所有已注册安装根当前锁与保留的回滚代都未引用的构件。同步与回滚会重新下载摘要元数据或载荷缺失、损坏的构件。                                                                              |
-| `sk doctor [--clean]`                                   | 检查锁、存储、部署状态与残留 `.part`，并把未完成事务报告为 error。`sk check` 是它的只读形式。                                                                                                                     |
+| `sk doctor [--clean] [--strict]`                        | 检查整份 v3 锁、当前代际快照、受管理文件、直接声明、平台覆盖、实际部署与操作 RID 差异、存储与残留下载；把“锁已更新但未部署”和“已生成锁但从未部署”记为 info。默认仅 error 失败，`--strict` 同时把 warning 视为失败。`sk check` 是它的只读形式。 |
 | `sk completion bash\|zsh\|fish\|powershell`             | 打印补全脚本，调用 `sk "[suggest]"`。                                                                                                                                                                             |
 
 ## 行为
@@ -110,12 +113,14 @@ sk list            # 查看锁
 
 常用选项与模式：
 
-- `--dry-run` 输出计划 `changes` 与被阻塞项，完成解析但不下载载荷、不写配置/锁/部署。
+- `--dry-run` 分别输出结构化的 `lockChanges`（含覆盖范围变化与所有锁平台）和当前部署平台的 `deploymentChanges`，以及被阻塞项；不下载载荷、不写配置/锁/部署。
 - `--diagnostics` 展开关系与约束来源。
 - `--offline` 只使用锁、存储与缓存索引元数据。
 - `sync`、`add`、`update` 可传 `--latest-installable`，跳过没有匹配当前依赖图构件的版本；默认仍选最高版本。
 - `--adopt` 保留现有或被编辑的文件并记录为已接管；`--force` 覆盖它们。两者都处理未受管路径与已修改的受管文件；默认情况下，已修改的受管文件会在部署前阻止。
-- `sk sync --frozen` 按 `seiko.lock.json` 回放，不重新解析；声明的直接集合必须与锁中的直接条目一致，锁的目标 `rid` 必须与配置一致。`--locked` 在锁过期时报错。回放模式都不重写锁；`sk install` 是 `sk sync` 的别名。
+- v3 锁为每个平台类保存完整解，并按 `rid`/`Other` 切片。`sk sync --frozen` 按当前切片回放，不重新解析；声明的直接集合必须与锁中的直接条目一致，配置的 `rid` 必须被锁覆盖。`--locked` 对当前平台重新求解并校验与该切片一致，不一致即失败。回放模式都不重写锁；`sk install` 是 `sk sync` 的别名。
+- `add`、`remove`、`update` 在所有覆盖平台求解并原子部署配置平台；`--no-sync` 只原子更新声明与完整锁，不下载部署载荷、不创建代际。
+- `sk lock` 只求解并写完整锁；在下一次同步前，锁可以领先于实际部署。
 
 ### 源与认证
 
@@ -132,6 +137,7 @@ sk list            # 查看锁
 ### 存储与部署
 
 - `sk sync` 按字节把构件识别为 tar（未压缩，或用 deflate、zlib、gzip、Brotli 压缩）或 zip（Stored、Deflate、Deflate64），解包到内容寻址存储，再部署到安装根。
+- 本地状态（`schemaVersion: 4`）记录当前实际部署的代际与实际部署 `rid`；`config.rid` 是下一次操作期望的平台。实际安装结果由当前状态、实际 RID 与该代际的完整 v3 锁快照推导，绝不使用项目当前锁（`sk lock` 或 `--no-sync` 后项目锁可以领先于部署）。查询会并列展示两侧（尚未部署时省略 `installedRid`）。
 - 载荷文件按文件系统能力部署：优先 reflink（APFS、btrfs、XFS），否则同卷硬链接，最后复制。存储为每个文件记录 SHA-256，损坏的缓存构件会重新下载，`sk cache verify` 也会校验载荷。硬链接的载荷文件不能原地编辑，否则会同时改到存储。
 - Unix 模式只允许 `0000–0777`：setuid、setgid、sticky 会被部署与 `sk index verify` 拒绝。解包上限为 100,000 条目、单文件 1 GiB、总计 4 GiB；构件输入（无论下载还是复制 origin 文件）同样上限 4 GiB。
 - 载荷路径在忽略大小写与 Unicode 规范化后必须唯一。同时写入 `A.txt`/`a.txt` 或同一名字的 NFC/NFD 形式的部署会被拒绝，保证安装根在大小写敏感、不敏感与 Unicode 规范化卷上行为一致。
@@ -143,6 +149,8 @@ Seiko 只管理安装根与共享内容寻址存储中的文件，不接管宿�
 ### 输出与诊断
 
 - `--json` 输出 `{schemaVersion, command, data}` 信封；错误也使用同一信封并带错误码。退出码 0 成功、1 领域错误、2 用法错误；带阻塞项的 dry-run 仍退出 0。
+- 单平台查询与预览带 `platform: {mode, rid, installedRid?}`、`packages` 与 `diagnostics`；全平台查询带 `platform: {mode}`、`targets: [{rid, packages}]` 与 `other: {packages}`。仅在存在实际部署平台时输出 `installedRid`。MCP 字段语义一致，原始 `lock` 工具返回完整 v3 文档。
+- `sk doctor`/`sk check` 的 finding 级别：锁/代际/受管理文件损坏为 error；声明不满足、当前操作平台未覆盖、实际部署与操作 RID 不一致为 warning；锁已更新未部署、已生成锁但从未部署为 info。默认不联网、不重新求解。
 - `-v/--verbose` 输出调试日志与展开堆栈；`-q/--quiet` 静默进度与日志输出。进度条只在交互式 stdout 显示。
 
 ## MCP server
@@ -169,6 +177,17 @@ Claude Desktop（`claude_desktop_config.json`）：
 ```
 
 在 `args` 中加入 `"--allow-mutations"` 可启用变更工具。`seiko-mcp --help` 列出选项，`seiko-mcp --version` 打印构建版本。
+
+## 升级到锁格式 v3
+
+v2 锁格式直接淘汰，不提供自动迁移或降级工具；v3 客户端会拒绝读取 v2。需显式重建锁：
+
+```bash
+sk lock --regenerate
+sk sync
+```
+
+已有部署状态（`schemaVersion: 3`）及其文件归属、摘要、接管文件与保留标记会保留，并在首次成功执行 v3 同步时升级为 `schemaVersion: 4`，同时写入实际部署 RID 并建立新的可回滚代际。升级前建立的旧代际不可回滚。内容寻址缓存继续有效。
 
 ## 默认源
 
