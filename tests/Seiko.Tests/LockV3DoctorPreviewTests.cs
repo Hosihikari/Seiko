@@ -620,6 +620,134 @@ public sealed class LockV3DoctorPreviewTests
     }
 
     [Fact]
+    public void Doctor_LockCommandUncachedUpdateIsInfoOnly()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "one" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "two" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[2.0.0]"));
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+
+        var result = new Doctor().Run(fixture.Root, fixture.StoreDirectory);
+        Assert.All(result.Findings, item => Assert.Equal("info", item.Severity));
+        Assert.Single(result.Findings, item => item.Code == "deploy-pending");
+        Assert.DoesNotContain(result.Findings, item => item.Code == "store-missing");
+        RunCli(fixture, "doctor", "--root", fixture.Root);
+        RunCli(fixture, "doctor", "--strict", "--root", fixture.Root);
+        RunCli(fixture, "check", "--strict", "--root", fixture.Root);
+    }
+
+    [Fact]
+    public void Doctor_NoSyncUpdateUncachedIsInfoOnly()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "one" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "*"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "two" } }],
+            }
+        );
+        client.Update(fixture.Root, "hello", storeRoot: fixture.StoreDirectory, noSync: true);
+        Assert.Equal(
+            "2.0.0",
+            V3.LockFile
+                .Read(Path.Combine(fixture.Root, "seiko.lock.json"))!
+                .Slice("win-x64")
+                .Find("hello")!
+                .Version
+        );
+        Assert.Equal("one", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+
+        var result = new Doctor().Run(fixture.Root, fixture.StoreDirectory);
+        Assert.All(result.Findings, item => Assert.Equal("info", item.Severity));
+        Assert.Single(result.Findings, item => item.Code == "deploy-pending");
+        Assert.DoesNotContain(result.Findings, item => item.Code == "store-missing");
+        RunCli(fixture, "doctor", "--strict", "--root", fixture.Root);
+    }
+
+    [Fact]
+    public void Doctor_NeverDeployedLockWithEmptyStoreIsInfoOnly()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "one" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        new SeikoClient().Lock(fixture.Root, fixture.StoreDirectory);
+
+        var result = new Doctor().Run(fixture.Root, fixture.StoreDirectory);
+        Assert.All(result.Findings, item => Assert.Equal("info", item.Severity));
+        var never = Assert.Single(result.Findings, item => item.Code == "deploy-never");
+        Assert.Equal("info", never.Severity);
+        Assert.DoesNotContain(result.Findings, item => item.Code == "store-missing");
+        RunCli(fixture, "doctor", "--root", fixture.Root);
+        RunCli(fixture, "doctor", "--strict", "--root", fixture.Root);
+        RunCli(fixture, "check", "--strict", "--root", fixture.Root);
+    }
+
+    [Fact]
+    public void Doctor_DeployedGenerationMissingStoreRemainsError()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "one" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        new SeikoClient().Sync(fixture.Root, fixture.StoreDirectory);
+        var digest = V3.LockFile
+            .Read(Path.Combine(fixture.Root, "seiko.lock.json"))!
+            .Slice("win-x64")
+            .Find("hello")!
+            .Artifact.Sha256;
+        Directory.Delete(Path.Combine(fixture.StoreDirectory, digest), recursive: true);
+
+        var result = new Doctor().Run(fixture.Root, fixture.StoreDirectory);
+        var missing = Assert.Single(result.Findings, item => item.Code == "store-missing");
+        Assert.Equal("error", missing.Severity);
+        RunCli(fixture, 1, "doctor", "--root", fixture.Root);
+    }
+
+    [Fact]
     public void Doctor_AndCheckRejectPlatformOptions()
     {
         using var fixture = new Fixture();

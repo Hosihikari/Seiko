@@ -60,7 +60,7 @@ public sealed class Doctor
         var lockFile = TryReadLock(root, findings);
         var storePath = Path.GetFullPath(storeRoot ?? SeikoClient.DefaultStorePath());
         CheckLockMatchesConfig(config, lockFile, findings);
-        CheckStore(lockFile, config, storePath, mode, findings);
+        CheckStore(root, storePath, mode, findings);
         CheckDeployment(root, lockFile, config, findings);
         CheckTransaction(root, findings);
         var cleanCount = mode switch
@@ -268,31 +268,28 @@ public sealed class Doctor
     }
 
     private static void CheckStore(
-        Seiko.LockV3.SeikoLock? lockFile,
-        SeikoConfig? config,
+        string root,
         string storePath,
         ExecutionMode mode,
         List<DoctorFinding> findings
     )
     {
-        if (lockFile is null || config is null)
+        // Store coverage follows the actual deployment: the current state,
+        // its recorded RID, and the current generation's full v3 lock slice.
+        // A lock written by `sk lock` or `--no-sync` may name newer artifacts
+        // that were never fetched; that is deploy-pending info, not corruption.
+        // A generation that has been deployed must still have its artifacts.
+        var installed = PlatformViews.ReadInstalledSnapshot(root);
+        if (
+            !installed.Available
+            || installed.Slice is not { Supported: true }
+            || installed.Packages.Count == 0
+        )
         {
             return;
         }
 
-        var rid = SeikoClient.TargetRid(config);
-        if (PlatformViews.IsOutsideTarget(lockFile, rid))
-        {
-            return;
-        }
-
-        var slice = lockFile.Slice(Seiko.LockV3.ResolutionTarget.Concrete(rid));
-        if (!slice.Supported)
-        {
-            return;
-        }
-
-        foreach (var package in slice.Packages)
+        foreach (var package in installed.Packages)
         {
             var digest = package.Artifact.Sha256?.ToLowerInvariant();
             if (!Hashing.IsSha256(digest))
