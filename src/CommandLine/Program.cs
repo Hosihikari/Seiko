@@ -2502,8 +2502,13 @@ static int Info(
 
 static string? InstalledVersion(string root, string name)
 {
-    var lockFile = LockFile.Read(Path.Combine(root, "seiko.lock"));
-    return lockFile?.Sei.FirstOrDefault(sei => sei.Name == name)?.Version;
+    var snapshot = PlatformViews.ReadInstalledSnapshot(root);
+    if (!snapshot.Available || snapshot.Slice is not { Supported: true })
+    {
+        return null;
+    }
+
+    return snapshot.Packages.FirstOrDefault(sei => sei.Name == name)?.Version;
 }
 
 static void WriteRelations(IReadOnlyList<SeiDependency> relations, string kind, int indent = 4)
