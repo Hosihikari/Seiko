@@ -6683,6 +6683,55 @@ public sealed class OriginTests
         );
     }
 
+    [Fact]
+    public void Lock_RejectsRebuiltOriginBytesWhenExplicitTargetChanges()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one");
+        WriteOriginConfig(fixture, "hello", "dist/hello.sei", "selectors = [ { rid = \"*\" } ]");
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["win-x64"]);
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var lockedDigest = V3.LockFile.Read(lockPath)!.Sei.Single().Artifacts.Single().Sha256;
+        fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "two");
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["linux-x64"])
+        );
+        var dryRunError = Assert.Throws<SeikoException>(() =>
+            client.Lock(
+                fixture.Root,
+                fixture.StoreDirectory,
+                rids: ["linux-x64"],
+                dryRun: true
+            )
+        );
+
+        Assert.Equal("checksum", error.Code);
+        Assert.Contains("still declares the locked version", error.Message);
+        Assert.Equal("checksum", dryRunError.Code);
+        var unchanged = V3.LockFile.Read(lockPath)!;
+        Assert.Equal(["win-x64"], unchanged.Target!.Rids);
+        Assert.Equal(lockedDigest, unchanged.Sei.Single().Artifacts.Single().Sha256);
+
+        var regenerated = client.Lock(
+            fixture.Root,
+            fixture.StoreDirectory,
+            rids: ["linux-x64"],
+            regenerate: true
+        );
+        Assert.Equal(["linux-x64"], regenerated.Lock.Target!.Rids);
+        Assert.NotEqual(
+            lockedDigest,
+            regenerated.Lock.Sei.Single().Artifacts.Single().Sha256
+        );
+        Assert.Equal(
+            regenerated.Lock.Sei.Single().Artifacts.Single().Sha256,
+            V3.LockFile.Read(lockPath)!.Sei.Single().Artifacts.Single().Sha256
+        );
+    }
+
     // Two http sources in order; each fixture serves its own directory.
     private static void WriteTwoSourceConfig(
         Fixture fixture,

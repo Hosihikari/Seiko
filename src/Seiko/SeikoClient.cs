@@ -447,7 +447,7 @@ public sealed partial class SeikoClient
                     removedNames,
                     authorizedNames
                 );
-                EnsureOriginDigestsUnchanged(existingV3, full);
+                EnsureOriginDigestsUnchanged(existingV3, root, full);
                 LockDiff.EnsureNoCoverageLoss(existingV3, full.Lock, full);
                 var current = CurrentResolution(full, rid);
                 resolved = current.Resolved;
@@ -487,13 +487,13 @@ public sealed partial class SeikoClient
                 if (difference is null && updateNames is null)
                 {
                     resolved = current.Supported ? current.Resolved : [];
-                    if (existingLock is not null && resolved.Count > 0)
+                    if (existingV3 is not null && resolved.Count > 0)
                     {
-                        EnsureOriginDigestsUnchanged(existingLock, resolved);
+                        EnsureOriginDigestsUnchanged(existingV3, root, resolved);
                     }
 
-                    lockFileV3 = existingV3;
-                    lockFile = LockV3Replay.SliceLock(existingV3, rid);
+                    lockFileV3 = existingV3!;
+                    lockFile = LockV3Replay.SliceLock(existingV3!, rid);
                     warnings = current.Warnings;
                     writeLock = false;
                 }
@@ -516,7 +516,7 @@ public sealed partial class SeikoClient
                         removedNames,
                         authorizedNames
                     );
-                    EnsureOriginDigestsUnchanged(existingV3, full);
+                    EnsureOriginDigestsUnchanged(existingV3, root, full);
                     LockDiff.EnsureNoCoverageLoss(existingV3, full.Lock, full);
                     var next = CurrentResolution(full, rid);
                     resolved = next.Resolved;
@@ -1982,53 +1982,6 @@ public sealed partial class SeikoClient
             {
                 OriginSnapshot.Capture(storePath, sei.Name, full, sei.Artifact.Source.Sha256);
             }
-        }
-    }
-
-    // A rebuilt file with the same version is a different artifact under one
-    // identity; silently rewriting the lock would make two roots disagree
-    // about what 1.0.0 is. A new version is a normal update and passes
-    // (ADR-0044).
-    private static void EnsureOriginDigestsUnchanged(
-        SeikoLock? existingLock,
-        IReadOnlyList<ResolvedSei> resolved
-    )
-    {
-        if (existingLock is null)
-        {
-            return;
-        }
-
-        var locked = existingLock.Sei.ToDictionary(sei => sei.Name, StringComparer.Ordinal);
-        foreach (var sei in resolved)
-        {
-            // Switching a name from an indexed package to a local file of the
-            // same version is the point of the feature, so only a previous
-            // origin lock can conflict.
-            if (
-                !SourceInterop.IsOrigin(sei.Source)
-                || !locked.TryGetValue(sei.Name, out var previous)
-                || previous.Source != OriginPaths.SourceId
-                || !VersionIdentity.Equivalent(previous.Version, sei.Version)
-                || string.Equals(
-                    previous.Artifact.Sha256,
-                    sei.Artifact.Source.Sha256,
-                    StringComparison.OrdinalIgnoreCase
-                )
-            )
-            {
-                continue;
-            }
-
-            throw new SeikoException(
-                $"{sei.Name} {sei.Version}: the origin file still declares the locked version but its bytes changed "
-                    + $"({previous.Artifact.Sha256} locked, {sei.Artifact.Source.Sha256} read)",
-                "checksum"
-            )
-            {
-                Hint = "rebuild under a new version, or run `sk remove` and add the file again",
-                HintKey = "hint.origin-changed",
-            };
         }
     }
 

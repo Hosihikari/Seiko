@@ -102,7 +102,7 @@ public sealed partial class SeikoClient
             false
         );
         EnsureRemoveKeepsSelections(existingV3, resolution, removedNames, authorizedNames);
-        EnsureOriginDigestsUnchanged(existingV3, resolution);
+        EnsureOriginDigestsUnchanged(existingV3, root, resolution);
         if (existingV3 is not null)
         {
             LockDiff.EnsureNoCoverageLoss(existingV3, resolution.Lock, resolution);
