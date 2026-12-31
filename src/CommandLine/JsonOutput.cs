@@ -15,6 +15,7 @@ public sealed record SyncData(
     int Sei,
     int Files,
     string Mode,
+    PlatformContext Platform,
     List<string> Warnings,
     List<PreviewDiagnostic>? Diagnostics,
     int External,
@@ -26,7 +27,9 @@ public sealed record SyncData(
 public sealed record SyncSeiData(string Name, string Version, string Source, bool IndexVerified);
 
 public sealed record PreviewData(
-    List<PlannedChange> Changes,
+    PlatformContext Platform,
+    List<PreviewChange> LockChanges,
+    List<PreviewChange> DeploymentChanges,
     List<PreviewBlock> Blocked,
     List<string> Warnings,
     bool Downloaded,
@@ -39,13 +42,15 @@ public sealed record PreviewData(
 
 public sealed record PreviewEnvelope(int SchemaVersion, string Command, PreviewData Data);
 
-public sealed record RollbackData(int Generation, int Sei, int Files);
+public sealed record RollbackData(int Generation, int Sei, int Files, PlatformContext Platform);
 
 public sealed record InitData(string Created);
 
 public sealed record ErrorData(string Code, string Message, string? Hint = null);
 
-public sealed record ListEnvelope(int SchemaVersion, string Command, List<ListItem> Data);
+public sealed record ListEnvelope(int SchemaVersion, string Command, ListResult Data);
+
+public sealed record ListAllEnvelope(int SchemaVersion, string Command, ListAllResult Data);
 
 public sealed record SyncEnvelope(int SchemaVersion, string Command, SyncData Data);
 
@@ -53,6 +58,9 @@ public sealed record LockData(
     bool Written,
     bool Changed,
     List<string> Changes,
+    List<PreviewChange> LockChanges,
+    List<PreviewChange> DeploymentChanges,
+    PlatformContext Platform,
     List<string> Warnings,
     bool OfflineCacheBased
 );
@@ -108,9 +116,17 @@ public sealed record InfoEnvelope(int SchemaVersion, string Command, InfoData Da
 
 public sealed record WhyData(string Name, List<List<WhyLink>> Chains);
 
-public sealed record WhyEnvelope(int SchemaVersion, string Command, WhyData Data);
+public sealed record WhyEnvelope(int SchemaVersion, string Command, WhyResult Data);
 
-public sealed record OutdatedEnvelope(int SchemaVersion, string Command, List<OutdatedSei> Data);
+public sealed record WhyAllEnvelope(int SchemaVersion, string Command, WhyAllResult Data);
+
+public sealed record OutdatedEnvelope(int SchemaVersion, string Command, OutdatedResult Data);
+
+public sealed record OutdatedAllEnvelope(int SchemaVersion, string Command, OutdatedAllResult Data);
+
+public sealed record TreeEnvelope(int SchemaVersion, string Command, TreeResult Data);
+
+public sealed record TreeAllEnvelope(int SchemaVersion, string Command, TreeAllResult Data);
 
 public sealed record SourceItem(
     string Id,
@@ -145,12 +161,27 @@ public sealed record SourceStatusEnvelope(
 
 public sealed record AuditData(List<AuditFinding> Findings, List<string> Unknown);
 
-public sealed record AuditEnvelope(int SchemaVersion, string Command, AuditData Data);
+public sealed record AuditEnvelope(int SchemaVersion, string Command, AuditQueryResult Data);
+
+public sealed record RollbackPreviewData(
+    int FromGeneration,
+    int ToGeneration,
+    PlatformContext Platform,
+    List<string> ConfigChanges,
+    List<string> Lock,
+    List<PreviewChange> LockChanges,
+    List<PreviewChange> DeploymentChanges,
+    List<string> Added,
+    List<string> Removed,
+    List<string> Replaced,
+    List<string> Adopted,
+    List<string> MissingStore
+);
 
 public sealed record RollbackPreviewEnvelope(
     int SchemaVersion,
     string Command,
-    RollbackPreview Data
+    RollbackPreviewData Data
 );
 
 public sealed record GenerationData(List<GenerationInfo> Generations);
@@ -167,6 +198,16 @@ public sealed record ErrorEnvelope(int SchemaVersion, string Command, ErrorData 
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(ListEnvelope))]
+[JsonSerializable(typeof(ListAllEnvelope))]
+[JsonSerializable(typeof(ListResult))]
+[JsonSerializable(typeof(ListAllResult))]
+[JsonSerializable(typeof(ListPackage))]
+[JsonSerializable(typeof(ListTarget))]
+[JsonSerializable(typeof(ListOther))]
+[JsonSerializable(typeof(PlatformContext))]
+[JsonSerializable(typeof(PlatformContextAll))]
+[JsonSerializable(typeof(QueryDiagnostic))]
+[JsonSerializable(typeof(PreviewChange))]
 [JsonSerializable(typeof(SyncEnvelope))]
 [JsonSerializable(typeof(LockEnvelope))]
 [JsonSerializable(typeof(PreviewEnvelope))]
@@ -181,8 +222,25 @@ public sealed record ErrorEnvelope(int SchemaVersion, string Command, ErrorData 
 [JsonSerializable(typeof(SearchEnvelope))]
 [JsonSerializable(typeof(InfoEnvelope))]
 [JsonSerializable(typeof(WhyEnvelope))]
+[JsonSerializable(typeof(WhyAllEnvelope))]
+[JsonSerializable(typeof(WhyResult))]
+[JsonSerializable(typeof(WhyAllResult))]
+[JsonSerializable(typeof(WhyTarget))]
+[JsonSerializable(typeof(WhyOther))]
 [JsonSerializable(typeof(WhyLink))]
+[JsonSerializable(typeof(TreeEnvelope))]
+[JsonSerializable(typeof(TreeAllEnvelope))]
+[JsonSerializable(typeof(TreeResult))]
+[JsonSerializable(typeof(TreeAllResult))]
+[JsonSerializable(typeof(TreeTarget))]
+[JsonSerializable(typeof(TreeOther))]
+[JsonSerializable(typeof(TreeNode))]
 [JsonSerializable(typeof(OutdatedEnvelope))]
+[JsonSerializable(typeof(OutdatedAllEnvelope))]
+[JsonSerializable(typeof(OutdatedResult))]
+[JsonSerializable(typeof(OutdatedAllResult))]
+[JsonSerializable(typeof(OutdatedTarget))]
+[JsonSerializable(typeof(OutdatedOther))]
 [JsonSerializable(typeof(OutdatedSei))]
 [JsonSerializable(typeof(SourceEnvelope))]
 [JsonSerializable(typeof(SourceItem))]
@@ -198,8 +256,12 @@ public sealed record ErrorEnvelope(int SchemaVersion, string Command, ErrorData 
 [JsonSerializable(typeof(IndexVerifyEnvelope))]
 [JsonSerializable(typeof(IndexCatalogEnvelope))]
 [JsonSerializable(typeof(AuditEnvelope))]
+[JsonSerializable(typeof(AuditQueryResult))]
+[JsonSerializable(typeof(AuditFindingView))]
+[JsonSerializable(typeof(AuditUnknownView))]
 [JsonSerializable(typeof(SourceStatusEnvelope))]
 [JsonSerializable(typeof(RollbackPreviewEnvelope))]
+[JsonSerializable(typeof(RollbackPreviewData))]
 [JsonSerializable(typeof(GenerationEnvelope))]
 [JsonSerializable(typeof(IndexVerifyResult))]
 [JsonSerializable(typeof(IndexFinding))]

@@ -70,21 +70,29 @@ public sealed class TargetPlatformTests
     }
 
     [Fact]
-    public void Doctor_ReportsLockTargetMismatchAfterConfigRidChange()
+    public void Doctor_ReportsUncoveredPlatformAndRidMismatchAfterConfigRidChange()
     {
         using var fixture = FixtureAfterPlatformSwitch();
 
         var result = new Doctor().Run(fixture.Root, fixture.StoreDirectory);
 
-        var finding = Assert.Single(result.Findings, item => item.Code == "lock-target");
-        Assert.Equal("error", finding.Severity);
+        var uncovered = Assert.Single(result.Findings, item => item.Code == "lock-uncovered");
+        Assert.Equal("warning", uncovered.Severity);
+        Assert.Equal("lock has no solution for platform 'linux-x64'", uncovered.Message);
+        Assert.Equal("doctor.lock-uncovered", uncovered.MessageKey);
+        Assert.Equal("hint.lock-target", uncovered.HintKey);
+        Assert.False(string.IsNullOrWhiteSpace(uncovered.Hint));
+
+        var ridMismatch = Assert.Single(result.Findings, item => item.Code == "deploy-rid");
+        Assert.Equal("warning", ridMismatch.Severity);
         Assert.Equal(
-            "lock targets rid 'win-x64', but the config selects 'linux-x64'",
-            finding.Message
+            "deployment was made for rid 'win-x64', but the configured rid is 'linux-x64'",
+            ridMismatch.Message
         );
-        Assert.Equal("doctor.lock-target", finding.MessageKey);
-        Assert.Equal("hint.lock-target", finding.HintKey);
-        Assert.False(string.IsNullOrWhiteSpace(finding.Hint));
+        Assert.Equal("doctor.deploy-rid", ridMismatch.MessageKey);
+        Assert.Equal("hint.deploy-pending", ridMismatch.HintKey);
+        Assert.False(string.IsNullOrWhiteSpace(ridMismatch.Hint));
+        Assert.DoesNotContain(result.Findings, item => item.Severity == "error");
     }
 
     [Fact]
@@ -112,7 +120,7 @@ public sealed class TargetPlatformTests
     [Theory]
     [InlineData("check")]
     [InlineData("doctor")]
-    public void CliCheckCommands_ReportLockTargetMismatchAfterPlatformSwitch(string command)
+    public void CliCheckCommands_ReportPlatformSwitchWarningsAfterPlatformSwitch(string command)
     {
         using var fixture = FixtureAfterPlatformSwitch();
 
@@ -126,20 +134,34 @@ public sealed class TargetPlatformTests
             "--quiet",
         ]);
 
-        Assert.True(exitCode == 1, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
+        Assert.True(exitCode == 0, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
         Assert.True(string.IsNullOrEmpty(stderr), $"stderr:\n{stderr}");
         var data = JsonNode.Parse(stdout)!["data"]!.AsObject();
-        var finding = Assert.Single(data["findings"]!.AsArray());
-        Assert.Equal("error", finding!["severity"]!.GetValue<string>());
-        Assert.Equal("lock-target", finding["code"]!.GetValue<string>());
-        Assert.Equal(
-            "lock targets rid 'win-x64', but the config selects 'linux-x64'",
-            finding["message"]!.GetValue<string>()
+        var findings = data["findings"]!.AsArray();
+        Assert.Equal(2, findings.Count);
+        Assert.All(findings, finding => Assert.Equal("warning", finding!["severity"]!.GetValue<string>()));
+        Assert.Contains(findings, finding => finding!["code"]!.GetValue<string>() == "lock-uncovered");
+        Assert.Contains(findings, finding => finding!["code"]!.GetValue<string>() == "deploy-rid");
+
+        var (strictStdout, strictStderr, strictExit) = Cli.Run([
+            command,
+            "--root",
+            fixture.Root,
+            "--store",
+            fixture.StoreDirectory,
+            "--strict",
+            "--json",
+            "--quiet",
+        ]);
+        Assert.True(
+            strictExit == 1,
+            $"exit {strictExit}\nstderr:\n{strictStderr}\nstdout:\n{strictStdout}"
         );
+        Assert.True(string.IsNullOrEmpty(strictStderr), $"stderr:\n{strictStderr}");
     }
 
     [Fact]
-    public void CliCheck_TranslatesLockTargetMismatch()
+    public void CliCheck_TranslatesPlatformSwitchWarnings()
     {
         using var fixture = FixtureAfterPlatformSwitch();
 
@@ -149,14 +171,15 @@ public sealed class TargetPlatformTests
         );
 
         var text = stdout + stderr;
-        Assert.True(exitCode == 1, $"exit {exitCode}\n{text}");
-        Assert.Contains("锁的目标平台是 'win-x64'，但配置选择的是 'linux-x64'", text);
+        Assert.True(exitCode == 0, $"exit {exitCode}\n{text}");
+        Assert.Contains("锁对平台 'linux-x64' 没有解", text);
+        Assert.Contains("实际部署的 rid 是 'win-x64'，但配置的 rid 是 'linux-x64'", text);
     }
 
     [Theory]
     [InlineData("check")]
     [InlineData("doctor")]
-    public void McpCheckTools_ReportLockTargetMismatchAfterPlatformSwitch(string tool)
+    public void McpCheckTools_ReportPlatformSwitchWarningsAfterPlatformSwitch(string tool)
     {
         using var fixture = FixtureAfterPlatformSwitch();
         var server = new SeikoMcpServer(
@@ -169,13 +192,21 @@ public sealed class TargetPlatformTests
 
         Assert.False(result["isError"]!.GetValue<bool>());
         var data = JsonNode.Parse(ToolText(result))!.AsObject();
-        var finding = Assert.Single(data["findings"]!.AsArray());
-        Assert.Equal("error", finding!["severity"]!.GetValue<string>());
-        Assert.Equal("lock-target", finding["code"]!.GetValue<string>());
-        Assert.Equal(
-            "lock targets rid 'win-x64', but the config selects 'linux-x64'",
-            finding["message"]!.GetValue<string>()
+        var findings = data["findings"]!.AsArray();
+        Assert.Equal(2, findings.Count);
+        Assert.All(findings, finding => Assert.Equal("warning", finding!["severity"]!.GetValue<string>()));
+        Assert.Contains(findings, finding => finding!["code"]!.GetValue<string>() == "lock-uncovered");
+        Assert.Contains(findings, finding => finding!["code"]!.GetValue<string>() == "deploy-rid");
+        Assert.False(data["failed"]!.GetValue<bool>());
+
+        var strict = CallTool(
+            server,
+            tool,
+            new JsonObject { ["root"] = fixture.Root, ["strict"] = true }
         );
+        Assert.False(strict["isError"]!.GetValue<bool>());
+        var strictData = JsonNode.Parse(ToolText(strict))!.AsObject();
+        Assert.True(strictData["failed"]!.GetValue<bool>());
     }
 
     [Fact]
@@ -228,13 +259,13 @@ public sealed class TargetPlatformTests
 
         Assert.True(exitCode == 0, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
         Assert.True(string.IsNullOrEmpty(stderr), $"stderr:\n{stderr}");
-        var item = Assert.Single(JsonNode.Parse(stdout)!["data"]!.AsArray());
-        Assert.Equal("1.1.0", item!["latestInRange"]!.GetValue<string>());
-        Assert.Equal("1.1.0", item["latestInstallable"]!.GetValue<string>());
-        Assert.DoesNotContain(
-            item["blockers"]!.AsArray(),
-            blocker => blocker!["relation"]!.GetValue<string>() == "rid"
-        );
+        var data = JsonNode.Parse(stdout)!["data"]!.AsObject();
+        Assert.Equal("coverage", data["platform"]!["mode"]!.GetValue<string>());
+        Assert.Equal("linux-x64", data["platform"]!["rid"]!.GetValue<string>());
+        Assert.Equal("win-x64", data["platform"]!["installedRid"]!.GetValue<string>());
+        Assert.Empty(data["packages"]!.AsArray());
+        var diagnostic = Assert.Single(data["diagnostics"]!.AsArray());
+        Assert.Equal("platform-unsupported", diagnostic!["kind"]!.GetValue<string>());
     }
 
     [Fact]
@@ -250,12 +281,12 @@ public sealed class TargetPlatformTests
         );
 
         Assert.False(result["isError"]!.GetValue<bool>());
-        var item = Assert.Single(JsonNode.Parse(ToolText(result))!.AsArray());
-        Assert.Equal("1.1.0", item!["latestInRange"]!.GetValue<string>());
-        Assert.Equal("1.1.0", item["latestInstallable"]!.GetValue<string>());
-        Assert.DoesNotContain(
-            item["blockers"]!.AsArray(),
-            blocker => blocker!["relation"]!.GetValue<string>() == "rid"
-        );
+        var data = JsonNode.Parse(ToolText(result))!.AsObject();
+        Assert.Equal("coverage", data["platform"]!["mode"]!.GetValue<string>());
+        Assert.Equal("linux-x64", data["platform"]!["rid"]!.GetValue<string>());
+        Assert.Equal("win-x64", data["platform"]!["installedRid"]!.GetValue<string>());
+        Assert.Empty(data["packages"]!.AsArray());
+        var diagnostic = Assert.Single(data["diagnostics"]!.AsArray());
+        Assert.Equal("platform-unsupported", diagnostic!["kind"]!.GetValue<string>());
     }
 }

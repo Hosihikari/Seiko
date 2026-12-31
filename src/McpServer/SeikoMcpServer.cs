@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
 using Seiko;
 
 namespace Seiko.McpServer;
@@ -186,8 +187,8 @@ public sealed class SeikoMcpServer
         [
             new(
                 "list",
-                "List installed sei.",
-                () => RootSchema(required: false),
+                "List installed and locked sei, or every platform covered by the lock.",
+                ListSchema,
                 (arguments, _) => List(arguments),
                 AlwaysRegistered: true
             ),
@@ -207,7 +208,7 @@ public sealed class SeikoMcpServer
             ),
             new(
                 "lock",
-                "Return the current lock file.",
+                "Return the full schemaVersion 3 lock document.",
                 () => RootSchema(required: false),
                 (arguments, _) => Lock(arguments),
                 AlwaysRegistered: true
@@ -249,21 +250,28 @@ public sealed class SeikoMcpServer
             ),
             new(
                 "why",
-                "Explain why a sei is in the dependency graph.",
+                "Explain why a sei is in a platform slice or across every lock platform.",
                 WhySchema,
                 (arguments, _) => Why(arguments),
                 AlwaysRegistered: true
             ),
             new(
+                "tree",
+                "Show the dependency graph for a platform slice or across every lock platform.",
+                TreeSchema,
+                (arguments, _) => Tree(arguments),
+                AlwaysRegistered: true
+            ),
+            new(
                 "outdated",
-                "Report sei that have newer versions.",
+                "Report sei that have newer versions for a platform or every lock platform.",
                 OutdatedSchema,
                 (arguments, _) => Outdated(arguments),
                 AlwaysRegistered: true
             ),
             new(
                 "audit",
-                "Check installed sei against advisories and retirement.",
+                "Audit locked or installed sei against advisories and retirement.",
                 AuditSchema,
                 (arguments, _) => Audit(arguments),
                 AlwaysRegistered: true
@@ -292,7 +300,7 @@ public sealed class SeikoMcpServer
             ),
             new(
                 "doctor",
-                "Check the lock, store, deployment, and partial downloads; clean=true deletes leftovers unless dryRun.",
+                "Check the lock, generation, managed files, store, and partial downloads; clean=true deletes leftovers unless dryRun, strict=true fails on warnings.",
                 DoctorSchema,
                 RunDoctor,
                 AlwaysRegistered: true,
@@ -300,8 +308,8 @@ public sealed class SeikoMcpServer
             ),
             new(
                 "check",
-                "Read-only doctor without cleaning.",
-                () => RootSchema(required: true),
+                "Read-only doctor without cleaning; strict=true fails on warnings.",
+                CheckSchema,
                 (arguments, _) => RunDoctor(arguments, ExecutionMode.ReadOnly),
                 AlwaysRegistered: true
             ),
@@ -636,28 +644,24 @@ public sealed class SeikoMcpServer
     private string List(JsonObject arguments)
     {
         var root = Root(arguments, required: false);
-        var lockFile = _client.ReadLock(root);
-        var sei = new JsonArray();
-        if (lockFile is not null)
+        var installed = Bool(arguments, "installed");
+        var locked = Bool(arguments, "locked");
+        if (Bool(arguments, "allPlatforms"))
         {
-            foreach (var item in lockFile.Sei)
-            {
-                sei.Add(
-                    (JsonNode)
-                        new JsonObject
-                        {
-                            ["name"] = item.Name,
-                            ["version"] = item.Version,
-                            ["source"] = item.Source,
-                            ["direct"] = item.Direct,
-                            ["selectors"] = RidNode(item.Artifact.Rid),
-                        }
-                );
-            }
+            return Serialize(
+                _client.ListAllPlatforms(root, installed, locked),
+                QueryJsonContext.Default.ListAllResult
+            );
         }
 
-        return sei.ToJsonString();
+        return Serialize(
+            _client.List(root, installed, locked),
+            QueryJsonContext.Default.ListResult
+        );
     }
+
+    private static string Serialize<T>(T value, JsonTypeInfo<T> info) =>
+        JsonSerializer.Serialize(value, info);
 
     private string Search(JsonObject arguments)
     {
@@ -780,10 +784,10 @@ public sealed class SeikoMcpServer
     private string Lock(JsonObject arguments)
     {
         var root = Root(arguments, required: false);
-        var lockFile = _client.ReadLock(root);
+        var lockFile = SeikoClient.ReadLockV3(root);
         return lockFile is null
             ? "null"
-            : JsonSerializer.Serialize(lockFile, SeikoJsonContext.Default.SeikoLock);
+            : Seiko.LockV3.LockFile.Serialize(lockFile);
     }
 
     private string SourceList(JsonObject arguments) =>
@@ -984,65 +988,62 @@ public sealed class SeikoMcpServer
     {
         var name = RequiredString(arguments, "name");
         var root = Root(arguments, required: false);
-        var chains = new JsonArray();
-        foreach (var chain in _client.WhyDetailed(root, name))
+        var rid = OptionalString(arguments, "rid");
+        var allPlatforms = Bool(arguments, "allPlatforms");
+        if (rid is not null && allPlatforms)
         {
-            var path = new JsonArray();
-            foreach (var link in chain)
-            {
-                path.Add((JsonNode)new JsonObject { ["name"] = link.Name, ["kind"] = link.Kind });
-            }
-
-            chains.Add((JsonNode)path);
+            throw new SeikoException("rid and allPlatforms are mutually exclusive", "usage");
         }
 
-        return chains.ToJsonString();
+        return allPlatforms
+            ? Serialize(_client.WhyAllPlatforms(root, name), QueryJsonContext.Default.WhyAllResult)
+            : Serialize(
+                _client.WhyForPlatform(root, name, rid),
+                QueryJsonContext.Default.WhyResult
+            );
+    }
+
+    private string Tree(JsonObject arguments)
+    {
+        var root = Root(arguments, required: false);
+        var rid = OptionalString(arguments, "rid");
+        var allPlatforms = Bool(arguments, "allPlatforms");
+        if (rid is not null && allPlatforms)
+        {
+            throw new SeikoException("rid and allPlatforms are mutually exclusive", "usage");
+        }
+
+        return allPlatforms
+            ? Serialize(_client.TreeAllPlatforms(root), QueryJsonContext.Default.TreeAllResult)
+            : Serialize(
+                _client.TreeQuery(root, rid),
+                QueryJsonContext.Default.TreeResult
+            );
     }
 
     private string Outdated(JsonObject arguments)
     {
         var root = Root(arguments, required: false);
-        var items = new JsonArray();
-        foreach (
-            var item in _client.Outdated(
-                root,
-                OptionalString(arguments, "proxy"),
-                Bool(arguments, "pre"),
-                Bool(arguments, "offline"),
-                StorePath(arguments)
-            )
-        )
+        var rid = OptionalString(arguments, "rid");
+        var allPlatforms = Bool(arguments, "allPlatforms");
+        if (rid is not null && allPlatforms)
         {
-            var blockers = new JsonArray();
-            foreach (var blocker in item.Blockers)
-            {
-                blockers.Add(
-                    (JsonNode)
-                        new JsonObject
-                        {
-                            ["relation"] = blocker.Relation,
-                            ["target"] = blocker.Target,
-                            ["range"] = blocker.Range,
-                            ["source"] = blocker.Source,
-                        }
-                );
-            }
-
-            items.Add(
-                (JsonNode)
-                    new JsonObject
-                    {
-                        ["name"] = item.Name,
-                        ["current"] = item.Current,
-                        ["latestInRange"] = item.LatestInRange,
-                        ["latest"] = item.Latest,
-                        ["latestInstallable"] = item.LatestInstallable,
-                        ["blockers"] = blockers,
-                    }
-            );
+            throw new SeikoException("rid and allPlatforms are mutually exclusive", "usage");
         }
 
-        return items.ToJsonString();
+        var proxy = OptionalString(arguments, "proxy");
+        var pre = Bool(arguments, "pre");
+        var offline = Bool(arguments, "offline");
+        var store = StorePath(arguments);
+        return allPlatforms
+            ? Serialize(
+                _client.OutdatedAllPlatforms(root, proxy, pre, offline, store),
+                QueryJsonContext.Default.OutdatedAllResult
+            )
+            : Serialize(
+                _client.OutdatedForPlatform(root, rid, proxy, pre, offline, store),
+                QueryJsonContext.Default.OutdatedResult
+            );
     }
 
     private string Add(JsonObject arguments, ExecutionMode mode)
@@ -1136,24 +1137,6 @@ public sealed class SeikoMcpServer
 
     private static string PreviewJson(PreviewResult preview, bool diagnostics)
     {
-        var changes = new JsonArray();
-        foreach (var change in preview.Changes)
-        {
-            changes.Add(
-                (JsonNode)
-                    new JsonObject
-                    {
-                        ["action"] = change.Action,
-                        ["name"] = change.Name,
-                        ["from"] = change.From,
-                        ["to"] = change.To,
-                        ["source"] = change.Source,
-                        ["artifact"] = change.Artifact,
-                        ["indexVerified"] = change.IndexVerified,
-                    }
-            );
-        }
-
         var blocked = new JsonArray();
         foreach (var block in preview.Blocked)
         {
@@ -1164,7 +1147,19 @@ public sealed class SeikoMcpServer
 
         return new JsonObject
         {
-            ["changes"] = changes,
+            ["platform"] = PlatformNode(preview.Platform),
+            ["lockChanges"] = JsonNode.Parse(
+                Serialize(
+                    preview.LockChanges.ToList(),
+                    QueryJsonContext.Default.ListPreviewChange
+                )
+            ),
+            ["deploymentChanges"] = JsonNode.Parse(
+                Serialize(
+                    preview.DeploymentChanges.ToList(),
+                    QueryJsonContext.Default.ListPreviewChange
+                )
+            ),
             ["blocked"] = blocked,
             ["warnings"] = new JsonArray([
                 .. preview.Warnings.Select(warning => (JsonNode?)JsonValue.Create(warning)),
@@ -1196,6 +1191,12 @@ public sealed class SeikoMcpServer
 
         return array;
     }
+
+    private static PlatformContext PlatformForSync(SyncResult result) =>
+        result.Platform ?? new PlatformContext(PlatformViews.Mode(result.LockV3));
+
+    private static JsonNode PlatformNode(PlatformContext platform) =>
+        JsonSerializer.SerializeToNode(platform, QueryJsonContext.Default.PlatformContext)!;
 
     private static JsonArray WarningsNode(SyncResult result)
     {
@@ -1238,6 +1239,7 @@ public sealed class SeikoMcpServer
             ["sei"] = result.SeiInstalled,
             ["files"] = result.FilesDeployed,
             ["mode"] = mode.ToString(),
+            ["platform"] = PlatformNode(PlatformForSync(result)),
             ["warnings"] = WarningsNode(result),
             ["diagnostics"] = diagnostics ? DiagnosticsNode(result.Diagnostics) : null,
             ["external"] = result.ExternalItems,
@@ -1334,6 +1336,7 @@ public sealed class SeikoMcpServer
     private string RunDoctor(JsonObject arguments, ExecutionMode mode)
     {
         var root = Root(arguments, required: true);
+        var strict = Bool(arguments, "strict");
         var result = new Doctor().Run(root, StorePath(arguments), mode);
         var findings = new JsonArray();
         foreach (var finding in result.Findings)
@@ -1355,6 +1358,12 @@ public sealed class SeikoMcpServer
         {
             ["findings"] = findings,
             ["cleanCount"] = result.CleanCount,
+            ["failed"] =
+                result.Findings.Any(finding => finding.Severity == "error")
+                || (
+                    strict
+                    && result.Findings.Any(finding => finding.Severity == "warning")
+                ),
         }.ToJsonString();
     }
 
@@ -1372,10 +1381,25 @@ public sealed class SeikoMcpServer
             );
             return new JsonObject
             {
-                ["from"] = preview.FromGeneration,
-                ["to"] = preview.ToGeneration,
-                ["config"] = Strings(preview.ConfigChanges),
+                ["fromGeneration"] = preview.FromGeneration,
+                ["toGeneration"] = preview.ToGeneration,
+                ["platform"] = PlatformNode(
+                    preview.Platform ?? new PlatformContext(PlatformViews.Universal)
+                ),
+                ["configChanges"] = Strings(preview.ConfigChanges),
                 ["lock"] = Strings(preview.LockChanges),
+                ["lockChanges"] = JsonNode.Parse(
+                    Serialize(
+                        preview.LockChangeEntries?.ToList() ?? [],
+                        QueryJsonContext.Default.ListPreviewChange
+                    )
+                ),
+                ["deploymentChanges"] = JsonNode.Parse(
+                    Serialize(
+                        preview.DeploymentChangeEntries?.ToList() ?? [],
+                        QueryJsonContext.Default.ListPreviewChange
+                    )
+                ),
                 ["added"] = Strings(preview.Added),
                 ["removed"] = Strings(preview.Removed),
                 ["replaced"] = Strings(preview.Replaced),
@@ -1397,6 +1421,9 @@ public sealed class SeikoMcpServer
             ["generation"] = result.Generation,
             ["sei"] = result.SeiInstalled,
             ["files"] = result.FilesDeployed,
+            ["platform"] = PlatformNode(
+                result.Platform ?? new PlatformContext(PlatformViews.Universal)
+            ),
         }.ToJsonString();
     }
 
@@ -1449,35 +1476,16 @@ public sealed class SeikoMcpServer
     private string Audit(JsonObject arguments)
     {
         var root = Root(arguments, required: false);
-        var result = _client.Audit(
+        var result = _client.AuditQuery(
             root,
             OptionalString(arguments, "proxy"),
             Bool(arguments, "offline"),
             StorePath(arguments),
-            Bool(arguments, "securityOnly")
+            Bool(arguments, "securityOnly"),
+            OptionalString(arguments, "rid"),
+            Bool(arguments, "installed")
         );
-        var findings = new JsonArray();
-        foreach (var finding in result.Findings)
-        {
-            findings.Add(
-                (JsonNode)
-                    new JsonObject
-                    {
-                        ["name"] = finding.Name,
-                        ["version"] = finding.Version,
-                        ["kind"] = finding.Kind,
-                        ["severity"] = finding.Severity,
-                        ["url"] = finding.Url,
-                        ["fix"] = finding.Fix,
-                    }
-            );
-        }
-
-        return new JsonObject
-        {
-            ["findings"] = findings,
-            ["unknown"] = Strings(result.Unknown),
-        }.ToJsonString();
+        return Serialize(result, QueryJsonContext.Default.AuditQueryResult);
     }
 
     private static JsonObject AuditSchema() =>
@@ -1491,6 +1499,8 @@ public sealed class SeikoMcpServer
                 ["store"] = new JsonObject { ["type"] = "string" },
                 ["offline"] = new JsonObject { ["type"] = "boolean" },
                 ["securityOnly"] = new JsonObject { ["type"] = "boolean" },
+                ["rid"] = new JsonObject { ["type"] = "string" },
+                ["installed"] = new JsonObject { ["type"] = "boolean" },
             },
             ["required"] = new JsonArray(),
         };
@@ -1878,6 +1888,20 @@ public sealed class SeikoMcpServer
             new JsonArray(JsonValue.Create("root"))
         );
 
+    private static JsonObject ListSchema() =>
+        new()
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["root"] = new JsonObject { ["type"] = "string" },
+                ["installed"] = new JsonObject { ["type"] = "boolean" },
+                ["locked"] = new JsonObject { ["type"] = "boolean" },
+                ["allPlatforms"] = new JsonObject { ["type"] = "boolean" },
+            },
+            ["required"] = new JsonArray(),
+        };
+
     private static JsonObject WhySchema() =>
         new()
         {
@@ -1886,8 +1910,23 @@ public sealed class SeikoMcpServer
             {
                 ["name"] = new JsonObject { ["type"] = "string" },
                 ["root"] = new JsonObject { ["type"] = "string" },
+                ["rid"] = new JsonObject { ["type"] = "string" },
+                ["allPlatforms"] = new JsonObject { ["type"] = "boolean" },
             },
             ["required"] = new JsonArray(JsonValue.Create("name")),
+        };
+
+    private static JsonObject TreeSchema() =>
+        new()
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["root"] = new JsonObject { ["type"] = "string" },
+                ["rid"] = new JsonObject { ["type"] = "string" },
+                ["allPlatforms"] = new JsonObject { ["type"] = "boolean" },
+            },
+            ["required"] = new JsonArray(),
         };
 
     private static JsonObject OutdatedSchema() =>
@@ -1901,6 +1940,8 @@ public sealed class SeikoMcpServer
                 ["pre"] = new JsonObject { ["type"] = "boolean" },
                 ["store"] = new JsonObject { ["type"] = "string" },
                 ["offline"] = new JsonObject { ["type"] = "boolean" },
+                ["rid"] = new JsonObject { ["type"] = "string" },
+                ["allPlatforms"] = new JsonObject { ["type"] = "boolean" },
             },
             ["required"] = new JsonArray(),
         };
@@ -2000,9 +2041,22 @@ public sealed class SeikoMcpServer
                 ["root"] = new JsonObject { ["type"] = "string" },
                 ["store"] = new JsonObject { ["type"] = "string" },
                 ["clean"] = new JsonObject { ["type"] = "boolean" },
+                ["strict"] = new JsonObject { ["type"] = "boolean" },
             },
             new JsonArray(JsonValue.Create("root"))
         );
+
+    private static JsonObject CheckSchema() =>
+        new()
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["root"] = new JsonObject { ["type"] = "string" },
+                ["strict"] = new JsonObject { ["type"] = "boolean" },
+            },
+            ["required"] = new JsonArray(JsonValue.Create("root")),
+        };
 
     private static JsonObject IndexVerifySchema() =>
         new()

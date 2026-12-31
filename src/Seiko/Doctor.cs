@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using NuGet.Versioning;
+using Seiko.LockV3;
 
 namespace Seiko;
 
@@ -59,8 +60,8 @@ public sealed class Doctor
         var lockFile = TryReadLock(root, findings);
         var storePath = Path.GetFullPath(storeRoot ?? SeikoClient.DefaultStorePath());
         CheckLockMatchesConfig(config, lockFile, findings);
-        CheckStore(lockFile, storePath, mode, findings);
-        CheckDeployment(root, lockFile, findings);
+        CheckStore(lockFile, config, storePath, mode, findings);
+        CheckDeployment(root, lockFile, config, findings);
         CheckTransaction(root, findings);
         var cleanCount = mode switch
         {
@@ -85,12 +86,15 @@ public sealed class Doctor
         }
     }
 
-    private static SeikoLock? TryReadLock(string root, List<DoctorFinding> findings)
+    private static Seiko.LockV3.SeikoLock? TryReadLock(
+        string root,
+        List<DoctorFinding> findings
+    )
     {
         var path = Path.Combine(root, "seiko.lock.json");
         try
         {
-            var lockFile = LockFile.Read(path);
+            var lockFile = Seiko.LockV3.LockFile.Read(path);
             if (lockFile is null)
             {
                 findings.Add(
@@ -109,7 +113,7 @@ public sealed class Doctor
 
     private static void CheckLockMatchesConfig(
         SeikoConfig? config,
-        SeikoLock? lockFile,
+        Seiko.LockV3.SeikoLock? lockFile,
         List<DoctorFinding> findings
     )
     {
@@ -119,52 +123,82 @@ public sealed class Doctor
         }
 
         var targetRid = SeikoClient.TargetRid(config);
-        if (!RidIdentity.TargetEquivalent(lockFile.Target.Rid, targetRid))
+        var displayRid = PlatformViews.NormalizeRid(targetRid);
+        if (lockFile.Target is { } explicitTarget)
         {
+            if (
+                !explicitTarget.Rids.Any(candidate =>
+                    Seiko.LockV3.LockText.RidEquivalent(candidate, targetRid)
+                )
+            )
+            {
+                findings.Add(
+                    Warning(
+                        "lock-target",
+                        $"lock targets rid '{string.Join(", ", explicitTarget.Rids)}', but the config selects '{targetRid}'",
+                        null,
+                        "doctor.lock-target",
+                        string.Join(", ", explicitTarget.Rids),
+                        targetRid
+                    )
+                );
+            }
+        }
+        else if (!lockFile.Slice(Seiko.LockV3.ResolutionTarget.Concrete(targetRid)).Supported)
+        {
+            // Coverage says the operation platform has no solution. The lock
+            // is valid, so this is a warning rather than a broken lock.
             findings.Add(
-                Error(
-                    "lock-target",
-                    $"lock targets rid '{lockFile.Target.Rid}', but the config selects '{targetRid}'",
+                Warning(
+                    "lock-uncovered",
+                    $"lock has no solution for platform '{displayRid}'",
                     null,
-                    "doctor.lock-target",
-                    lockFile.Target.Rid,
-                    targetRid
+                    "doctor.lock-uncovered",
+                    displayRid
                 )
             );
         }
 
         var specs = config.Sei;
-        var names = new HashSet<string>(specs.Select(spec => spec.Name), StringComparer.Ordinal);
+        var names = new HashSet<string>(
+            specs.Select(spec => spec.Name),
+            StringComparer.Ordinal
+        );
+        var direct = new HashSet<string>(lockFile.Direct ?? [], StringComparer.Ordinal);
+        var slices = LockV3Replay.SolvedSlices(lockFile);
         foreach (var spec in specs)
         {
-            var locked = lockFile.Sei.FirstOrDefault(item =>
-                string.Equals(item.Name, spec.Name, StringComparison.Ordinal)
-            );
-            if (locked is null)
+            if (!direct.Contains(spec.Name))
             {
-                findings.Add(
-                    Error(
-                        "lock-missing-entry",
-                        $"{spec.Name} is declared but not in the lock",
-                        null,
-                        "doctor.lock-missing-entry",
-                        spec.Name
-                    )
+                var exists = lockFile.Sei.Any(item =>
+                    string.Equals(item.Name, spec.Name, StringComparison.Ordinal)
                 );
-                continue;
-            }
+                if (exists)
+                {
+                    findings.Add(
+                        Warning(
+                            "lock-direct",
+                            $"{spec.Name} is declared but locked as transitive",
+                            null,
+                            "doctor.lock-direct",
+                            spec.Name
+                        )
+                    );
+                }
+                else
+                {
+                    findings.Add(
+                        Warning(
+                            "lock-missing-entry",
+                            $"{spec.Name} is declared but not in the lock",
+                            null,
+                            "doctor.lock-missing-entry",
+                            spec.Name
+                        )
+                    );
+                }
 
-            if (!locked.Direct)
-            {
-                findings.Add(
-                    Error(
-                        "lock-direct",
-                        $"{spec.Name} is declared but locked as transitive",
-                        null,
-                        "doctor.lock-direct",
-                        spec.Name
-                    )
-                );
+                continue;
             }
 
             if (string.IsNullOrWhiteSpace(spec.Version) || spec.Version.Trim() == "*")
@@ -187,35 +221,46 @@ public sealed class Doctor
                 continue;
             }
 
-            if (
-                !NuGetVersion.TryParse(locked.Version, out var version) || !range.Satisfies(version)
-            )
+            foreach (var slice in slices)
             {
-                findings.Add(
-                    Error(
-                        "lock-version",
-                        $"{spec.Name} locks {locked.Version}, which does not satisfy {spec.Version}",
-                        null,
-                        "doctor.lock-version",
-                        spec.Name,
-                        locked.Version,
-                        spec.Version
-                    )
-                );
+                var locked = slice.Find(spec.Name);
+                if (locked is null)
+                {
+                    continue;
+                }
+
+                if (
+                    !NuGetVersion.TryParse(locked.Version, out var version)
+                    || !range.Satisfies(version)
+                )
+                {
+                    findings.Add(
+                        Warning(
+                            "lock-version",
+                            $"{spec.Name} locks {locked.Version}, which does not satisfy {spec.Version}",
+                            null,
+                            "doctor.lock-version",
+                            spec.Name,
+                            locked.Version,
+                            spec.Version
+                        )
+                    );
+                    break;
+                }
             }
         }
 
-        foreach (var locked in lockFile.Sei.Where(item => item.Direct))
+        foreach (var name in direct.OrderBy(name => name, StringComparer.Ordinal))
         {
-            if (!names.Contains(locked.Name))
+            if (!names.Contains(name))
             {
                 findings.Add(
                     Warning(
                         "lock-extra",
-                        $"{locked.Name} is direct in the lock but not declared",
+                        $"{name} is direct in the lock but not declared",
                         null,
                         "doctor.lock-extra",
-                        locked.Name
+                        name
                     )
                 );
             }
@@ -223,29 +268,42 @@ public sealed class Doctor
     }
 
     private static void CheckStore(
-        SeikoLock? lockFile,
+        Seiko.LockV3.SeikoLock? lockFile,
+        SeikoConfig? config,
         string storePath,
         ExecutionMode mode,
         List<DoctorFinding> findings
     )
     {
-        if (lockFile is null)
+        if (lockFile is null || config is null)
         {
             return;
         }
 
-        foreach (var sei in lockFile.Sei)
+        var rid = SeikoClient.TargetRid(config);
+        if (PlatformViews.IsOutsideTarget(lockFile, rid))
         {
-            var digest = sei.Artifact.Sha256?.ToLowerInvariant();
+            return;
+        }
+
+        var slice = lockFile.Slice(Seiko.LockV3.ResolutionTarget.Concrete(rid));
+        if (!slice.Supported)
+        {
+            return;
+        }
+
+        foreach (var package in slice.Packages)
+        {
+            var digest = package.Artifact.Sha256?.ToLowerInvariant();
             if (!Hashing.IsSha256(digest))
             {
                 findings.Add(
                     Error(
                         "store-digest",
-                        $"{sei.Name} has an invalid artifact digest",
+                        $"{package.Name} has an invalid artifact digest",
                         null,
                         "doctor.store-digest",
-                        sei.Name
+                        package.Name
                     )
                 );
                 continue;
@@ -264,11 +322,11 @@ public sealed class Doctor
                 findings.Add(
                     Warning(
                         "store-busy",
-                        $"{sei.Name} {sei.Version} is being updated by another process; run doctor again",
+                        $"{package.Name} {package.Version} is being updated by another process; run doctor again",
                         Path.Combine(storePath, digest!),
                         "doctor.store-busy",
-                        sei.Name,
-                        sei.Version
+                        package.Name,
+                        package.Version
                     )
                 );
                 continue;
@@ -281,11 +339,11 @@ public sealed class Doctor
                 findings.Add(
                     Error(
                         "store-missing",
-                        $"{sei.Name} {sei.Version} is not in the store",
+                        $"{package.Name} {package.Version} is not in the store",
                         directory,
                         "doctor.store-missing",
-                        sei.Name,
-                        sei.Version
+                        package.Name,
+                        package.Version
                     )
                 );
                 continue;
@@ -299,20 +357,20 @@ public sealed class Doctor
                 );
                 if (
                     manifest is null
-                    || !string.Equals(manifest.Name, sei.Name, StringComparison.Ordinal)
+                    || !string.Equals(manifest.Name, package.Name, StringComparison.Ordinal)
                     || !NuGetVersion.TryParse(manifest.Version, out var manifestVersion)
-                    || !NuGetVersion.TryParse(sei.Version, out var lockedVersion)
+                    || !NuGetVersion.TryParse(package.Version, out var lockedVersion)
                     || !manifestVersion.Equals(lockedVersion)
                 )
                 {
                     findings.Add(
                         Error(
                             "store-manifest",
-                            $"{sei.Name} {sei.Version} manifest does not match the lock",
+                            $"{package.Name} {package.Version} manifest does not match the lock",
                             directory,
                             "doctor.store-manifest",
-                            sei.Name,
-                            sei.Version
+                            package.Name,
+                            package.Version
                         )
                     );
                 }
@@ -326,21 +384,22 @@ public sealed class Doctor
 
     private static void CheckDeployment(
         string root,
-        SeikoLock? lockFile,
+        Seiko.LockV3.SeikoLock? lockFile,
+        SeikoConfig? config,
         List<DoctorFinding> findings
     )
     {
         var statePath = Path.Combine(root, ".seiko", "state.json");
         if (!File.Exists(statePath))
         {
-            if (lockFile is not null && lockFile.Sei.Count > 0)
+            if (lockFile is not null)
             {
                 findings.Add(
-                    Warning(
-                        "deploy-missing-state",
-                        "deployment state is missing; run `sk sync`",
+                    Info(
+                        "deploy-never",
+                        "lock has been generated but never deployed; run `sk sync`",
                         statePath,
-                        "doctor.deploy-missing-state"
+                        "doctor.deploy-never"
                     )
                 );
             }
@@ -404,9 +463,10 @@ public sealed class Doctor
             return;
         }
 
+        var actualRid = DeploymentState.TryNormalizeRid(state.Rid);
         if (
             state.SchemaVersion == LocalState.CurrentSchemaVersion
-            && DeploymentState.TryNormalizeRid(state.Rid) is null
+            && actualRid is null
         )
         {
             findings.Add(
@@ -471,6 +531,264 @@ public sealed class Doctor
                 findings.Add(Error("io", ex.Message, path));
             }
         }
+
+        var snapshotLock = CheckGeneration(root, state, actualRid, findings);
+
+        if (config is not null && actualRid is not null)
+        {
+            var configuredRid = SeikoClient.TargetRid(config);
+            if (!RidIdentity.TargetEquivalent(actualRid, configuredRid))
+            {
+                findings.Add(
+                    Warning(
+                        "deploy-rid",
+                        $"deployment was made for rid '{actualRid}', but the configured rid is '{configuredRid}'",
+                        statePath,
+                        "doctor.deploy-rid",
+                        actualRid,
+                        configuredRid
+                    )
+                );
+            }
+        }
+
+        if (lockFile is not null && snapshotLock is not null && state.Generation > 0)
+        {
+            try
+            {
+                if (
+                    !string.Equals(
+                        Seiko.LockV3.LockFile.Serialize(lockFile),
+                        Seiko.LockV3.LockFile.Serialize(snapshotLock),
+                        StringComparison.Ordinal
+                    )
+                )
+                {
+                    findings.Add(
+                        Info(
+                            "deploy-pending",
+                            $"lock has changed since generation {state.Generation} was deployed; run `sk sync`",
+                            Path.Combine(root, "seiko.lock.json"),
+                            "doctor.deploy-pending",
+                            state.Generation
+                        )
+                    );
+                }
+            }
+            catch (SeikoException) { }
+        }
+    }
+
+    private static Seiko.LockV3.SeikoLock? CheckGeneration(
+        string root,
+        LocalState state,
+        string? actualRid,
+        List<DoctorFinding> findings
+    )
+    {
+        if (state.Generation <= 0)
+        {
+            findings.Add(
+                Error(
+                    "deploy-generation",
+                    "deployment state has no generation",
+                    Path.Combine(root, ".seiko", "state.json")
+                )
+            );
+            return null;
+        }
+
+        var directory = Path.Combine(
+            root,
+            ".seiko",
+            "generations",
+            state.Generation.ToString()
+        );
+        var lockPath = Path.Combine(directory, "lock.json");
+        if (!File.Exists(lockPath))
+        {
+            findings.Add(
+                Error(
+                    "deploy-generation",
+                    $"generation {state.Generation} lock is missing",
+                    lockPath,
+                    "doctor.deploy-generation-missing",
+                    state.Generation
+                )
+            );
+            return null;
+        }
+
+        Seiko.LockV3.SeikoLock? snapshot;
+        try
+        {
+            snapshot = Seiko.LockV3.LockFile.Read(lockPath);
+        }
+        catch (Exception ex)
+        {
+            findings.Add(
+                Error(
+                    "deploy-generation",
+                    $"generation {state.Generation} lock is invalid: {ex.Message}",
+                    lockPath,
+                    "doctor.deploy-generation-invalid",
+                    state.Generation,
+                    ex.Message
+                )
+            );
+            return null;
+        }
+
+        if (snapshot is null)
+        {
+            findings.Add(
+                Error(
+                    "deploy-generation",
+                    $"generation {state.Generation} lock is missing",
+                    lockPath,
+                    "doctor.deploy-generation-missing",
+                    state.Generation
+                )
+            );
+            return null;
+        }
+
+        var generationStatePath = Path.Combine(directory, "state.json");
+        if (!File.Exists(generationStatePath))
+        {
+            findings.Add(
+                Error(
+                    "deploy-generation",
+                    $"generation {state.Generation} state is missing",
+                    generationStatePath,
+                    "doctor.deploy-generation-state-missing",
+                    state.Generation
+                )
+            );
+        }
+        else
+        {
+            try
+            {
+                var generationState = JsonSerializer.Deserialize(
+                    File.ReadAllBytes(generationStatePath),
+                    SeikoJsonContext.Default.LocalState
+                );
+                var generationRid =
+                    generationState is null
+                        ? null
+                        : DeploymentState.TryNormalizeRid(generationState.Rid);
+                if (
+                    generationState is null
+                    || !DeploymentState.IsReadableSchema(generationState.SchemaVersion)
+                    || generationState.Files is null
+                    || (
+                        generationState.SchemaVersion == LocalState.CurrentSchemaVersion
+                        && generationRid is null
+                    )
+                    || (
+                        actualRid is not null
+                        && generationRid is not null
+                        && !RidIdentity.TargetEquivalent(actualRid, generationRid)
+                    )
+                )
+                {
+                    findings.Add(
+                        Error(
+                            "deploy-generation",
+                            $"generation {state.Generation} state is invalid",
+                            generationStatePath,
+                            "doctor.deploy-generation-state-invalid",
+                            state.Generation
+                        )
+                    );
+                }
+            }
+            catch (Exception ex)
+            {
+                findings.Add(
+                    Error(
+                        "deploy-generation",
+                        $"generation {state.Generation} state is invalid: {ex.Message}",
+                        generationStatePath,
+                        "doctor.deploy-generation-state-invalid",
+                        state.Generation
+                    )
+                );
+            }
+        }
+
+        var configPath = Path.Combine(directory, "seiko.conf");
+        if (!File.Exists(configPath))
+        {
+            findings.Add(
+                Error(
+                    "deploy-generation",
+                    $"generation {state.Generation} config is missing",
+                    configPath,
+                    "doctor.deploy-generation-config-missing",
+                    state.Generation
+                )
+            );
+        }
+        else
+        {
+            try
+            {
+                ConfigLoader.LoadPath(configPath, requireSources: false);
+            }
+            catch (Exception ex)
+            {
+                findings.Add(
+                    Error(
+                        "deploy-generation",
+                        $"generation {state.Generation} config is invalid: {ex.Message}",
+                        configPath,
+                        "doctor.deploy-generation-config-invalid",
+                        state.Generation,
+                        ex.Message
+                    )
+                );
+            }
+        }
+
+        if (actualRid is not null)
+        {
+            try
+            {
+                var slice = snapshot.Slice(Seiko.LockV3.ResolutionTarget.Concrete(actualRid));
+                if (!slice.Supported)
+                {
+                    findings.Add(
+                        Error(
+                            "deploy-generation",
+                            $"generation {state.Generation} lock has no slice for rid '{actualRid}' (no solution)",
+                            lockPath,
+                            "doctor.deploy-generation-slice",
+                            state.Generation,
+                            actualRid,
+                            "no solution"
+                        )
+                    );
+                }
+            }
+            catch (SeikoException ex)
+            {
+                findings.Add(
+                    Error(
+                        "deploy-generation",
+                        $"generation {state.Generation} lock has no slice for rid '{actualRid}' ({ex.Message})",
+                        lockPath,
+                        "doctor.deploy-generation-slice",
+                        state.Generation,
+                        actualRid,
+                        ex.Message
+                    )
+                );
+            }
+        }
+
+        return snapshot;
     }
 
     private static void CheckTransaction(string root, List<DoctorFinding> findings)
@@ -725,6 +1043,19 @@ public sealed class Doctor
             MessageArgs = messageArgs.Length == 0 ? null : messageArgs,
         };
 
+    private static DoctorFinding Info(
+        string code,
+        string message,
+        string? path,
+        string? messageKey = null,
+        params object[] messageArgs
+    ) =>
+        new("info", code, message, path, HintFor(code), HintKeyFor(code))
+        {
+            MessageKey = messageKey,
+            MessageArgs = messageArgs.Length == 0 ? null : messageArgs,
+        };
+
     // A fixed map keeps hints short and consistent across the finding sites.
     // The key lets the CLI show the hint in the UI language while the JSON
     // keeps the English text.
@@ -733,8 +1064,11 @@ public sealed class Doctor
         {
             "config" => "hint.config",
             "lock" or "lock-missing" => "hint.lock",
-            "lock-missing-entry" or "lock-direct" => "hint.lock-mismatch",
-            "lock-target" => "hint.lock-target",
+            "lock-missing-entry" or "lock-direct" or "lock-version" or "lock-extra" =>
+                "hint.lock-mismatch",
+            "lock-target" or "lock-uncovered" => "hint.lock-target",
+            "deploy-rid" or "deploy-pending" or "deploy-never" => "hint.deploy-pending",
+            "deploy-generation" => "hint.deploy",
             "store-missing" or "store-digest" or "store-manifest" => "hint.store",
             "deploy-missing-state" or "deploy-missing-file" or "deploy-hash" => "hint.deploy",
             "deploy-transaction" => "hint.transaction",
@@ -747,9 +1081,14 @@ public sealed class Doctor
         {
             "config" => "fix seiko.conf, then run `sk sync`",
             "lock" or "lock-missing" => "run `sk sync` to rebuild the lock",
-            "lock-missing-entry" or "lock-direct" =>
+            "lock-missing-entry" or "lock-direct" or "lock-version" or "lock-extra" =>
                 "run `sk sync` so the lock matches the declaration",
-            "lock-target" => "run `sk sync` to rebuild the lock for the configured rid",
+            "lock-target" or "lock-uncovered" =>
+                "run `sk sync` to rebuild the lock for the configured rid",
+            "deploy-rid" or "deploy-pending" or "deploy-never" =>
+                "run `sk sync` to deploy the lock for the configured rid",
+            "deploy-generation" =>
+                "run `sk sync` to rebuild the current generation",
             "store-missing" or "store-digest" or "store-manifest" =>
                 "run `sk cache verify`, then `sk sync` to refetch",
             "deploy-missing-state" or "deploy-missing-file" or "deploy-hash" =>

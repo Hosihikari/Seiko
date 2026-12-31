@@ -301,7 +301,11 @@ public sealed class ReadOnlySideEffectTests
 
         Assert.False(result["isError"]!.GetValue<bool>(), TestMcp.ToolText(result));
         var data = JsonNode.Parse(TestMcp.ToolText(result))!.AsObject();
-        Assert.Contains(data["changes"]!.AsArray(), change =>
+        Assert.Contains(data["lockChanges"]!.AsArray(), change =>
+            change!["action"]!.GetValue<string>() == "add"
+            && change["name"]!.GetValue<string>() == "hello"
+        );
+        Assert.Contains(data["deploymentChanges"]!.AsArray(), change =>
             change!["action"]!.GetValue<string>() == "add"
             && change["name"]!.GetValue<string>() == "hello"
         );

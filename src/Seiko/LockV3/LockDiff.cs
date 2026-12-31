@@ -391,7 +391,7 @@ internal static class LockDiff
             + (details.Count > 0 ? string.Join(", ", details) : "result changed");
     }
 
-    private static string ScopeSummary(V3.SeikoLock lockFile)
+    internal static string ScopeSummary(V3.SeikoLock lockFile)
     {
         if (lockFile.Target is { } target)
         {

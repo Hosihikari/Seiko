@@ -6142,7 +6142,10 @@ public sealed class OriginTests
         ]);
 
         Assert.Equal(0, exitCode);
-        var change = System.Text.Json.Nodes.JsonNode.Parse(stdout)!["data"]!["changes"]![0]!;
+        var change = Assert.Single(
+            System.Text.Json.Nodes.JsonNode.Parse(stdout)!["data"]!["lockChanges"]!.AsArray(),
+            item => item!["name"]?.GetValue<string>() == "hello"
+        )!;
         Assert.Equal("add", change["action"]!.GetValue<string>());
         Assert.Equal("origin", change["source"]!.GetValue<string>());
         Assert.False(change["indexVerified"]!.GetValue<bool>());

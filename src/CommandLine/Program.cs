@@ -404,12 +404,39 @@ update.SetAction(parseResult =>
     )
 );
 
-var list = new Command("list", Loc.Get("cmd.list"));
+var list = new Command(
+    "list",
+    Describe(
+        "cmd.list",
+        "https://hoshi.srcz.one/seiko/commands/",
+        "sk list",
+        "sk list --installed",
+        "sk list --all-platforms --json"
+    )
+);
 var listRoot = RootOption();
+var listInstalled = new Option<bool>("--installed")
+{
+    Description = Loc.Get("opt.list-installed"),
+};
+var listLocked = new Option<bool>("--locked") { Description = Loc.Get("opt.list-locked") };
+var listAllPlatforms = new Option<bool>("--all-platforms")
+{
+    Description = Loc.Get("opt.all-platforms"),
+};
 list.Add(listRoot);
+list.Add(listInstalled);
+list.Add(listLocked);
+list.Add(listAllPlatforms);
 list.SetAction(parseResult =>
     Run("list", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
-        List(parseResult.GetValue(listRoot), IsJson(parseResult))
+        List(
+            parseResult.GetValue(listRoot),
+            parseResult.GetValue(listInstalled),
+            parseResult.GetValue(listLocked),
+            parseResult.GetValue(listAllPlatforms),
+            IsJson(parseResult)
+        )
     )
 );
 
@@ -558,9 +585,11 @@ var doctor = new Command(
 var doctorRoot = RootOption();
 var doctorStore = StoreOption();
 var doctorClean = new Option<bool>("--clean") { Description = Loc.Get("opt.clean") };
+var doctorStrict = new Option<bool>("--strict") { Description = Loc.Get("opt.strict") };
 doctor.Add(doctorRoot);
 doctor.Add(doctorStore);
 doctor.Add(doctorClean);
+doctor.Add(doctorStrict);
 doctor.SetAction(parseResult =>
     Run("doctor", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
         RunDoctor(
@@ -568,6 +597,7 @@ doctor.SetAction(parseResult =>
             parseResult.GetValue(doctorRoot),
             parseResult.GetValue(doctorStore),
             parseResult.GetValue(doctorClean),
+            parseResult.GetValue(doctorStrict),
             IsJson(parseResult)
         )
     )
@@ -577,8 +607,10 @@ doctor.SetAction(parseResult =>
 var check = new Command("check", Loc.Get("cmd.check"));
 var checkRoot = RootOption();
 var checkStore = StoreOption();
+var checkStrict = new Option<bool>("--strict") { Description = Loc.Get("opt.strict") };
 check.Add(checkRoot);
 check.Add(checkStore);
+check.Add(checkStrict);
 check.SetAction(parseResult =>
     Run("check", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
         RunDoctor(
@@ -586,6 +618,7 @@ check.SetAction(parseResult =>
             parseResult.GetValue(checkRoot),
             parseResult.GetValue(checkStore),
             clean: false,
+            parseResult.GetValue(checkStrict),
             IsJson(parseResult)
         )
     )
@@ -593,12 +626,55 @@ check.SetAction(parseResult =>
 
 var why = new Command("why", Loc.Get("cmd.why"));
 var whyRoot = RootOption();
+var whyRid = new Option<string?>("--rid") { Description = Loc.Get("opt.query-rid") };
+var whyAllPlatforms = new Option<bool>("--all-platforms")
+{
+    Description = Loc.Get("opt.all-platforms"),
+};
 var whyName = new Argument<string>("name") { Description = Loc.Get("opt.sei-name") };
 why.Add(whyName);
 why.Add(whyRoot);
+why.Add(whyRid);
+why.Add(whyAllPlatforms);
 why.SetAction(parseResult =>
     Run("why", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
-        Why(parseResult.GetValue(whyRoot), parseResult.GetValue(whyName)!, IsJson(parseResult))
+        Why(
+            parseResult.GetValue(whyRoot),
+            parseResult.GetValue(whyName)!,
+            parseResult.GetValue(whyRid),
+            parseResult.GetValue(whyAllPlatforms),
+            IsJson(parseResult)
+        )
+    )
+);
+
+var tree = new Command(
+    "tree",
+    Describe(
+        "cmd.tree",
+        "https://hoshi.srcz.one/seiko/commands/",
+        "sk tree",
+        "sk tree --rid linux-x64",
+        "sk tree --all-platforms"
+    )
+);
+var treeRoot = RootOption();
+var treeRid = new Option<string?>("--rid") { Description = Loc.Get("opt.query-rid") };
+var treeAllPlatforms = new Option<bool>("--all-platforms")
+{
+    Description = Loc.Get("opt.all-platforms"),
+};
+tree.Add(treeRoot);
+tree.Add(treeRid);
+tree.Add(treeAllPlatforms);
+tree.SetAction(parseResult =>
+    Run("tree", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
+        Tree(
+            parseResult.GetValue(treeRoot),
+            parseResult.GetValue(treeRid),
+            parseResult.GetValue(treeAllPlatforms),
+            IsJson(parseResult)
+        )
     )
 );
 
@@ -606,13 +682,22 @@ var outdated = new Command("outdated", Loc.Get("cmd.outdated"));
 var outdatedRoot = RootOption();
 var outdatedProxy = ProxyOption();
 var outdatedPre = new Option<bool>("--pre") { Description = Loc.Get("opt.pre") };
+var outdatedRid = new Option<string?>("--rid") { Description = Loc.Get("opt.query-rid") };
+var outdatedAllPlatforms = new Option<bool>("--all-platforms")
+{
+    Description = Loc.Get("opt.all-platforms"),
+};
 outdated.Add(outdatedRoot);
 outdated.Add(outdatedProxy);
 outdated.Add(outdatedPre);
+outdated.Add(outdatedRid);
+outdated.Add(outdatedAllPlatforms);
 outdated.SetAction(parseResult =>
     Run("outdated", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
         Outdated(
             parseResult.GetValue(outdatedRoot),
+            parseResult.GetValue(outdatedRid),
+            parseResult.GetValue(outdatedAllPlatforms),
             parseResult.GetValue(outdatedProxy),
             parseResult.GetValue(outdatedPre),
             IsOffline(parseResult),
@@ -638,10 +723,17 @@ var auditSecurity = new Option<bool>("--security-only")
     Description = Loc.Get("opt.security-only"),
 };
 var auditFailOn = new Option<string?>("--fail-on") { Description = Loc.Get("opt.fail-on") };
+var auditRid = new Option<string?>("--rid") { Description = Loc.Get("opt.query-rid") };
+var auditInstalled = new Option<bool>("--installed")
+{
+    Description = Loc.Get("opt.audit-installed"),
+};
 audit.Add(auditRoot);
 audit.Add(auditProxy);
 audit.Add(auditSecurity);
 audit.Add(auditFailOn);
+audit.Add(auditRid);
+audit.Add(auditInstalled);
 audit.SetAction(parseResult =>
     Run("audit", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
         Audit(
@@ -649,6 +741,8 @@ audit.SetAction(parseResult =>
             parseResult.GetValue(auditProxy),
             parseResult.GetValue(auditSecurity),
             parseResult.GetValue(auditFailOn),
+            parseResult.GetValue(auditRid),
+            parseResult.GetValue(auditInstalled),
             IsOffline(parseResult),
             IsJson(parseResult)
         )
@@ -887,6 +981,7 @@ rootCommand.Add(add);
 rootCommand.Add(remove);
 rootCommand.Add(update);
 rootCommand.Add(why);
+rootCommand.Add(tree);
 rootCommand.Add(outdated);
 rootCommand.Add(audit);
 rootCommand.Add(list);
@@ -1153,6 +1248,7 @@ static int Sync(
                     result.SeiInstalled,
                     result.FilesDeployed,
                     mode.ToString(),
+                    SyncPlatform(result),
                     result.Warnings.ToList(),
                     diagnostics ? result.Diagnostics.ToList() : null,
                     result.ExternalItems,
@@ -1211,6 +1307,9 @@ static int LockCommand(
                     result.Written,
                     result.Changed,
                     result.Changes.ToList(),
+                    result.LockChanges.ToList(),
+                    [],
+                    result.Platform,
                     result.Warnings.ToList(),
                     result.OfflineCacheBased
                 )
@@ -1230,6 +1329,22 @@ static int LockCommand(
         return 0;
     }
 
+    if (dryRun)
+    {
+        Console.WriteLine(Loc.Get("preview.lock-changes"));
+        foreach (var change in result.LockChanges)
+        {
+            Console.WriteLine("  " + FormatPreviewChange(change, includePlatform: true));
+        }
+
+        if (result.LockChanges.Count == 0)
+        {
+            Console.WriteLine(Loc.Get("lock-unchanged"));
+        }
+
+        return 0;
+    }
+
     if (result.Changes.Count == 0)
     {
         Console.WriteLine(Loc.Get("lock-unchanged"));
@@ -1241,11 +1356,7 @@ static int LockCommand(
         Console.WriteLine(change);
     }
 
-    if (!dryRun)
-    {
-        Console.WriteLine(Loc.Get("lock-done"));
-    }
-
+    Console.WriteLine(Loc.Get("lock-done"));
     return 0;
 }
 
@@ -1259,7 +1370,9 @@ static int PrintPreview(string command, PreviewResult preview, bool json, bool d
                 1,
                 command,
                 new PreviewData(
-                    preview.Changes.ToList(),
+                    preview.Platform,
+                    preview.LockChanges.ToList(),
+                    preview.DeploymentChanges.ToList(),
                     preview.Blocked.ToList(),
                     preview.Warnings.ToList(),
                     false,
@@ -1274,21 +1387,18 @@ static int PrintPreview(string command, PreviewResult preview, bool json, bool d
         return 0;
     }
 
-    foreach (var change in preview.Changes)
+    Console.WriteLine(Loc.Get("preview.lock-changes"));
+    foreach (var change in preview.LockChanges)
     {
-        var from = change.From is null ? "" : $" {change.From} ->";
-        var to = change.To is null ? "" : $" {change.To}";
-        var detail = change.Source is null
-            ? ""
-            : $"source={change.Source} artifact={change.Artifact}";
-        // A local file is not checked against an index entry; say so without
-        // needing --diagnostics (ADR-0044).
-        if (string.Equals(change.Source, "origin", StringComparison.Ordinal))
-        {
-            detail += Loc.Get("not-index-verified");
-        }
+        Console.WriteLine("  " + FormatPreviewChange(change, includePlatform: true));
+    }
 
-        Console.WriteLine($"{change.Action}\t{change.Name}{from}{to}\t{detail}".TrimEnd());
+    Console.WriteLine(
+        Loc.Get("preview.deployment-changes", preview.DeploymentPlatform ?? "")
+    );
+    foreach (var change in preview.DeploymentChanges)
+    {
+        Console.WriteLine("  " + FormatPreviewChange(change, includePlatform: false));
     }
 
     // A preserve path is not a change: the file may not be touched at all.
@@ -1320,7 +1430,7 @@ static int PrintPreview(string command, PreviewResult preview, bool json, bool d
     if (preview.ExternalItems > 0)
     {
         Console.WriteLine(
-            $"external	{preview.ExternalItems} item(s), ~{preview.ExternalBytes} byte(s) from "
+            $"external\t{preview.ExternalItems} item(s), ~{preview.ExternalBytes} byte(s) from "
                 + string.Join(", ", preview.ExternalHosts)
         );
     }
@@ -1332,6 +1442,31 @@ static int PrintPreview(string command, PreviewResult preview, bool json, bool d
 
     Console.WriteLine(Loc.Get("preview-done"));
     return 0;
+}
+
+static string FormatPreviewChange(PreviewChange change, bool includePlatform)
+{
+    var description = change.Action switch
+    {
+        "add" => $"{change.Name} {change.To} added",
+        "remove" => $"{change.Name} {change.From} removed",
+        "update" => change.From == change.To
+            ? $"{change.Name} {change.To}"
+                + (change.Message is null ? " updated" : $" ({change.Message})")
+            : $"{change.Name} {change.From} → {change.To}"
+                + (change.Message is null ? "" : $" ({change.Message})"),
+        "coverage" => $"{change.From ?? "none"} → {change.To}"
+            + (change.Message is null ? "" : $" ({change.Message})"),
+        "representation" => change.Message ?? "lock representation changed",
+        _ => $"{change.Action} {change.Name}",
+    };
+    if (!includePlatform)
+    {
+        return description;
+    }
+
+    var platform = change.Platform ?? "coverage";
+    return $"{platform,-12} {description}";
 }
 
 static int Add(
@@ -1455,27 +1590,73 @@ static int Update(
         )
     );
 
-static int Why(string? rootOption, string name, bool json)
+static int Why(string? rootOption, string name, string? rid, bool allPlatforms, bool json)
 {
-    var root = ResolveRoot(rootOption);
-    var chains = new SeikoClient().WhyDetailed(root, name);
-    if (json)
+    if (rid is not null && allPlatforms)
     {
-        WriteJson(
-            CliJsonContext.Default.WhyEnvelope,
-            new WhyEnvelope(
-                1,
-                "why",
-                new WhyData(name, chains.Select(chain => chain.ToList()).ToList())
+        throw new SeikoException("--rid and --all-platforms are mutually exclusive", "usage");
+    }
+
+    var root = ResolveRoot(rootOption);
+    var client = new SeikoClient();
+    if (allPlatforms)
+    {
+        var result = client.WhyAllPlatforms(root, name);
+        if (json)
+        {
+            WriteJson(
+                CliJsonContext.Default.WhyAllEnvelope,
+                new WhyAllEnvelope(1, "why", result)
+            );
+            return 0;
+        }
+
+        var entries = result
+            .Targets.Select(target => (Label: target.Rid, target.Chains))
+            .ToList();
+        if (entries.Count == 0 || result.Other.Chains.Count > 0)
+        {
+            entries.Add((PlatformViews.OtherLabel, result.Other.Chains));
+        }
+
+        foreach (
+            var group in entries.GroupBy(
+                entry => GraphKeys.Why(entry.Chains),
+                StringComparer.Ordinal
             )
-        );
+        )
+        {
+            Console.WriteLine($"[{string.Join(", ", group.Select(entry => entry.Label))}]");
+            PrintWhyChains(name, group.First().Chains);
+        }
+
         return 0;
     }
 
+    var single = client.WhyForPlatform(root, name, rid);
+    if (json)
+    {
+        WriteJson(CliJsonContext.Default.WhyEnvelope, new WhyEnvelope(1, "why", single));
+        return 0;
+    }
+
+    PrintListDiagnostics(single.Diagnostics);
+    PrintWhyChains(name, single.Chains);
+    return 0;
+}
+
+static void PrintWhyChains(string name, List<List<WhyLink>> chains)
+{
     if (chains.Count == 1 && chains[0].Count == 1)
     {
         Console.WriteLine($"{name} is a direct dependency");
-        return 0;
+        return;
+    }
+
+    if (chains.Count == 0)
+    {
+        Console.WriteLine(Loc.Get("why.no-path"));
+        return;
     }
 
     foreach (var chain in chains)
@@ -1489,12 +1670,91 @@ static int Why(string? rootOption, string name, bool json)
             )
         );
     }
+}
 
+static int Tree(string? rootOption, string? rid, bool allPlatforms, bool json)
+{
+    if (rid is not null && allPlatforms)
+    {
+        throw new SeikoException("--rid and --all-platforms are mutually exclusive", "usage");
+    }
+
+    var root = ResolveRoot(rootOption);
+    var client = new SeikoClient();
+    if (allPlatforms)
+    {
+        var result = client.TreeAllPlatforms(root);
+        if (json)
+        {
+            WriteJson(
+                CliJsonContext.Default.TreeAllEnvelope,
+                new TreeAllEnvelope(1, "tree", result)
+            );
+            return 0;
+        }
+
+        var entries = result
+            .Targets.Select(target => (Label: target.Rid, target.Packages))
+            .ToList();
+        if (entries.Count == 0 || result.Other.Packages.Count > 0)
+        {
+            entries.Add((PlatformViews.OtherLabel, result.Other.Packages));
+        }
+
+        foreach (
+            var group in entries.GroupBy(
+                entry => GraphKeys.Tree(entry.Packages),
+                StringComparer.Ordinal
+            )
+        )
+        {
+            Console.WriteLine($"[{string.Join(", ", group.Select(entry => entry.Label))}]");
+            PrintTreeForest(group.First().Packages);
+        }
+
+        return 0;
+    }
+
+    var single = client.TreeQuery(root, rid);
+    if (json)
+    {
+        WriteJson(CliJsonContext.Default.TreeEnvelope, new TreeEnvelope(1, "tree", single));
+        return 0;
+    }
+
+    PrintListDiagnostics(single.Diagnostics);
+    PrintTreeForest(single.Packages);
     return 0;
+}
+
+static void PrintTreeForest(List<TreeNode> nodes)
+{
+    if (nodes.Count == 0)
+    {
+        Console.WriteLine(Loc.Get("tree.empty"));
+        return;
+    }
+
+    foreach (var node in nodes)
+    {
+        PrintTreeNode(node, 0);
+    }
+}
+
+static void PrintTreeNode(TreeNode node, int depth)
+{
+    var kind = node.Kind == "direct" ? "" : $" ({node.Kind})";
+    Console.WriteLine($"{new string(' ', depth * 2)}{node.Name} {node.Version}{kind}");
+    foreach (var child in node.Children)
+    {
+        PrintTreeNode(child, depth + 1);
+    }
 }
 
 static int Outdated(
     string? rootOption,
+    string? rid,
+    bool allPlatforms,
     string? proxy,
     bool pre,
     bool offline,
@@ -1502,28 +1762,70 @@ static int Outdated(
     bool json
 )
 {
+    if (rid is not null && allPlatforms)
+    {
+        throw new SeikoException("--rid and --all-platforms are mutually exclusive", "usage");
+    }
+
     var root = ResolveRoot(rootOption);
-    var items = new SeikoClient().Outdated(root, proxy, pre, offline);
+    var client = new SeikoClient();
+    if (allPlatforms)
+    {
+        var result = client.OutdatedAllPlatforms(root, proxy, pre, offline);
+        if (json)
+        {
+            WriteJson(
+                CliJsonContext.Default.OutdatedAllEnvelope,
+                new OutdatedAllEnvelope(1, "outdated", result)
+            );
+            return 0;
+        }
+
+        var entries = result
+            .Targets.Select(target => (Label: target.Rid, target.Packages))
+            .ToList();
+        if (entries.Count == 0 || result.Other.Packages.Count > 0)
+        {
+            entries.Add((PlatformViews.OtherLabel, result.Other.Packages));
+        }
+
+        foreach (var entry in entries)
+        {
+            Console.WriteLine($"[{entry.Label}]");
+            PrintOutdatedRows(entry.Packages);
+        }
+
+        return 0;
+    }
+
+    var single = client.OutdatedForPlatform(root, rid, proxy, pre, offline);
     if (json)
     {
         WriteJson(
             CliJsonContext.Default.OutdatedEnvelope,
-            new OutdatedEnvelope(1, "outdated", items.ToList())
+            new OutdatedEnvelope(1, "outdated", single)
         );
         return 0;
     }
 
+    PrintListDiagnostics(single.Diagnostics);
+    PrintOutdatedRows(single.Packages);
+    return 0;
+}
+
+static void PrintOutdatedRows(List<OutdatedSei> items)
+{
     if (items.Count == 0)
     {
         Console.WriteLine("everything is up to date");
-        return 0;
+        return;
     }
 
-    Console.WriteLine("NAME	CURRENT	LATEST-IN-RANGE	LATEST	LATEST-INSTALLABLE");
+    Console.WriteLine("NAME\tCURRENT\tLATEST-IN-RANGE\tLATEST\tLATEST-INSTALLABLE");
     foreach (var item in items)
     {
         Console.WriteLine(
-            $"{item.Name}	{item.Current}	{item.LatestInRange ?? "-"}	{item.Latest}	{item.LatestInstallable ?? "-"}"
+            $"{item.Name}\t{item.Current}\t{item.LatestInRange ?? "-"}\t{item.Latest}\t{item.LatestInstallable ?? "-"}"
         );
         foreach (var blocker in item.Blockers)
         {
@@ -1539,8 +1841,6 @@ static int Outdated(
             );
         }
     }
-
-    return 0;
 }
 
 static int SourceListCommand(string? rootOption, bool json)
@@ -1733,6 +2033,7 @@ static int RunMutation(
                     result.SeiInstalled,
                     result.FilesDeployed,
                     SyncMode.Normal.ToString(),
+                    SyncPlatform(result),
                     result.Warnings.ToList(),
                     diagnostics ? result.Diagnostics.ToList() : null,
                     result.ExternalItems,
@@ -1749,6 +2050,9 @@ static int RunMutation(
 
     return 0;
 }
+
+static PlatformContext SyncPlatform(SyncResult result) =>
+    result.Platform ?? new PlatformContext(PlatformViews.Mode(result.LockV3));
 
 static List<SyncSeiData> SyncPackages(SeikoLock lockFile) =>
     lockFile
@@ -1794,47 +2098,171 @@ static void PrintSyncResult(SyncResult result, bool diagnostics)
     }
 }
 
-static int List(string? rootOption, bool json)
+static int List(
+    string? rootOption,
+    bool installed,
+    bool locked,
+    bool allPlatforms,
+    bool json
+)
 {
     var root = ResolveRoot(rootOption);
-    var lockFile = new SeikoClient().ReadLock(root);
-    var items = new List<ListItem>();
-    if (lockFile is not null)
+    var client = new SeikoClient();
+    if (allPlatforms)
     {
-        foreach (var sei in lockFile.Sei)
+        var result = client.ListAllPlatforms(root, installed, locked);
+        if (json)
         {
-            var selectors = sei.Artifact.Rid is null
-                ? null
-                : new Dictionary<string, string>(StringComparer.Ordinal)
-                {
-                    ["rid"] = sei.Artifact.Rid,
-                };
-            items.Add(new ListItem(sei.Name, sei.Version, sei.Source, sei.Direct, selectors));
+            WriteJson(
+                CliJsonContext.Default.ListAllEnvelope,
+                new ListAllEnvelope(1, "list", result)
+            );
+            return 0;
         }
+
+        PrintListDiagnostics(result.Diagnostics);
+        if (result.Targets.Count == 0 && result.Other.Packages.Count == 0)
+        {
+            if (result.Diagnostics.Count == 0)
+            {
+                Console.WriteLine(Loc.Get("list.not-deployed"));
+            }
+
+            return 0;
+        }
+
+        foreach (var target in result.Targets)
+        {
+            Console.WriteLine($"[{target.Rid}]");
+            PrintListPackages(target.Packages, installed && !locked, locked && !installed);
+        }
+
+        if (result.Other.Packages.Count > 0 || result.Targets.Count == 0)
+        {
+            Console.WriteLine("[other]");
+            PrintListPackages(result.Other.Packages, installed && !locked, locked && !installed);
+        }
+
+        return 0;
     }
 
+    var single = client.List(root, installed, locked);
     if (json)
     {
-        WriteJson(CliJsonContext.Default.ListEnvelope, new ListEnvelope(1, "list", items));
+        WriteJson(CliJsonContext.Default.ListEnvelope, new ListEnvelope(1, "list", single));
         return 0;
     }
 
-    if (lockFile is null)
+    PrintListDiagnostics(single.Diagnostics);
+    var installedOnly = installed && !locked;
+    var lockedOnly = locked && !installed;
+    if (single.Packages.Count == 0)
     {
-        Console.WriteLine("no lock; run `sk sync`");
+        if (installedOnly)
+        {
+            if (single.Diagnostics.Count == 0)
+            {
+                Console.WriteLine(Loc.Get("list.not-deployed"));
+            }
+        }
+        else if (lockedOnly || single.Diagnostics.Count == 0)
+        {
+            Console.WriteLine(Loc.Get("list.no-lock"));
+        }
+
         return 0;
     }
 
-    Console.WriteLine("NAME\tVERSION\tDIRECT\tSOURCE\tSELECTORS");
-    foreach (var sei in lockFile.Sei)
+    if (installedOnly)
     {
-        var selectors = sei.Artifact.Rid is null ? "-" : $"rid={sei.Artifact.Rid}";
+        Console.WriteLine("NAME\tINSTALLED\tDIRECT\tSOURCE\tSELECTORS");
+        foreach (var item in single.Packages)
+        {
+            Console.WriteLine(
+                $"{item.Name}\t{item.Installed ?? "-"}\t{(item.Direct ? "yes" : "no")}\t{item.Source}\t{FormatSelectors(item.Selectors)}"
+            );
+        }
+
+        return 0;
+    }
+
+    if (lockedOnly)
+    {
+        Console.WriteLine("NAME\tLOCKED\tDIRECT\tSOURCE\tSELECTORS");
+        foreach (var item in single.Packages)
+        {
+            Console.WriteLine(
+                $"{item.Name}\t{item.Locked ?? "-"}\t{(item.Direct ? "yes" : "no")}\t{item.Source}\t{FormatSelectors(item.Selectors)}"
+            );
+        }
+
+        return 0;
+    }
+
+    Console.WriteLine("NAME\tINSTALLED\tLOCKED\tSTATUS");
+    foreach (var item in single.Packages)
+    {
         Console.WriteLine(
-            $"{sei.Name}\t{sei.Version}\t{(sei.Direct ? "yes" : "no")}\t{sei.Source}\t{selectors}"
+            $"{item.Name}\t{item.Installed ?? "-"}\t{item.Locked ?? "-"}\t{item.Status}"
         );
     }
 
     return 0;
+}
+
+static void PrintListPackages(List<ListPackage> packages, bool installedOnly, bool lockedOnly)
+{
+    if (packages.Count == 0)
+    {
+        return;
+    }
+
+    if (installedOnly)
+    {
+        Console.WriteLine("NAME\tINSTALLED\tDIRECT\tSOURCE\tSELECTORS");
+        foreach (var item in packages)
+        {
+            Console.WriteLine(
+                $"{item.Name}\t{item.Installed ?? "-"}\t{(item.Direct ? "yes" : "no")}\t{item.Source}\t{FormatSelectors(item.Selectors)}"
+            );
+        }
+
+        return;
+    }
+
+    if (lockedOnly)
+    {
+        Console.WriteLine("NAME\tLOCKED\tDIRECT\tSOURCE\tSELECTORS");
+        foreach (var item in packages)
+        {
+            Console.WriteLine(
+                $"{item.Name}\t{item.Locked ?? "-"}\t{(item.Direct ? "yes" : "no")}\t{item.Source}\t{FormatSelectors(item.Selectors)}"
+            );
+        }
+
+        return;
+    }
+
+    Console.WriteLine("NAME\tINSTALLED\tLOCKED\tSTATUS");
+    foreach (var item in packages)
+    {
+        Console.WriteLine(
+            $"{item.Name}\t{item.Installed ?? "-"}\t{item.Locked ?? "-"}\t{item.Status}"
+        );
+    }
+}
+
+static string FormatSelectors(Dictionary<string, string>? selectors) =>
+    selectors is null || selectors.Count == 0
+        ? "-"
+        : string.Join(",", selectors.Select(pair => $"{pair.Key}={pair.Value}"));
+
+static void PrintListDiagnostics(List<QueryDiagnostic> diagnostics)
+{
+    foreach (var diagnostic in diagnostics)
+    {
+        Console.WriteLine($"warning\t{diagnostic.Kind}: {diagnostic.Message}");
+    }
 }
 
 static int Search(
@@ -2158,6 +2586,8 @@ static int Audit(
     string? proxy,
     bool securityOnly,
     string? failOn,
+    string? rid,
+    bool installed,
     bool offline,
     bool json
 )
@@ -2179,7 +2609,14 @@ static int Audit(
     }
 
     var root = ResolveRoot(rootOption);
-    var result = new SeikoClient().Audit(root, proxy, offline, securityOnly: securityOnly);
+    var result = new SeikoClient().AuditQuery(
+        root,
+        proxy,
+        offline,
+        securityOnly: securityOnly,
+        rid: rid,
+        installed: installed
+    );
 
     static int Rank(string? severity) =>
         severity?.ToLowerInvariant() switch
@@ -2200,28 +2637,36 @@ static int Audit(
     {
         WriteJson(
             CliJsonContext.Default.AuditEnvelope,
-            new AuditEnvelope(
-                1,
-                "audit",
-                new AuditData(result.Findings.ToList(), result.Unknown.ToList())
-            )
+            new AuditEnvelope(1, "audit", result)
         );
         return failed ? 1 : 0;
     }
 
+    PrintListDiagnostics(result.Diagnostics);
     foreach (var finding in result.Findings)
     {
         var detail = finding.Url is null ? "" : $" ({finding.Url})";
         var fix = finding.Fix is null ? "no clean version found" : $"fix: {finding.Fix}";
         var severity = finding.Severity is null ? "" : $"[{finding.Severity}] ";
+        var platforms =
+            finding.Platforms.Count == 0
+                ? ""
+                : "  " + Loc.Get("audit.platforms", string.Join(", ", finding.Platforms));
         Console.WriteLine(
-            $"{finding.Name} {finding.Version}  {severity}{finding.Kind}{detail}  {fix}"
+            $"{finding.Name} {finding.Version}  {severity}{finding.Kind}{detail}  {fix}{platforms}"
         );
     }
 
-    foreach (var name in result.Unknown)
+    foreach (var unknown in result.Unknown)
     {
-        Console.WriteLine(Loc.Get("unknown", name));
+        Console.WriteLine(
+            Loc.Get(
+                "audit.unknown",
+                unknown.Name,
+                unknown.Version,
+                string.Join(", ", unknown.Platforms)
+            )
+        );
     }
 
     Console.WriteLine(
@@ -2263,7 +2708,24 @@ static int Rollback(
         {
             WriteJson(
                 CliJsonContext.Default.RollbackPreviewEnvelope,
-                new RollbackPreviewEnvelope(1, "rollback", preview)
+                new RollbackPreviewEnvelope(
+                    1,
+                    "rollback",
+                    new RollbackPreviewData(
+                        preview.FromGeneration,
+                        preview.ToGeneration,
+                        preview.Platform ?? new PlatformContext(PlatformViews.Universal),
+                        preview.ConfigChanges.ToList(),
+                        preview.LockChanges.ToList(),
+                        preview.LockChangeEntries?.ToList() ?? [],
+                        preview.DeploymentChangeEntries?.ToList() ?? [],
+                        preview.Added.ToList(),
+                        preview.Removed.ToList(),
+                        preview.Replaced.ToList(),
+                        preview.Adopted.ToList(),
+                        preview.MissingStore.ToList()
+                    )
+                )
             );
             return 0;
         }
@@ -2272,7 +2734,20 @@ static int Rollback(
             $"rollback preview: generation {preview.FromGeneration} -> {preview.ToGeneration}"
         );
         WritePreviewList(preview.ConfigChanges);
-        WritePreviewList(preview.LockChanges);
+        Console.WriteLine(Loc.Get("preview.lock-changes"));
+        foreach (var change in preview.LockChangeEntries ?? [])
+        {
+            Console.WriteLine("  " + FormatPreviewChange(change, includePlatform: true));
+        }
+
+        Console.WriteLine(
+            Loc.Get("preview.deployment-changes", preview.DeploymentPlatform ?? "")
+        );
+        foreach (var change in preview.DeploymentChangeEntries ?? [])
+        {
+            Console.WriteLine("  " + FormatPreviewChange(change, includePlatform: false));
+        }
+
         WritePreviewList(preview.Added.Select(path => $"+ add {path}"));
         WritePreviewList(preview.Removed.Select(path => $"- remove {path}"));
         WritePreviewList(preview.Replaced.Select(path => $"~ replace {path}"));
@@ -2299,7 +2774,12 @@ static int Rollback(
             new RollbackEnvelope(
                 1,
                 "rollback",
-                new RollbackData(result.Generation, result.SeiInstalled, result.FilesDeployed)
+                new RollbackData(
+                    result.Generation,
+                    result.SeiInstalled,
+                    result.FilesDeployed,
+                    result.Platform ?? new PlatformContext(PlatformViews.Universal)
+                )
             )
         );
         return 0;
@@ -2436,7 +2916,14 @@ static int IndexCatalogCommand(string? pathOption, bool check, bool json)
     return 0;
 }
 
-static int RunDoctor(string command, string? rootOption, string? store, bool clean, bool json)
+static int RunDoctor(
+    string command,
+    string? rootOption,
+    string? store,
+    bool clean,
+    bool strict,
+    bool json
+)
 {
     var root = ResolveRoot(rootOption);
     var result = new Doctor().Run(
@@ -2445,10 +2932,12 @@ static int RunDoctor(string command, string? rootOption, string? store, bool cle
         clean ? ExecutionMode.Apply : ExecutionMode.ReadOnly
     );
     var hasError = result.Findings.Any(finding => finding.Severity == "error");
+    var failed =
+        hasError || (strict && result.Findings.Any(finding => finding.Severity == "warning"));
     if (json)
     {
         WriteJson(CliJsonContext.Default.DoctorEnvelope, new DoctorEnvelope(1, command, result));
-        return hasError ? 1 : 0;
+        return failed ? 1 : 0;
     }
 
     foreach (var finding in result.Findings)
@@ -2458,7 +2947,14 @@ static int RunDoctor(string command, string? rootOption, string? store, bool cle
             ? finding.Message
             : Loc.GetIsolated(finding.MessageKey, finding.MessageArgs ?? []);
         var line = $"{finding.Severity} {finding.Code}: {message}{path}";
-        Console.WriteLine(finding.Severity == "error" ? Color.Error(line) : Color.Warning(line));
+        Console.WriteLine(
+            finding.Severity switch
+            {
+                "error" => Color.Error(line),
+                "warning" => Color.Warning(line),
+                _ => Color.Dim(line),
+            }
+        );
         if (finding.Hint is not null)
         {
             Console.WriteLine(
@@ -2477,7 +2973,7 @@ static int RunDoctor(string command, string? rootOption, string? store, bool cle
         Console.WriteLine(Loc.Get("no-problems"));
     }
 
-    return hasError ? 1 : 0;
+    return failed ? 1 : 0;
 }
 
 static int Completion(string? shell, bool json)

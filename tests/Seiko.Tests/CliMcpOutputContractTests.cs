@@ -419,7 +419,10 @@ public sealed class CliMcpOutputContractTests
         );
         Assert.False(plain["isError"]!.GetValue<bool>(), ToolText(plain));
         var plainData = JsonNode.Parse(ToolText(plain))!.AsObject();
-        var plainChange = plainData["changes"]![0]!.AsObject();
+        var plainChange = Assert.Single(
+            plainData["lockChanges"]!.AsArray(),
+            item => item!["name"]?.GetValue<string>() == "hello"
+        )!.AsObject();
         Assert.Equal("local", plainChange["source"]!.GetValue<string>());
         Assert.True(plainChange["indexVerified"]!.GetValue<bool>());
         Assert.True(plainData.ContainsKey("diagnostics"));
@@ -464,7 +467,10 @@ public sealed class CliMcpOutputContractTests
 
         Assert.False(result["isError"]!.GetValue<bool>(), ToolText(result));
         var data = JsonNode.Parse(ToolText(result))!.AsObject();
-        var change = data["changes"]![0]!.AsObject();
+        var change = Assert.Single(
+            data["lockChanges"]!.AsArray(),
+            item => item!["name"]?.GetValue<string>() == "hello"
+        )!.AsObject();
         Assert.Equal("origin", change["source"]!.GetValue<string>());
         Assert.False(change["indexVerified"]!.GetValue<bool>());
     }

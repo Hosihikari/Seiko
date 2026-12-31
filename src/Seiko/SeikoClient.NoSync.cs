@@ -60,6 +60,11 @@ public sealed partial class SeikoClient
             LockV3 = resolution.Lock,
             FilesDeployed = 0,
             Warnings = resolution.Warnings,
+            Platform = PlatformViews.SingleContext(
+                resolution.Lock,
+                rid,
+                PlatformViews.ReadInstalledSnapshot(root).Rid
+            ),
         };
     }
 
