@@ -547,6 +547,146 @@ public sealed class LockV3ProductTests
     }
 
     [Fact]
+    public void ListAllPlatforms_KeepsInstalledResultOutsideExplicitTarget()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["demo.txt"] = "win" },
+                    },
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["demo.txt"] = "linux" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["linux-x64"]);
+        var lockFile = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
+        Assert.Equal(["linux-x64"], lockFile.Target!.Rids);
+
+        var all = client.ListAllPlatforms(fixture.Root);
+        Assert.Equal("target", all.Platform.Mode);
+        var linux = Assert.Single(all.Targets, target => target.Rid == "linux-x64");
+        var linuxRow = Assert.Single(linux.Packages);
+        Assert.Equal("demo", linuxRow.Name);
+        Assert.Null(linuxRow.Installed);
+        Assert.Equal("1.0.0", linuxRow.Locked);
+        Assert.Equal("pending", linuxRow.Status);
+
+        var win = Assert.Single(all.Targets, target => target.Rid == "win-x64");
+        var winRow = Assert.Single(win.Packages);
+        Assert.Equal("demo", winRow.Name);
+        Assert.Equal("1.0.0", winRow.Installed);
+        Assert.Null(winRow.Locked);
+        Assert.Equal("removed", winRow.Status);
+        Assert.Empty(all.Other.Packages);
+
+        var locked = client.ListAllPlatforms(fixture.Root, locked: true);
+        Assert.Equal("linux-x64", Assert.Single(locked.Targets).Rid);
+        var installed = client.ListAllPlatforms(fixture.Root, installed: true);
+        Assert.Equal("win-x64", Assert.Single(installed.Targets).Rid);
+
+        var cli = RunCli(
+            fixture,
+            "list",
+            "--root",
+            fixture.Root,
+            "--all-platforms"
+        );
+        AssertSame(
+            cli,
+            RunMcp(
+                Server(fixture),
+                "list",
+                new JsonObject { ["root"] = fixture.Root, ["allPlatforms"] = true }
+            )
+        );
+        var cliWin = Assert.Single(
+            cli["targets"]!.AsArray(),
+            target => target!["rid"]!.GetValue<string>() == "win-x64"
+        )!;
+        var cliRow = Assert.Single(cliWin["packages"]!.AsArray());
+        Assert.Equal("1.0.0", cliRow!["installed"]!.GetValue<string>());
+        Assert.Null(cliRow["locked"]);
+        Assert.Equal("removed", cliRow["status"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void ListAllPlatforms_KeepsInstalledResultWhenClosedCoverageOmitsRid()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["demo.txt"] = "win" },
+                    },
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["demo.txt"] = "linux" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        var closed = LockV3Fixture.Parse(
+            new V3.SeikoLock
+            {
+                Coverage = new V3.LockCoverage
+                {
+                    Supported = ["linux-x64"],
+                    Other = false,
+                },
+                Direct = ["demo"],
+                Sei =
+                [
+                    LockV3Fixture.Package(
+                        "demo",
+                        artifacts:
+                        [
+                            LockV3Fixture.Artifact("linux-x64", LockV3Fixture.ShaA),
+                        ]
+                    ),
+                ],
+            }
+        );
+        V3.LockFile.Write(Path.Combine(fixture.Root, "seiko.lock"), closed);
+
+        var all = client.ListAllPlatforms(fixture.Root);
+        Assert.Equal("coverage", all.Platform.Mode);
+        var linux = Assert.Single(all.Targets, target => target.Rid == "linux-x64");
+        Assert.Equal("pending", Assert.Single(linux.Packages).Status);
+        var win = Assert.Single(all.Targets, target => target.Rid == "win-x64");
+        var winRow = Assert.Single(win.Packages);
+        Assert.Equal("demo", winRow.Name);
+        Assert.Equal("1.0.0", winRow.Installed);
+        Assert.Null(winRow.Locked);
+        Assert.Equal("removed", winRow.Status);
+    }
+
+    [Fact]
     public void Audit_MergesSameSourceNameVersionAcrossPlatformsAndScopesRidInstalled()
     {
         using var fixture = new Fixture();
