@@ -666,6 +666,60 @@ public sealed class LockV3SyncTests
     }
 
     [Fact]
+    public void OfflineLocalAddNoSync_AllowsPlatformOtherThanConfiguredDevice()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var file = fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "linux",
+            rid: "linux-x64"
+        );
+        var client = new SeikoClient();
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var beforeConfig = File.ReadAllBytes(configPath);
+
+        var preview = client.Add(
+            fixture.Root,
+            fixture.Rel(file),
+            storeRoot: fixture.StoreDirectory,
+            dryRun: true,
+            noSync: true,
+            offline: true
+        );
+
+        Assert.NotNull(preview.Preview);
+        Assert.Empty(preview.Preview!.DeploymentChanges);
+        Assert.Contains(
+            preview.Preview.LockChanges,
+            item =>
+                item.Action == "add"
+                && item.Name == "demo"
+                && item.Platform == "linux-x64"
+        );
+        Assert.Equal(beforeConfig, File.ReadAllBytes(configPath));
+        Assert.False(File.Exists(LockPath(fixture)));
+
+        var actual = client.Add(
+            fixture.Root,
+            fixture.Rel(file),
+            storeRoot: fixture.StoreDirectory,
+            noSync: true,
+            offline: true
+        );
+
+        Assert.Equal(0, actual.FilesDeployed);
+        var locked = ReadLock(fixture);
+        Assert.Equal("1.0.0", locked.Slice("linux-x64").Find("demo")!.Version);
+        var config = ConfigLoader.Load(fixture.Root);
+        Assert.Contains(config.Sei, spec => spec.Name == "demo");
+        Assert.Contains(config.Origin, origin => origin.Name == "demo");
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "demo.txt")));
+    }
+
+    [Fact]
     public void Offline_SyncLockedAndFrozenCarryLocalCacheWarning()
     {
         using var fixture = new Fixture();
