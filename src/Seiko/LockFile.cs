@@ -7,6 +7,30 @@ public static class LockFile
 {
     public static SeikoLock? Read(string path) => Read(path, preferredRid: null);
 
+    // Full v3 document without projecting to the configured RID. Returns null
+    // for a missing file or a legacy lock so callers can keep the compat path.
+    internal static Seiko.LockV3.SeikoLock? ReadV3(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = File.ReadAllBytes(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new SeikoException($"cannot read lock file: {path} ({ex.Message})", "io", ex);
+        }
+
+        return ReadSchemaVersion(bytes, path) == Seiko.LockV3.SeikoLock.CurrentSchemaVersion
+            ? Seiko.LockV3.LockFile.Parse(bytes, path)
+            : null;
+    }
+
     internal static SeikoLock? Read(string path, string? preferredRid)
     {
         if (!File.Exists(path))

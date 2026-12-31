@@ -1,5 +1,6 @@
 using Seiko;
 using Xunit;
+using V3 = Seiko.LockV3;
 
 namespace Seiko.Tests;
 
@@ -400,6 +401,85 @@ public sealed class OriginTests
 
         Assert.True(File.Exists(referenced));
         Assert.False(File.Exists(orphan));
+    }
+
+    [Fact]
+    public void CacheClean_KeepsEveryPlatformsArtifactsAndOriginSnapshotsFromV3Lock()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "win", fileName: "demo-win.sei");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "linux", fileName: "demo-linux.sei");
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-win.sei\", \"dist/demo-linux.sei\"",
+            "selectors = [ { rid = \"win-x64\" }, { rid = \"linux-x64\" } ]"
+        );
+        var client = new SeikoClient();
+        client.Add(
+            fixture.Root,
+            fixture.Rel("dist/demo-win.sei"),
+            storeRoot: fixture.StoreDirectory
+        );
+        var lockFile = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
+        var digests = lockFile
+            .Sei.SelectMany(sei => sei.Artifacts)
+            .Select(artifact => artifact.Sha256)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        Assert.Equal(2, digests.Count);
+        var folder = Path.Combine(fixture.StoreDirectory, "origin");
+        Assert.Equal(2, Directory.GetFiles(folder, "*.sei").Length);
+        foreach (var digest in digests)
+        {
+            Directory.CreateDirectory(Path.Combine(fixture.StoreDirectory, digest));
+        }
+
+        var clean = client.CacheClean(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(0, clean.Removed);
+        Assert.All(
+            digests,
+            digest => Assert.True(Directory.Exists(Path.Combine(fixture.StoreDirectory, digest)))
+        );
+        Assert.Equal(2, Directory.GetFiles(folder, "*.sei").Length);
+    }
+
+    [Fact]
+    public void Lock_FindsAnotherPlatformsOriginSnapshotInTheFullV3Lock()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "win", fileName: "demo-win.sei");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "linux", fileName: "demo-linux.sei");
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-win.sei\", \"dist/demo-linux.sei\"",
+            "selectors = [ { rid = \"win-x64\" }, { rid = \"linux-x64\" } ]"
+        );
+        var client = new SeikoClient();
+        client.Add(
+            fixture.Root,
+            fixture.Rel("dist/demo-win.sei"),
+            storeRoot: fixture.StoreDirectory
+        );
+        File.Delete(Path.Combine(fixture.Root, "dist", "demo-linux.sei"));
+
+        var check = client.Lock(fixture.Root, fixture.StoreDirectory, check: true);
+        Assert.Equal(2, check.Lock.Sei.Sum(sei => sei.Artifacts.Count));
+
+        var written = client.Lock(fixture.Root, fixture.StoreDirectory);
+        Assert.Equal(2, written.Lock.Sei.Sum(sei => sei.Artifacts.Count));
+        Assert.Equal(
+            2,
+            written
+                .Lock.Sei.SelectMany(sei => sei.Artifacts)
+                .Select(artifact => artifact.OriginPath)
+                .Distinct(StringComparer.Ordinal)
+                .Count()
+        );
     }
 
     [Fact]
