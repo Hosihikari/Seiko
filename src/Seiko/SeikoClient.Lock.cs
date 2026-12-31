@@ -132,7 +132,7 @@ public sealed partial class SeikoClient
         // --regenerate explicitly ignores the old lock and may rebaseline.
         if (!regenerate)
         {
-            EnsureOriginDigestsUnchanged(existing, resolution);
+            EnsureOriginDigestsUnchanged(existing, root, resolution);
         }
 
         var explicitCoverageChange = regenerate || rids is { Count: > 0 };
@@ -280,8 +280,16 @@ public sealed partial class SeikoClient
         return ([], false);
     }
 
+    // A rebuilt file with the same version is a different artifact under one
+    // identity; silently rewriting the lock would make two roots disagree
+    // about what 1.0.0 is. A new version is a normal update and passes
+    // (ADR-0044). Bind the previous digest across the whole old lock by origin
+    // source, package name, equivalent version and declared path so switching
+    // to a platform the old lock did not cover still protects the file, while
+    // same-version origin files at different paths keep their own digests.
     private static void EnsureOriginDigestsUnchanged(
         V3.SeikoLock? existing,
+        string root,
         MultiPlatformResolution resolution
     )
     {
@@ -297,25 +305,68 @@ public sealed partial class SeikoClient
                 continue;
             }
 
-            LockSlice slice;
-            try
-            {
-                slice =
-                    platform.Target.IsOther
-                        ? existing.Slice(ResolutionTarget.Other)
-                        : existing.Slice(platform.Target);
-            }
-            catch (SeikoException ex) when (ex.Code == "lock")
+            EnsureOriginDigestsUnchanged(existing, root, platform.Resolved);
+        }
+    }
+
+    private static void EnsureOriginDigestsUnchanged(
+        V3.SeikoLock existing,
+        string root,
+        IReadOnlyList<ResolvedSei> resolved
+    )
+    {
+        foreach (var sei in resolved)
+        {
+            if (
+                !SourceInterop.IsOrigin(sei.Source)
+                || string.IsNullOrWhiteSpace(sei.Artifact.OriginPath)
+            )
             {
                 continue;
             }
 
-            var legacy = LockV3Projection.FromSlice(
-                existing,
-                slice,
-                platform.Target.IsOther ? "*" : platform.Target.Rid!
-            );
-            EnsureOriginDigestsUnchanged(legacy, platform.Resolved);
+            var originPath = sei.Artifact.OriginPath;
+            var locked = existing
+                .Sei.Where(entry =>
+                    string.Equals(entry.Source, OriginPaths.SourceId, StringComparison.Ordinal)
+                    && string.Equals(entry.Name, sei.Name, StringComparison.Ordinal)
+                    && VersionIdentity.Equivalent(entry.Version, sei.Version)
+                )
+                .SelectMany(entry => entry.Artifacts)
+                .Where(artifact =>
+                    artifact.OriginPath is not null
+                    && OriginPaths.SameFile(artifact.OriginPath, originPath, root)
+                )
+                .ToList();
+            if (locked.Count == 0)
+            {
+                continue;
+            }
+
+            var readDigest = sei.Artifact.Source.Sha256;
+            if (
+                locked.Any(artifact =>
+                    string.Equals(
+                        artifact.Sha256,
+                        readDigest,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
+            )
+            {
+                continue;
+            }
+
+            var previous = locked[0];
+            throw new SeikoException(
+                $"{sei.Name} {sei.Version}: the origin file still declares the locked version but its bytes changed "
+                    + $"({previous.Sha256} locked, {readDigest} read)",
+                "checksum"
+            )
+            {
+                Hint = "rebuild under a new version, or run `sk remove` and add the file again",
+                HintKey = "hint.origin-changed",
+            };
         }
     }
 
