@@ -697,6 +697,96 @@ public sealed class LockV3SyncTests
     }
 
     [Fact]
+    public void NoSyncUpdateDryRunOffline_CarriesLocalCacheWarning()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        AddHello(fixture);
+        AddHello(fixture, "2.0.0", "two");
+        fixture.WriteHttpConfig(server.BaseUrl, "win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        fixture.WriteHttpConfig(server.BaseUrl, "win-x64", new SpecFixture("hello", "*"));
+        var requestsBefore = server.Requests.Count;
+
+        var preview = client.Update(
+            fixture.Root,
+            "hello",
+            storeRoot: fixture.StoreDirectory,
+            dryRun: true,
+            noSync: true,
+            offline: true
+        );
+
+        Assert.NotNull(preview.Preview);
+        Assert.Contains(SeikoClient.OfflineCacheWarning, preview.Warnings);
+        Assert.Contains(SeikoClient.OfflineCacheWarning, preview.Preview!.Warnings);
+        Assert.Contains(
+            preview.Preview.LockChanges,
+            item => item.Action == "update" && item.Name == "hello" && item.To == "2.0.0"
+        );
+
+        var env = new Dictionary<string, string> { ["SEIKO_STORE"] = fixture.StoreDirectory };
+        var (stdout, stderr, exitCode) = Cli.Run(
+            [
+                "update",
+                "hello",
+                "--no-sync",
+                "--dry-run",
+                "--offline",
+                "--root",
+                fixture.Root,
+                "--store",
+                fixture.StoreDirectory,
+                "--json",
+                "--quiet",
+            ],
+            env
+        );
+
+        Assert.True(exitCode == 0, $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}");
+        Assert.True(string.IsNullOrEmpty(stderr), $"stderr:\n{stderr}");
+        var data = JsonNode.Parse(stdout)!["data"]!.AsObject();
+        Assert.Contains(
+            data["warnings"]!.AsArray(),
+            warning => warning!.GetValue<string>() == SeikoClient.OfflineCacheWarning
+        );
+        Assert.Contains(
+            data["lockChanges"]!.AsArray(),
+            change =>
+                change!["action"]!.GetValue<string>() == "update"
+                && change["name"]!.GetValue<string>() == "hello"
+                && change["to"]!.GetValue<string>() == "2.0.0"
+        );
+        Assert.Equal(requestsBefore, server.Requests.Count);
+
+        var (human, humanErr, humanExit) = Cli.Run(
+            [
+                "update",
+                "hello",
+                "--no-sync",
+                "--dry-run",
+                "--offline",
+                "--root",
+                fixture.Root,
+                "--store",
+                fixture.StoreDirectory,
+                "--quiet",
+            ],
+            env
+        );
+
+        Assert.True(
+            humanExit == 0,
+            $"exit {humanExit}\nstderr:\n{humanErr}\nstdout:\n{human}"
+        );
+        Assert.True(string.IsNullOrEmpty(humanErr), $"stderr:\n{humanErr}");
+        Assert.Contains($"warning\t{SeikoClient.OfflineCacheWarning}", human);
+        Assert.Contains("hello 1.0.0 → 2.0.0", human);
+        Assert.Equal(requestsBefore, server.Requests.Count);
+    }
+
+    [Fact]
     public void NoSync_AddUpdatesDeclarationAndLockWithoutDeployOrArtifactDownload()
     {
         using var fixture = new Fixture();
