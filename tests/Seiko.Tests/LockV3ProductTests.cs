@@ -738,6 +738,76 @@ public sealed class LockV3ProductTests
     }
 
     [Fact]
+    public void UpdateLatestInstallable_SolvesOtherPlatformsWhenCurrentPlatformIsUnchanged()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["demo.txt"] = "win1" },
+                    },
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["demo.txt"] = "linux1" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo", "[1.0.0,2.0.0)"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.1.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["demo.txt"] = "linux2" },
+                    },
+                ],
+            }
+        );
+
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var before = File.ReadAllText(lockPath);
+        var preview = client.Update(
+            fixture.Root,
+            "demo",
+            storeRoot: fixture.StoreDirectory,
+            latestInstallable: true,
+            dryRun: true
+        );
+        Assert.Equal("1.0.0", preview.LockV3!.Slice("win-x64").Find("demo")!.Version);
+        Assert.Equal("1.1.0", preview.LockV3!.Slice("linux-x64").Find("demo")!.Version);
+        Assert.Equal(before, File.ReadAllText(lockPath));
+
+        var updated = client.Update(
+            fixture.Root,
+            "demo",
+            storeRoot: fixture.StoreDirectory,
+            latestInstallable: true
+        );
+
+        Assert.Equal(1, updated.SeiInstalled);
+        var lockFile = V3.LockFile.Read(lockPath)!;
+        Assert.Equal("1.0.0", lockFile.Slice("win-x64").Find("demo")!.Version);
+        Assert.Equal("1.1.0", lockFile.Slice("linux-x64").Find("demo")!.Version);
+        Assert.Equal("win1", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+    }
+
+    [Fact]
     public void Outdated_EvaluatesInstallableVersionsPerPlatform()
     {
         using var fixture = new Fixture();

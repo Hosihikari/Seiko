@@ -480,7 +480,11 @@ public sealed partial class SeikoClient
                     current,
                     specs
                 );
-                if (difference is null)
+                // A plain sync may reuse an unchanged current-platform
+                // selection, but an explicit update must solve the full
+                // coverage: another platform can move even when this one
+                // stays put.
+                if (difference is null && updateNames is null)
                 {
                     resolved = current.Supported ? current.Resolved : [];
                     if (existingLock is not null && resolved.Count > 0)
