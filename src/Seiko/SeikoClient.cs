@@ -602,7 +602,8 @@ public sealed partial class SeikoClient
                 adopt: adopt,
                 force: force,
                 resetPreserved: resetPreserved,
-                lockV3: lockFileV3
+                lockV3: lockFileV3,
+                deployedRid: rid
             )
             : Deployer.DeployInTransaction(
                 root,
@@ -614,7 +615,8 @@ public sealed partial class SeikoClient
                 adopt: adopt,
                 force: force,
                 resetPreserved: resetPreserved,
-                lockV3: lockFileV3
+                lockV3: lockFileV3,
+                deployedRid: rid
             );
 
         var described = new List<PreviewDiagnostic>();
@@ -1106,7 +1108,7 @@ public sealed partial class SeikoClient
             throw new SeikoException("invalid deployment state", "io");
         }
 
-        if (state.SchemaVersion != LocalState.CurrentSchemaVersion)
+        if (!DeploymentState.IsReadableSchema(state.SchemaVersion))
         {
             throw new SeikoException(
                 $"unsupported deployment state schemaVersion {state.SchemaVersion}",
@@ -1129,6 +1131,7 @@ public sealed partial class SeikoClient
             }
         }
 
+        DeploymentState.RequireRecordedRid(state, "deployment state");
         return state;
     }
 
@@ -3373,7 +3376,8 @@ public sealed partial class SeikoClient
         string? storeRoot = null,
         int? toGeneration = null,
         string? proxy = null,
-        bool offline = false
+        bool offline = false,
+        bool allowRidChange = false
     )
     {
         root = Path.GetFullPath(root);
@@ -3395,13 +3399,15 @@ public sealed partial class SeikoClient
             File.ReadAllBytes(statePath),
             SeikoJsonContext.Default.LocalState
         ) ?? throw new SeikoException("invalid local state", "lock");
-        if (state.SchemaVersion != LocalState.CurrentSchemaVersion)
+        if (!DeploymentState.IsReadableSchema(state.SchemaVersion))
         {
             throw new SeikoException(
                 $"unsupported deployment state schemaVersion {state.SchemaVersion}",
                 "io"
             );
         }
+
+        DeploymentState.RequireRecordedRid(state, "deployment state");
 
         var target = toGeneration ?? state.Generation - 1;
         if (target < 1)
@@ -3410,6 +3416,7 @@ public sealed partial class SeikoClient
         }
 
         var targetSnapshot = ReadGenerationTarget(root, stateDirectory, target);
+        EnsureRollbackRid(state, targetSnapshot, target, allowRidChange);
         var snapshotLock = targetSnapshot.Lock;
         var snapshotConfig = targetSnapshot.ConfigBytes;
         var snapshotConfigInfo = targetSnapshot.Config;
@@ -3507,7 +3514,9 @@ public sealed partial class SeikoClient
             adoptedSnapshots: adoptedSnapshots,
             // The target generation's own file records decide what it
             // managed; the current state says nothing about it.
-            targetFiles: snapshotState.Files
+            targetFiles: snapshotState.Files,
+            lockV3: targetSnapshot.LockV3,
+            deployedRid: targetSnapshot.Rid
         );
 
         return new RollbackResult
@@ -3524,7 +3533,8 @@ public sealed partial class SeikoClient
         string root,
         int? toGeneration = null,
         string? storeRoot = null,
-        bool offline = false
+        bool offline = false,
+        bool allowRidChange = false
     )
     {
         root = Path.GetFullPath(root);
@@ -3545,6 +3555,7 @@ public sealed partial class SeikoClient
         // The same target validation as list and the real rollback; a preview
         // cannot be greener than the operation it describes (ADR-0040).
         var targetSnapshot = ReadGenerationTarget(root, stateDirectory, target);
+        EnsureRollbackRid(state, targetSnapshot, target, allowRidChange);
         var snapshotLock = targetSnapshot.Lock;
         var snapshotState = targetSnapshot.State;
 
@@ -3553,9 +3564,9 @@ public sealed partial class SeikoClient
             : "";
         var configChanges = DiffLines(currentConfig, targetSnapshot.ConfigText, "config");
 
-        var currentLock = LockFile.Read(Path.Combine(root, "seiko.lock.json"))
+        var currentLock = V3.LockFile.Read(Path.Combine(root, "seiko.lock.json"))
             ?? throw new SeikoException("no lock; run `sk sync`", "lock");
-        var lockChanges = DiffSei(currentLock, snapshotLock);
+        var lockChanges = LockDiff.DescribeChanges(currentLock, targetSnapshot.LockV3).ToList();
 
         var currentFiles = state.Files;
         var targetFiles = snapshotState.Files;
@@ -3697,6 +3708,23 @@ public sealed partial class SeikoClient
         }
     }
 
+    private static void EnsureRollbackRid(
+        LocalState current,
+        GenerationTarget target,
+        int targetGeneration,
+        bool allowRidChange
+    )
+    {
+        var currentRid = DeploymentState.TryNormalizeRid(current.Rid);
+        if (!allowRidChange && !RidIdentity.TargetEquivalent(currentRid, target.Rid))
+        {
+            throw new SeikoException(
+                $"rollback to generation {targetGeneration} would change rid from '{currentRid ?? "unknown"}' to '{target.Rid}'; pass --allow-rid-change",
+                "lock"
+            );
+        }
+    }
+
     private static List<string> DiffLines(string current, string target, string label)
     {
         var before = current.Split('\n').Select(line => line.TrimEnd('\r')).ToList();
@@ -3715,41 +3743,6 @@ public sealed partial class SeikoClient
             if (!string.IsNullOrWhiteSpace(line))
             {
                 changes.Add($"- {label}: {line}");
-            }
-        }
-
-        return changes;
-    }
-
-    private static List<string> DiffSei(SeikoLock current, SeikoLock target)
-    {
-        var changes = new List<string>();
-        var before = current.Sei.ToDictionary(sei => sei.Name, StringComparer.Ordinal);
-        var after = target.Sei.ToDictionary(sei => sei.Name, StringComparer.Ordinal);
-        foreach (var (name, locked) in after.OrderBy(item => item.Key, StringComparer.Ordinal))
-        {
-            if (!before.TryGetValue(name, out var old))
-            {
-                changes.Add($"+ sei: {name} {locked.Version}");
-            }
-            else if (
-                !VersionIdentity.Equivalent(old.Version, locked.Version)
-                || !string.Equals(
-                    old.Artifact.Sha256,
-                    locked.Artifact.Sha256,
-                    StringComparison.Ordinal
-                )
-            )
-            {
-                changes.Add($"~ sei: {name} {old.Version} -> {locked.Version}");
-            }
-        }
-
-        foreach (var name in before.Keys.OrderBy(item => item, StringComparer.Ordinal))
-        {
-            if (!after.ContainsKey(name))
-            {
-                changes.Add($"- sei: {name}");
             }
         }
 
@@ -3825,7 +3818,9 @@ public sealed partial class SeikoClient
     // (ADR-0040). Store presence is deliberately not checked: a missing
     // artifact can be downloaded, so it does not make a snapshot invalid.
     private sealed record GenerationTarget(
+        V3.SeikoLock LockV3,
         SeikoLock Lock,
+        string Rid,
         LocalState State,
         byte[] ConfigBytes,
         string ConfigText,
@@ -3846,7 +3841,8 @@ public sealed partial class SeikoClient
             throw new SeikoException($"generation {target} not found", "lock");
         }
 
-        var lockFile = LockFile.Read(lockPath)
+        var lockV3 =
+            V3.LockFile.Read(lockPath)
             ?? throw new SeikoException($"generation {target} has no lock", "lock");
 
         var configPath = Path.Combine(directory, "seiko.conf");
@@ -3859,14 +3855,6 @@ public sealed partial class SeikoClient
         var configBytes = File.ReadAllBytes(configPath);
         var configText = File.ReadAllText(configPath);
         var config = ConfigLoader.LoadPath(configPath);
-        var rid = TargetRid(config);
-        if (!RidIdentity.TargetEquivalent(lockFile.Target.Rid, rid))
-        {
-            throw new SeikoException(
-                $"generation {target} config selects rid '{rid}', but its lock targets '{lockFile.Target.Rid}'",
-                "io"
-            );
-        }
 
         // The target generation's own state is what defines its deployment,
         // so a generation without one cannot be restored faithfully.
@@ -3912,6 +3900,23 @@ public sealed partial class SeikoClient
             throw new SeikoException($"generation {target} has no deployment state", "io");
         }
 
+        var rid =
+            DeploymentState.TryNormalizeRid(state.Rid)
+            ?? throw new SeikoException($"generation {target} has no rid", "io");
+        SeikoLock sliceLock;
+        try
+        {
+            sliceLock = LockV3Replay.SliceLock(lockV3, rid);
+        }
+        catch (SeikoException ex) when (ex.Code == "lock")
+        {
+            throw new SeikoException(
+                $"generation {target} lock has no slice for rid '{rid}' ({ex.Message})",
+                "lock",
+                ex
+            );
+        }
+
         var adoptedSnapshots = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (relative, record) in state.Files)
         {
@@ -3954,7 +3959,9 @@ public sealed partial class SeikoClient
         }
 
         return new GenerationTarget(
-            lockFile,
+            lockV3,
+            sliceLock,
+            rid,
             state,
             configBytes,
             configText,

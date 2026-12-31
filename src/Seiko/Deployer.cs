@@ -55,7 +55,8 @@ public static class Deployer
         IReadOnlyDictionary<string, string>? adoptedSnapshots = null,
         bool resetPreserved = false,
         IReadOnlyDictionary<string, DeployedFile>? targetFiles = null,
-        Seiko.LockV3.SeikoLock? lockV3 = null
+        Seiko.LockV3.SeikoLock? lockV3 = null,
+        string? deployedRid = null
     ) =>
         DeployCore(
             root,
@@ -71,7 +72,8 @@ public static class Deployer
             adoptedSnapshots,
             resetPreserved,
             targetFiles,
-            lockV3
+            lockV3,
+            deployedRid
         );
 
     internal static DeployResult DeployInTransaction(
@@ -87,7 +89,8 @@ public static class Deployer
         bool force = false,
         IReadOnlyDictionary<string, string>? adoptedSnapshots = null,
         bool resetPreserved = false,
-        Seiko.LockV3.SeikoLock? lockV3 = null
+        Seiko.LockV3.SeikoLock? lockV3 = null,
+        string? deployedRid = null
     ) =>
         DeployCore(
             root,
@@ -103,7 +106,8 @@ public static class Deployer
             adoptedSnapshots,
             resetPreserved,
             targetFiles: null,
-            lockV3
+            lockV3,
+            deployedRid
         );
 
     private static DeployResult DeployCore(
@@ -120,7 +124,8 @@ public static class Deployer
         IReadOnlyDictionary<string, string>? adoptedSnapshots,
         bool resetPreserved,
         IReadOnlyDictionary<string, DeployedFile>? targetFiles,
-        Seiko.LockV3.SeikoLock? lockV3
+        Seiko.LockV3.SeikoLock? lockV3,
+        string? deployedRid
     )
     {
         root = Path.GetFullPath(root);
@@ -172,17 +177,18 @@ public static class Deployer
         }
 
         var statePath = Path.Combine(stateDirectory, "state.json");
-        var state = File.Exists(statePath)
+        var hadState = File.Exists(statePath);
+        var state = hadState
             ? JsonSerializer.Deserialize(
                 File.ReadAllBytes(statePath),
                 SeikoJsonContext.Default.LocalState
             ) ?? new LocalState()
             : new LocalState();
-        if (state.SchemaVersion != LocalState.CurrentSchemaVersion)
+        if (!DeploymentState.IsReadableSchema(state.SchemaVersion))
         {
-            // v0 accepts exactly one local state format: an old one is a hard
-            // error, not a silent reset, so an upgrade cannot look like an
-            // empty root and deploy over the old environment.
+            // v0 accepts the current and the transitional v3 state: anything
+            // older is a hard error, not a silent reset, so an upgrade cannot
+            // look like an empty root and deploy over the old environment.
             throw new SeikoException(
                 $"unsupported deployment state schemaVersion {state.SchemaVersion}",
                 "io"
@@ -211,6 +217,11 @@ public static class Deployer
             }
 
             PathSafety.EnsureNoLinks(root, relative);
+        }
+
+        if (hadState)
+        {
+            DeploymentState.RequireRecordedRid(state, "deployment state");
         }
 
         var managed = new HashSet<string>(state.Files.Keys, StringComparer.Ordinal);
@@ -447,9 +458,16 @@ public static class Deployer
             .OrderBy(relative => relative, StringComparer.Ordinal)
             .ToList();
 
+        var actualRid = DeploymentState.NormalizeRid(
+            deployedRid ?? state.Rid ?? lockFile.Target?.Rid,
+            "deployment rid"
+        );
+        var fullLockV3 = lockV3 ?? LockV3Projection.FromLegacy(lockFile);
         var newState = new LocalState
         {
+            SchemaVersion = LocalState.CurrentSchemaVersion,
             Generation = generationOverride ?? state.Generation + 1,
+            Rid = actualRid,
             Files = desired
                 .Where(pair => !preservedHere.Contains(pair.Key))
                 .ToDictionary(
@@ -846,20 +864,15 @@ public static class Deployer
                 configSnapshot,
                 adoptedSources,
                 staging,
-                lockV3
+                fullLockV3
             );
             WriteInstalledManifests(installedPaths, sei);
             if (writeLock)
             {
-                var lockPath = Path.Combine(root, "seiko.lock.json");
-                if (lockV3 is not null)
-                {
-                    Seiko.LockV3.LockFile.Write(lockPath, lockV3);
-                }
-                else
-                {
-                    LockFile.Write(lockPath, lockFile);
-                }
+                Seiko.LockV3.LockFile.Write(
+                    Path.Combine(root, "seiko.lock.json"),
+                    fullLockV3
+                );
             }
 
             transaction.Commit();
@@ -1436,14 +1449,8 @@ public static class Deployer
             Path.Combine(directory, "state.json"),
             JsonSerializer.Serialize(state, SeikoJsonContext.Default.LocalState)
         );
-        if (lockV3 is not null)
-        {
-            Seiko.LockV3.LockFile.Write(Path.Combine(directory, "lock.json"), lockV3);
-        }
-        else
-        {
-            LockFile.Write(Path.Combine(directory, "lock.json"), lockFile);
-        }
+        var snapshotLock = lockV3 ?? LockV3Projection.FromLegacy(lockFile);
+        Seiko.LockV3.LockFile.Write(Path.Combine(directory, "lock.json"), snapshotLock);
 
         WriteAtomic(Path.Combine(directory, "seiko.conf"), config);
 
