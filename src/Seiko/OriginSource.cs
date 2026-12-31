@@ -201,8 +201,29 @@ internal sealed class OriginSource : ISeiSource
             return null;
         }
 
-        var exact = OriginSnapshot.SnapshotPath(StoreRoot, name, digest);
-        return File.Exists(exact) ? exact : null;
+        // The digest must be bound to the snapshot's actual bytes before the
+        // fallback reads its manifest, relations or version. Every snapshot
+        // fallback path (live resolution, discovery and locked replay) goes
+        // through here, so a wrong file under the expected digest name cannot
+        // be accepted as the locked input (lock-format-v3 §8.3).
+        var expected = Hashing.NormalizeSha256(digest);
+        var exact = OriginSnapshot.SnapshotPath(StoreRoot, name, expected);
+        if (!File.Exists(exact))
+        {
+            return null;
+        }
+
+        var actual = DigestOf(exact);
+        if (!string.Equals(actual, expected, StringComparison.Ordinal))
+        {
+            throw new SeikoException(
+                $"{name}: origin snapshot '{Path.GetFileName(exact)}' does not match its digest "
+                    + $"({expected} expected, {actual} read)",
+                "checksum"
+            );
+        }
+
+        return exact;
     }
 
     private string? ExpectedSnapshotDigest(string name, string storedPath)

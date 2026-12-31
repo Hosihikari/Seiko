@@ -286,6 +286,40 @@ public sealed class OriginTests
     }
 
     [Fact]
+    public void Frozen_RejectsBoundOriginSnapshotWhoseBytesDoNotMatchTheLock()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var client = new SeikoClient();
+        var path = fixture.WriteOrigin("hello", "1.0.0", "hello.txt", "one");
+        client.Add(fixture.Root, fixture.Rel(path), storeRoot: fixture.StoreDirectory);
+        var digest = Assert.Single(client.ReadLock(fixture.Root)!.Sei).Artifact.Sha256;
+        var snapshot = OriginSnapshot.SnapshotPath(
+            fixture.StoreDirectory,
+            "hello",
+            digest
+        );
+        var replacement = fixture.WriteOrigin(
+            "hello",
+            "2.0.0",
+            "hello.txt",
+            "two",
+            fileName: "hello-v2.sei"
+        );
+        File.Copy(Path.Combine(fixture.Root, replacement), snapshot, overwrite: true);
+        File.Delete(Path.Combine(fixture.Root, replacement));
+        File.Delete(Path.Combine(fixture.Root, path));
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Sync(fixture.Root, fixture.StoreDirectory, mode: SyncMode.Frozen)
+        );
+
+        Assert.Equal("checksum", error.Code);
+        Assert.Contains("snapshot", error.Message);
+        Assert.Equal("one", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+    }
+
+    [Fact]
     public void Sync_FollowsANewVersion()
     {
         using var fixture = new Fixture();
@@ -523,6 +557,51 @@ public sealed class OriginTests
         var written = client.Lock(fixture.Root, fixture.StoreDirectory);
         Assert.Equal(2, written.Lock.Sei.Sum(sei => sei.Artifacts.Count));
         Assert.False(File.Exists(Path.Combine(fixture.Root, "dist", "demo-any.sei")));
+    }
+
+    [Fact]
+    public void Lock_RejectsBoundOriginSnapshotWhoseBytesDoNotMatchTheLock()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "win", fileName: "demo-win.sei");
+        fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "any", fileName: "demo-any.sei");
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-win.sei\", \"dist/demo-any.sei\"",
+            "selectors = [ { rid = \"win-x64\" }, { rid = \"*\" } ]"
+        );
+        var client = new SeikoClient();
+        client.Add(
+            fixture.Root,
+            fixture.Rel("dist/demo-win.sei"),
+            storeRoot: fixture.StoreDirectory
+        );
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var before = File.ReadAllBytes(lockPath);
+        var locked = V3.LockFile.Read(lockPath)!;
+        var wildcard = locked
+            .Sei.SelectMany(sei => sei.Artifacts)
+            .Single(artifact => artifact.OriginPath == "dist/demo-any.sei");
+        var snapshot = OriginSnapshot.SnapshotPath(
+            fixture.StoreDirectory,
+            "demo",
+            wildcard.Sha256
+        );
+        Assert.True(File.Exists(snapshot));
+        var replacement = fixture.WriteOrigin("demo", "2.0.0", "demo.txt", "v2");
+        File.Copy(Path.Combine(fixture.Root, replacement), snapshot, overwrite: true);
+        File.Delete(Path.Combine(fixture.Root, replacement));
+        File.Delete(Path.Combine(fixture.Root, "dist", "demo-any.sei"));
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["linux-x64"])
+        );
+
+        Assert.Equal("checksum", error.Code);
+        Assert.Contains("snapshot", error.Message);
+        Assert.Equal(before, File.ReadAllBytes(lockPath));
     }
 
     [Fact]
