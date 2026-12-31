@@ -192,4 +192,39 @@ public sealed class AddTests
 
         Assert.Equal("[1.0.0,2.0.0)", Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version);
     }
+
+    [Fact]
+    public void Add_AcceptsUtf8BomInRootLock()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "hello" } }],
+            }
+        );
+        fixture.AddSei(
+            "other",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["other.txt"] = "other" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        File.WriteAllBytes(
+            lockPath,
+            new byte[] { 0xEF, 0xBB, 0xBF }.Concat(File.ReadAllBytes(lockPath)).ToArray()
+        );
+
+        client.Add(fixture.Root, "other", storeRoot: fixture.StoreDirectory);
+
+        Assert.Contains(ConfigLoader.Load(fixture.Root).Sei, spec => spec.Name == "other");
+        Assert.Contains(client.ReadLock(fixture.Root)!.Sei, sei => sei.Name == "other");
+    }
 }

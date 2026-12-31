@@ -1285,4 +1285,71 @@ public sealed class LockV3SyncTests
         Assert.Equal(2, conflictExit);
         Assert.Equal("usage", JsonNode.Parse(conflictOut)!["error"]!["code"]!.GetValue<string>());
     }
+
+    [Fact]
+    public void CompatLockReader_AcceptsUtf8BomForV3AndLegacyLocks()
+    {
+        using var fixture = new Fixture();
+        AddHello(fixture);
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var lockPath = LockPath(fixture);
+
+        File.WriteAllBytes(
+            lockPath,
+            new byte[] { 0xEF, 0xBB, 0xBF }.Concat(File.ReadAllBytes(lockPath)).ToArray()
+        );
+
+        var full = LockFile.ReadV3(lockPath);
+        Assert.NotNull(full);
+        Assert.Equal(["hello"], full!.Sei.Select(sei => sei.Name));
+        Assert.Equal(
+            V3.LockFile.Serialize(full),
+            V3.LockFile.Serialize(V3.LockFile.Read(lockPath)!)
+        );
+        var legacy = LockFile.Read(lockPath);
+        Assert.NotNull(legacy);
+        Assert.Equal(["hello"], legacy!.Sei.Select(sei => sei.Name));
+
+        var legacyBytes = JsonSerializer.SerializeToUtf8Bytes(
+            legacy,
+            SeikoJsonContext.Default.SeikoLock
+        );
+        File.WriteAllBytes(
+            lockPath,
+            new byte[] { 0xEF, 0xBB, 0xBF }.Concat(legacyBytes).ToArray()
+        );
+
+        Assert.Null(LockFile.ReadV3(lockPath));
+        var parsedLegacy = LockFile.Read(lockPath);
+        Assert.NotNull(parsedLegacy);
+        Assert.Equal(["hello"], parsedLegacy!.Sei.Select(sei => sei.Name));
+    }
+
+    [Fact]
+    public void CacheClean_AcceptsUtf8BomV3RootLock()
+    {
+        using var fixture = new Fixture();
+        AddHello(fixture);
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        var digest = Assert.Single(ReadLock(fixture).Sei).Artifacts.Single().Sha256;
+        var stale = Path.Combine(fixture.StoreDirectory, new string('a', 64));
+        Directory.CreateDirectory(stale);
+        File.WriteAllText(Path.Combine(stale, "junk"), "junk");
+        var lockPath = LockPath(fixture);
+        File.WriteAllBytes(
+            lockPath,
+            new byte[] { 0xEF, 0xBB, 0xBF }.Concat(File.ReadAllBytes(lockPath)).ToArray()
+        );
+
+        var clean = client.CacheClean(fixture.Root, fixture.StoreDirectory);
+
+        Assert.Equal(1, clean.Removed);
+        Assert.False(Directory.Exists(stale));
+        Assert.True(Directory.Exists(Path.Combine(fixture.StoreDirectory, digest)));
+        Assert.Equal(0xEF, File.ReadAllBytes(lockPath)[0]);
+    }
 }
