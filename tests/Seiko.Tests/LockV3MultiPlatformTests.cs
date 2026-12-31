@@ -518,20 +518,123 @@ public sealed class LockV3MultiPlatformTests
         );
     }
 
-    [Fact]
-    public void Origin_UnsupportedConcreteWhileOtherSolved_IsEncodedExplicitly()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Origin_SameVersionFilesBindVersionRelationsToTheirOwnArtifact(
+        bool concreteFirst
+    )
     {
         using var fixture = new Fixture();
-        fixture.AddSei("dep", Version("2.0.0", Art(content: "dep")));
-        fixture.WriteConfig("win-x64", new SpecFixture("demo"), new SpecFixture("dep"));
-        // The concrete file is first in path order, so win-x64 takes its
-        // version-level dependency while Other only sees the wildcard file.
+        fixture.AddSei("common", Version("1.0.0", Art(content: "common")));
+        fixture.AddSei("win-runtime", Version("1.0.0", Art(content: "win-runtime")));
+        fixture.WriteConfig("win-x64", new SpecFixture("demo"));
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "bin/demo.txt",
+            "any",
+            rid: null,
+            fileName: "demo-any.sei",
+            dependencies: [("common", "[1.0.0]")]
+        );
         fixture.WriteOrigin(
             "demo",
             "1.0.0",
             "bin/demo.txt",
             "win",
-            rid: "win-x64",
+            rid: null,
+            fileName: "demo-win.sei",
+            dependencies: [("win-runtime", "[1.0.0]")]
+        );
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            concreteFirst
+                ? ["dist/demo-win.sei", "dist/demo-any.sei"]
+                : ["dist/demo-any.sei", "dist/demo-win.sei"],
+            concreteFirst
+                ? ["{ rid = \"win-x64\" }", "{ rid = \"*\" }"]
+                : ["{ rid = \"*\" }", "{ rid = \"win-x64\" }"],
+            new SpecFixture("demo")
+        );
+
+        var result = Resolve(fixture);
+
+        var coverage = Assert.IsType<V3.LockCoverage>(result.Lock.Coverage);
+        Assert.Equal(["win-x64"], coverage.Supported);
+        Assert.Empty(coverage.Unsupported);
+        Assert.True(coverage.Other);
+
+        var win = result.Find("win-x64")!;
+        Assert.True(win.Supported);
+        Assert.Equal(
+            "dist/demo-win.sei",
+            Normalize(win.Resolved.Single(item => item.Name == "demo").Artifact.OriginPath!)
+        );
+        Assert.Equal(
+            ["win-runtime"],
+            win.Resolved
+                .Single(item => item.Name == "demo")
+                .Entry.Dependencies.Select(item => item.Name)
+        );
+        var winDemo = result.Lock.Slice("win-x64").Find("demo")!;
+        Assert.Equal("dist/demo-win.sei", winDemo.Artifact.OriginPath);
+        Assert.Equal(["win-runtime"], winDemo.Dependencies.Select(item => item.Name));
+        Assert.NotNull(result.Lock.Slice("win-x64").Find("win-runtime"));
+        Assert.Null(result.Lock.Slice("win-x64").Find("common"));
+
+        var other = result.Find(ResolutionTarget.Other)!;
+        Assert.True(other.Supported);
+        Assert.Equal(
+            "dist/demo-any.sei",
+            Normalize(other.Resolved.Single(item => item.Name == "demo").Artifact.OriginPath!)
+        );
+        Assert.Equal(
+            ["common"],
+            other.Resolved
+                .Single(item => item.Name == "demo")
+                .Entry.Dependencies.Select(item => item.Name)
+        );
+        var otherDemo = result.Lock.Slice(ResolutionTarget.Other).Find("demo")!;
+        Assert.Equal("dist/demo-any.sei", otherDemo.Artifact.OriginPath);
+        Assert.Equal(["common"], otherDemo.Dependencies.Select(item => item.Name));
+        Assert.NotNull(result.Lock.Slice(ResolutionTarget.Other).Find("common"));
+        Assert.Null(result.Lock.Slice(ResolutionTarget.Other).Find("win-runtime"));
+
+        // Version-level relations differ between the two files, so the lock
+        // carries one node per manifest instead of one shared version node.
+        var demoNodes = result.Lock.Sei.Where(item => item.Name == "demo").ToList();
+        Assert.Equal(2, demoNodes.Count);
+        Assert.Contains(
+            demoNodes,
+            node =>
+                node.Dependencies.Select(item => item.Name).SequenceEqual(["win-runtime"])
+                && node.Artifacts.Single().OriginPath == "dist/demo-win.sei"
+        );
+        Assert.Contains(
+            demoNodes,
+            node =>
+                node.Dependencies.Select(item => item.Name).SequenceEqual(["common"])
+                && node.Artifacts.Single().OriginPath == "dist/demo-any.sei"
+        );
+    }
+
+    [Fact]
+    public void Origin_ConcreteVersionDependencyUnsolvable_FallsBackToWildcardFile()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei("dep", Version("2.0.0", Art(content: "dep")));
+        fixture.WriteConfig("win-x64", new SpecFixture("demo"), new SpecFixture("dep"));
+        // The concrete file's manifest cannot resolve its version dependency,
+        // so win-x64 falls back to the wildcard file's own manifest instead of
+        // inheriting the concrete manifest's relations.
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "bin/demo.txt",
+            "win",
+            rid: null,
             fileName: "demo-win.sei",
             dependencies: [("dep", "[1.0.0]")]
         );
@@ -554,22 +657,22 @@ public sealed class LockV3MultiPlatformTests
 
         var result = Resolve(fixture);
 
-        var coverage = Assert.IsType<V3.LockCoverage>(result.Lock.Coverage);
-        Assert.Empty(coverage.Supported);
-        Assert.Equal(["win-x64"], coverage.Unsupported);
-        Assert.True(coverage.Other);
-        Assert.False(result.Find("win-x64")!.Supported);
+        Assert.Null(result.Lock.Coverage);
+        Assert.True(result.Find("win-x64")!.Supported);
         Assert.True(result.Find(ResolutionTarget.Other)!.Supported);
-        Assert.False(result.Lock.Slice("win-x64").Supported);
-        Assert.True(result.Lock.Slice(ResolutionTarget.Other).Supported);
+        Assert.Equal(
+            "dist/demo-any.sei",
+            Normalize(result.Find("win-x64")!.Resolved.Single(item => item.Name == "demo").Artifact.OriginPath!)
+        );
         var demo = result.Lock.Sei.Single(item => item.Name == "demo");
+        Assert.Empty(demo.Dependencies);
         var artifact = Assert.Single(demo.Artifacts);
         Assert.Null(artifact.Rid);
-        Assert.True(artifact.When!.Other);
-        Assert.Empty(artifact.When.Rids);
+        Assert.Null(artifact.When);
+        Assert.Equal("dist/demo-any.sei", artifact.OriginPath);
         Assert.Equal(
-            SliceStatus.Unsolvable,
-            LockSliceBuilder.Evaluate(result.Lock, ResolutionTarget.Concrete("win-x64")).Status
+            "dist/demo-any.sei",
+            result.Lock.Slice("win-x64").Find("demo")!.Artifact.OriginPath
         );
         var serialized = V3.LockFile.Serialize(result.Lock);
         Assert.Equal(serialized, V3.LockFile.Serialize(V3.LockFile.Parse(serialized)));
