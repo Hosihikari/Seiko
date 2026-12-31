@@ -1366,13 +1366,13 @@ public sealed class Resolver
         var seenVersions = new HashSet<NuGetVersion>();
         // Origin files may declare the same version with different
         // version-level relations; OriginSource groups equal relations into
-        // one node and leaves the rest as distinct nodes to choose from. A
-        // wrapper (the offline probe) can hide the source instance, so the
-        // origin metadata on the index is the reliable marker.
+        // one node and leaves the rest as distinct nodes to choose from. The
+        // public origin fields on an index are only display data an ordinary
+        // index can carry too; use the source instance or the internal mark
+        // OriginSource places on its read model, which the offline probe
+        // forwards unchanged.
         var allowDuplicateVersions =
-            string.Equals(source.Id, OriginPaths.SourceId, StringComparison.Ordinal)
-            || index.OriginPaths is not null
-            || index.OriginSelectors is not null;
+            SourceInterop.IsOrigin(source) || index.FromOrigin;
         if (!_validatedIndexes.Contains(index))
         {
             SourceValidation.EnsureIndex(index, source.Id, "resolve");
