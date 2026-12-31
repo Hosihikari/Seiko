@@ -1524,6 +1524,7 @@ public sealed partial class SeikoClient
             V3.SeikoLock? existingV3 = null;
             IReadOnlyList<string> precheckRids = [TargetRid(config)];
             SortedSet<string>? discoveryMissing = null;
+            SeikoException? discoveryFailure = null;
             if (noSync)
             {
                 // A no-deploy run solves the lock's target scope, not the
@@ -1539,7 +1540,7 @@ public sealed partial class SeikoClient
                 }
                 else
                 {
-                    (precheckRids, discoveryMissing) = AutoPrecheckRids(
+                    (precheckRids, discoveryMissing, discoveryFailure) = AutoPrecheckRids(
                         config,
                         storePath,
                         root,
@@ -1559,7 +1560,8 @@ public sealed partial class SeikoClient
                 allowPrerelease,
                 allowCritical,
                 latestInstallable,
-                originFiles
+                originFiles,
+                discoveryFailure
             );
             if (discoveryMissing is not null)
             {
@@ -2262,7 +2264,8 @@ public sealed partial class SeikoClient
     // is prechecked too.
     private static (
         IReadOnlyList<string> Rids,
-        SortedSet<string> Missing
+        SortedSet<string> Missing,
+        SeikoException? Failure
     ) AutoPrecheckRids(
         SeikoConfig config,
         string storePath,
@@ -2273,6 +2276,7 @@ public sealed partial class SeikoClient
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
         var rids = new SortedSet<string>(StringComparer.Ordinal);
+        SeikoException? discoveryFailure = null;
         var budget = new V3.ResolutionBudget();
         var sources = new List<ISeiSource>();
         var owned = new List<IDisposable>();
@@ -2325,10 +2329,13 @@ public sealed partial class SeikoClient
                     )
                 );
             }
-            catch (SeikoException)
+            catch (SeikoException ex)
             {
-                // Verification below hits the same failure per platform and
-                // still reports the gaps collected so far.
+                // Keep a real discovery failure alongside the per-platform
+                // results: it must not depend on which platform happens to be
+                // checked next, and some candidate metadata is never reached
+                // by the per-platform probes.
+                discoveryFailure = ex;
             }
 
             if (existingV3 is not null)
@@ -2370,7 +2377,7 @@ public sealed partial class SeikoClient
 
         var ordered = rids.ToList();
         ordered.Add("*");
-        return (ordered, missing);
+        return (ordered, missing, discoveryFailure);
     }
 
     // An offline index source whose unread cache entry is recorded before the
@@ -2434,11 +2441,16 @@ public sealed partial class SeikoClient
         bool allowPrerelease,
         bool allowCritical,
         bool latestInstallable,
-        OriginFileCache originFiles
+        OriginFileCache originFiles,
+        SeikoException? discoveryFailure
     )
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
-        SeikoException? failure = null;
+        var failures = new List<SeikoException>();
+        if (discoveryFailure is not null)
+        {
+            failures.Add(discoveryFailure);
+        }
         var incomplete = false;
         // Every RID keeps its own selector context; the shared cache is the
         // one immutable manifest/digest view for this precheck, including
@@ -2462,24 +2474,79 @@ public sealed partial class SeikoClient
             incomplete |= result.Incomplete;
             if (result.Failure is not null)
             {
-                failure =
-                    failure is null
-                        ? result.Failure
-                        : new SeikoException(
-                            $"{failure.Message}; also: {result.Failure.Message}",
-                            failure.Code ?? result.Failure.Code ?? "source",
-                            failure
-                        )
-                        {
-                            Hint = failure.Hint,
-                            HintKey = failure.HintKey,
-                            IsUnsolvable =
-                                failure.IsUnsolvable && result.Failure.IsUnsolvable,
-                        };
+                failures.Add(result.Failure);
             }
         }
 
-        return new OfflineMetadata.VerifyResult(missing, failure, incomplete);
+        return new OfflineMetadata.VerifyResult(
+            missing,
+            CombinePrecheckFailures(failures),
+            incomplete
+        );
+    }
+
+    // Automatic coverage allows a platform to be normally unsolvable, while
+    // a real operation failure (missing origin, checksum, source, budget) is
+    // not a platform verdict. When both are present, the real failure owns
+    // the code, hint and inner exception regardless of the order platforms
+    // were checked; its message still summarizes the other failures and the
+    // caller still merges in every cache gap.
+    private static SeikoException? CombinePrecheckFailures(
+        IReadOnlyList<SeikoException> failures
+    )
+    {
+        if (failures.Count == 0)
+        {
+            return null;
+        }
+
+        var primary =
+            failures.FirstOrDefault(failure => !failure.IsUnsolvable) ?? failures[0];
+        if (failures.Count == 1)
+        {
+            return primary;
+        }
+
+        var distinct = new List<SeikoException> { primary };
+        var seen = new HashSet<(string? Code, string Message)>
+        {
+            (primary.Code, primary.Message),
+        };
+        foreach (var failure in failures)
+        {
+            if (ReferenceEquals(failure, primary))
+            {
+                continue;
+            }
+
+            if (seen.Add((failure.Code, failure.Message)))
+            {
+                distinct.Add(failure);
+            }
+        }
+
+        if (distinct.Count == 1)
+        {
+            return primary;
+        }
+
+        var code =
+            primary.Code
+            ?? failures
+                .FirstOrDefault(failure => !failure.IsUnsolvable && failure.Code is not null)
+                ?.Code
+            ?? failures.FirstOrDefault(failure => failure.Code is not null)?.Code
+            ?? "source";
+        return new SeikoException(
+            string.Join("; also: ", distinct.Select(failure => failure.Message)),
+            code,
+            primary
+        )
+        {
+            Hint = primary.Hint,
+            HintKey = primary.HintKey,
+            IsUnsolvable = primary.IsUnsolvable,
+        };
     }
 
     // The old slice is a per-platform preference, exactly as the full solve's
