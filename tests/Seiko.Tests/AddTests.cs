@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace Seiko.Tests;
@@ -127,6 +128,48 @@ public sealed class AddTests
         Assert.Equal("[1.2.3,2.0.0)", Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version);
         Assert.Contains("name = \"hello\"", File.ReadAllText(configPath));
         Assert.False(File.Exists(Path.Combine(stateDirectory, "transaction.json")));
+    }
+
+    [Fact]
+    public void Add_RejectsInvalidNuGetNamesWithUsageError()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var client = new SeikoClient();
+        foreach (
+            var name in new[]
+            {
+                "bad..name",
+                "bad--name",
+                "bad name",
+                ".leading",
+                "-leading",
+                new string('a', 101),
+                "包",
+            }
+        )
+        {
+            var error = Assert.Throws<SeikoException>(() =>
+                client.Add(fixture.Root, name, storeRoot: fixture.StoreDirectory)
+            );
+            Assert.Equal("usage", error.Code);
+            Assert.Contains("invalid sei name", error.Message);
+        }
+
+        var (stdout, _, exitCode) = Cli.Run([
+            "add",
+            "bad..name",
+            "--root",
+            fixture.Root,
+            "--store",
+            fixture.StoreDirectory,
+            "--json",
+            "--quiet",
+        ]);
+        Assert.NotEqual(0, exitCode);
+        var envelope = JsonNode.Parse(stdout)!;
+        Assert.Equal("usage", envelope["error"]!["code"]!.GetValue<string>());
+        Assert.Contains("invalid sei name", envelope["error"]!["message"]!.GetValue<string>());
     }
 
     [Fact]

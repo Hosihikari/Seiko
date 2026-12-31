@@ -373,15 +373,99 @@ public sealed class LockV3Tests
             canonical.Select(V3.LockRelations.Encode)
         );
 
-        Assert.True(
-            V3.LockRelations.TryDecode("pkg@part@[1.0.0]", out var atName, out _)
+        Assert.False(
+            V3.LockRelations.TryDecode("pkg@part@[1.0.0]", out _, out var atNameError)
         );
-        Assert.Equal("pkg@part", atName.Name);
-        Assert.Equal("[1.0.0]", atName.Version);
+        Assert.Contains("invalid package name", atNameError);
 
         Assert.False(V3.LockRelations.TryDecode("demo@", out _, out _));
         Assert.False(V3.LockRelations.TryDecode("@1.0.0", out _, out _));
         Assert.False(V3.LockRelations.TryDecode("bad/name@[1.0.0]", out _, out _));
+    }
+
+    [Fact]
+    public void Relations_RestrictedAsciiNamesRoundTripAndRejectAtSigns()
+    {
+        Assert.Equal("pkg.part", V3.LockRelations.Encode(Rel("pkg.part")));
+        Assert.Equal(
+            "pkg-part_1@[1.0.0]",
+            V3.LockRelations.Encode(Rel("pkg-part_1", "[1.0.0]"))
+        );
+        Assert.Equal("_digit9.a-b", V3.LockRelations.Encode(Rel("_digit9.a-b")));
+
+        Assert.True(V3.LockRelations.TryDecode("pkg.part", out var plain, out _));
+        Assert.Equal("pkg.part", plain.Name);
+        Assert.Null(plain.Version);
+        Assert.True(
+            V3.LockRelations.TryDecode("pkg-part_1@[1.0.0]", out var ranged, out _)
+        );
+        Assert.Equal("pkg-part_1", ranged.Name);
+        Assert.Equal("[1.0.0]", ranged.Version);
+        Assert.True(
+            V3.LockRelations.TryDecode(
+                V3.LockRelations.Encode(Rel("_digit9.a-b", "[1.0.0,2.0.0)")),
+                out var roundTrip,
+                out _
+            )
+        );
+        Assert.Equal("_digit9.a-b", roundTrip.Name);
+        Assert.Equal("[1.0.0,2.0.0)", roundTrip.Version);
+
+        var encodeError = Assert.Throws<SeikoException>(() =>
+            V3.LockRelations.Encode(Rel("pkg@part"))
+        );
+        Assert.Equal("lock", encodeError.Code);
+        Assert.Contains("invalid relation name 'pkg@part'", encodeError.Message);
+
+        var canonical = V3.LockRelations.Canonicalize(
+            [Rel("pkg.part", "[1.0.0]"), Rel("pkg.part", "[1.0]")],
+            "test"
+        );
+        Assert.Equal("pkg.part@[1.0.0]", V3.LockRelations.Encode(Assert.Single(canonical)));
+        var keyError = Assert.Throws<SeikoException>(() =>
+            V3.LockRelations.Key([Rel("pkg..part")], "test")
+        );
+        Assert.Contains("invalid package name 'pkg..part'", keyError.Message);
+
+        Assert.False(V3.LockRelations.TryDecode("pkg@part", out _, out var plainError));
+        Assert.Contains("invalid version range", plainError);
+    }
+
+    [Fact]
+    public void Parse_RejectsAtSignNamesInDirectPackagesAndRelations()
+    {
+        var directError = Assert.Throws<SeikoException>(() =>
+            V3.LockFile.Parse(Mutate(root => root["direct"] = new JsonArray("pkg@part")))
+        );
+        Assert.Equal("lock", directError.Code);
+        Assert.Contains("direct contains invalid package name 'pkg@part'", directError.Message);
+
+        var packageError = Assert.Throws<SeikoException>(() =>
+            V3.LockFile.Parse(Mutate(root => PackageNode(root)["name"] = "pkg@part"))
+        );
+        Assert.Equal("lock", packageError.Code);
+        Assert.Contains("invalid package name 'pkg@part'", packageError.Message);
+
+        var relationError = Assert.Throws<SeikoException>(() =>
+            V3.LockFile.Parse(
+                Mutate(root =>
+                    ArtifactNode(root)["dependencies"] = new JsonArray("pkg@part@[1.0.0]")
+                )
+            )
+        );
+        Assert.Equal("lock", relationError.Code);
+        Assert.Contains("invalid package name", relationError.Message);
+        Assert.Contains("pkg@part@[1.0.0]", relationError.Message);
+
+        var plainRelationError = Assert.Throws<SeikoException>(() =>
+            V3.LockFile.Parse(
+                Mutate(root =>
+                    ArtifactNode(root)["dependencies"] = new JsonArray("pkg@part")
+                )
+            )
+        );
+        Assert.Equal("lock", plainRelationError.Code);
+        Assert.Contains("invalid version range", plainRelationError.Message);
     }
 
     [Fact]

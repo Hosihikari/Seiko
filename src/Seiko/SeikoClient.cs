@@ -2129,6 +2129,11 @@ public sealed partial class SeikoClient
             throw new SeikoException("add requires a sei name and optional @range", "usage");
         }
 
+        if (!SeiName.IsValid(name))
+        {
+            throw new SeikoException($"invalid sei name '{name}'", "usage");
+        }
+
         return new AddSpecification(name, version, null, specification);
     }
 

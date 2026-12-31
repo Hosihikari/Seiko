@@ -1,9 +1,10 @@
 namespace Seiko.LockV3;
 
 // The lock stores the four relation kinds as compact strings:
-// `name`, or `name@<normalized range>`. The last `@` separates name and range,
-// matching the CLI's `name@range` spelling. Sorting and deduplication happen on
-// the normalized range, never on raw input spelling.
+// `name`, or `name@<normalized range>`. Package names never contain `@`
+// (SeiName), so the last `@` unambiguously separates name and range, matching
+// the CLI's `name@range` spelling. Sorting and deduplication happen on the
+// normalized range, never on raw input spelling.
 public static class LockRelations
 {
     public static string Encode(SeiDependency relation)
