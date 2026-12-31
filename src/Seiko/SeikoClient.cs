@@ -136,7 +136,9 @@ public sealed partial class SeikoClient
         bool force = false,
         bool offline = false,
         bool resetPreserved = false,
-        SourceScope? preloaded = null
+        SourceScope? preloaded = null,
+        IReadOnlySet<string>? removedNames = null,
+        IReadOnlySet<string>? authorizedNames = null
     )
     {
         // `add <path>` resolves from a local file, so a normal resolution is
@@ -188,7 +190,9 @@ public sealed partial class SeikoClient
                 force,
                 offline,
                 resetPreserved,
-                preloaded
+                preloaded,
+                removedNames,
+                authorizedNames
             );
         }
         finally
@@ -222,7 +226,9 @@ public sealed partial class SeikoClient
         bool force,
         bool offline,
         bool resetPreserved,
-        SourceScope? preloaded
+        SourceScope? preloaded,
+        IReadOnlySet<string>? removedNames,
+        IReadOnlySet<string>? authorizedNames
     )
     {
         var pendingTransaction = false;
@@ -435,6 +441,12 @@ public sealed partial class SeikoClient
                     existingV3.Target?.Rids,
                     false
                 );
+                EnsureRemoveKeepsSelections(
+                    existingV3,
+                    full,
+                    removedNames,
+                    authorizedNames
+                );
                 EnsureOriginDigestsUnchanged(existingV3, full);
                 LockDiff.EnsureNoCoverageLoss(existingV3, full.Lock, full);
                 var current = CurrentResolution(full, rid);
@@ -493,6 +505,12 @@ public sealed partial class SeikoClient
                         existingV3,
                         existingV3.Target?.Rids,
                         false
+                    );
+                    EnsureRemoveKeepsSelections(
+                        existingV3,
+                        full,
+                        removedNames,
+                        authorizedNames
                     );
                     EnsureOriginDigestsUnchanged(existingV3, full);
                     LockDiff.EnsureNoCoverageLoss(existingV3, full.Lock, full);
@@ -1575,6 +1593,7 @@ public sealed partial class SeikoClient
             {
                 var rid = TargetRid(config);
                 IReadOnlyList<ResolvedSei> resolved;
+                PrePassResolution? prePass = null;
                 try
                 {
                     resolved = new Resolver(
@@ -1593,7 +1612,7 @@ public sealed partial class SeikoClient
                     // covered platform does; the full-platform run that follows
                     // still decides the real outcome. This pre-pass only picks
                     // default ranges and checks an authorized removal.
-                    resolved = ResolvePrePassAcrossPlatforms(
+                    prePass = ResolvePrePassAcrossPlatforms(
                         preloaded.Sources,
                         config,
                         root,
@@ -1602,6 +1621,7 @@ public sealed partial class SeikoClient
                         latestInstallable,
                         allowCritical
                     );
+                    resolved = prePass.Flattened;
                 }
 
                 foreach (var target in defaultRangeTargets)
@@ -1618,7 +1638,24 @@ public sealed partial class SeikoClient
 
                 if (existingLock is not null && removedNames.Count > 0)
                 {
-                    EnsureRemoveKeepsSelections(existingLock, resolved, removedNames, addNames);
+                    if (prePass?.Existing is not null)
+                    {
+                        EnsureRemoveKeepsSelections(
+                            prePass.Existing,
+                            prePass.Full,
+                            removedNames,
+                            addNames
+                        );
+                    }
+                    else
+                    {
+                        EnsureRemoveKeepsSelections(
+                            existingLock,
+                            resolved,
+                            removedNames,
+                            addNames
+                        );
+                    }
                 }
             }
 
@@ -1643,7 +1680,9 @@ public sealed partial class SeikoClient
                     offline,
                     resetPreserved,
                     preloaded,
-                    config.Origin
+                    config.Origin,
+                    removedNames: removedNames,
+                    authorizedNames: addNames
                 );
             }
 
@@ -1674,7 +1713,9 @@ public sealed partial class SeikoClient
                             latestInstallable,
                             allowCritical,
                             offline,
-                            transaction
+                            transaction,
+                            removedNames: removedNames,
+                            authorizedNames: addNames
                         )
                 );
             }
@@ -1699,7 +1740,9 @@ public sealed partial class SeikoClient
                     offline: offline,
                     resetPreserved: resetPreserved,
                     preloaded: preloaded,
-                    originsOverrideAllowed: true
+                    originsOverrideAllowed: true,
+                    removedNames: removedNames,
+                    authorizedNames: addNames
                 )
             );
         }
@@ -1760,7 +1803,9 @@ public sealed partial class SeikoClient
         bool offline = false,
         bool resetPreserved = false,
         SourceScope? preloaded = null,
-        IReadOnlyList<OriginSpec>? origins = null
+        IReadOnlyList<OriginSpec>? origins = null,
+        IReadOnlySet<string>? removedNames = null,
+        IReadOnlySet<string>? authorizedNames = null
     ) =>
         SyncLocked(
             root,
@@ -1784,7 +1829,9 @@ public sealed partial class SeikoClient
             force,
             offline,
             resetPreserved,
-            preloaded
+            preloaded,
+            removedNames,
+            authorizedNames
         );
 
     private static SyncResult WriteSpecsAndSync(
@@ -1959,7 +2006,7 @@ public sealed partial class SeikoClient
     // When that platform is unsupported but another covered platform solves,
     // use the full-platform result for the proposed declarations instead of
     // failing before the real full-platform solve runs.
-    private static IReadOnlyList<ResolvedSei> ResolvePrePassAcrossPlatforms(
+    private static PrePassResolution ResolvePrePassAcrossPlatforms(
         IReadOnlyList<ISeiSource> sources,
         SeikoConfig config,
         string root,
@@ -1998,13 +2045,20 @@ public sealed partial class SeikoClient
             allowCritical,
             regenerate: false
         );
-        return full
+        var flattened = full
             .Platforms.Where(platform => platform.Supported)
             .SelectMany(platform => platform.Resolved)
             .GroupBy(sei => sei.Name, StringComparer.Ordinal)
             .Select(group => group.First())
             .ToList();
+        return new PrePassResolution(existing, full, flattened);
     }
+
+    private sealed record PrePassResolution(
+        V3.SeikoLock? Existing,
+        V3.MultiPlatformResolution Full,
+        IReadOnlyList<ResolvedSei> Flattened
+    );
 
     private static void RequireOnline(bool offline, bool dryRun, string command) =>
         RequireOnline(offline, dryRun, command, null);
@@ -2187,6 +2241,7 @@ public sealed partial class SeikoClient
             string.Equals(origin.Name, name, StringComparison.Ordinal)
         );
 
+        var removedNames = new HashSet<string>(StringComparer.Ordinal) { name };
         var existingLock = LockFile.Read(Path.Combine(root, "seiko.lock"));
         SourceScope? preloaded = null;
         var preSession = new DownloadSession(jobs, cancellationToken);
@@ -2204,6 +2259,7 @@ public sealed partial class SeikoClient
             {
                 var rid = TargetRid(config);
                 IReadOnlyList<ResolvedSei> resolved;
+                PrePassResolution? prePass = null;
                 try
                 {
                     resolved = new Resolver(
@@ -2218,7 +2274,7 @@ public sealed partial class SeikoClient
                 }
                 catch (SeikoException ex) when (ex.Code == "resolve")
                 {
-                    resolved = ResolvePrePassAcrossPlatforms(
+                    prePass = ResolvePrePassAcrossPlatforms(
                         preloaded.Sources,
                         config,
                         root,
@@ -2227,14 +2283,27 @@ public sealed partial class SeikoClient
                         latestInstallable,
                         allowCritical
                     );
+                    resolved = prePass.Flattened;
                 }
 
-                EnsureRemoveKeepsSelections(
-                    existingLock!,
-                    resolved,
-                    new HashSet<string>(StringComparer.Ordinal) { name },
-                    new HashSet<string>(StringComparer.Ordinal)
-                );
+                if (prePass?.Existing is not null)
+                {
+                    EnsureRemoveKeepsSelections(
+                        prePass.Existing,
+                        prePass.Full,
+                        removedNames,
+                        authorized: null
+                    );
+                }
+                else
+                {
+                    EnsureRemoveKeepsSelections(
+                        existingLock!,
+                        resolved,
+                        removedNames,
+                        authorized: null
+                    );
+                }
             }
 
             if (dryRun)
@@ -2258,7 +2327,8 @@ public sealed partial class SeikoClient
                     offline,
                     resetPreserved,
                     preloaded,
-                    config.Origin
+                    config.Origin,
+                    removedNames: removedNames
                 );
             }
 
@@ -2289,7 +2359,8 @@ public sealed partial class SeikoClient
                             latestInstallable,
                             allowCritical,
                             offline,
-                            transaction
+                            transaction,
+                            removedNames: removedNames
                         ),
                     purge
                         ? transaction =>
@@ -2324,7 +2395,8 @@ public sealed partial class SeikoClient
                         force: force,
                         offline: offline,
                         resetPreserved: resetPreserved,
-                        preloaded: preloaded
+                        preloaded: preloaded,
+                        removedNames: removedNames
                     ),
                 purge
                     ? transaction =>
@@ -4906,7 +4978,8 @@ public sealed partial class SeikoClient
         SeikoLock existing,
         IReadOnlyList<ResolvedSei> resolved,
         IReadOnlySet<string> removed,
-        IReadOnlySet<string> authorized
+        IReadOnlySet<string>? authorized,
+        string? platform = null
     )
     {
         var byName = resolved.ToDictionary(sei => sei.Name, StringComparer.Ordinal);
@@ -4914,7 +4987,7 @@ public sealed partial class SeikoClient
         {
             if (
                 removed.Contains(locked.Name)
-                || authorized.Contains(locked.Name)
+                || (authorized?.Contains(locked.Name) ?? false)
                 || !byName.TryGetValue(locked.Name, out var current)
             )
             {
@@ -4941,9 +5014,64 @@ public sealed partial class SeikoClient
                 ", ",
                 removed.OrderBy(name => name, StringComparer.Ordinal)
             );
+            var platformText = platform is null ? "" : $" on '{platform}'";
             throw new SeikoException(
-                $"remove {removedText} would change {locked.Name} from {locked.Version}/{locked.Artifact.Sha256} to {current.Version}/{current.Artifact.Source.Sha256}; use `add {locked.Name} --remove {removedText}` to authorize re-resolution, or `add P --remove {removedText}` to keep the current artifact",
+                $"remove {removedText} would change {locked.Name}{platformText} from {locked.Version}/{locked.Artifact.Sha256} to {current.Version}/{current.Artifact.Source.Sha256}; use `add {locked.Name} --remove {removedText}` to authorize re-resolution, or `add P --remove {removedText}` to keep the current artifact",
                 "resolve"
+            );
+        }
+    }
+
+    // Removal authorization is a per-platform promise (ADR-0007): a package
+    // selected for each covered platform must keep the same version, artifact,
+    // original rid and group unless named by an authorized re-resolution. A
+    // full-platform solve must check each platform's own old/new pair;
+    // flattening by package name loses which selection belongs to which
+    // platform.
+    private static void EnsureRemoveKeepsSelections(
+        V3.SeikoLock? existing,
+        V3.MultiPlatformResolution resolution,
+        IReadOnlySet<string>? removed,
+        IReadOnlySet<string>? authorized
+    )
+    {
+        if (existing is null || removed is null || removed.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var platform in resolution.Platforms)
+        {
+            if (!platform.Supported)
+            {
+                continue;
+            }
+
+            V3.LockSlice slice;
+            try
+            {
+                slice = existing.Slice(platform.Target);
+            }
+            catch (SeikoException ex) when (ex.Code == "lock")
+            {
+                // A platform outside the old explicit target had no old
+                // selection to preserve.
+                continue;
+            }
+
+            if (!slice.Supported)
+            {
+                continue;
+            }
+
+            var rid = platform.Target.IsOther ? "*" : platform.Target.Rid!;
+            var legacy = LockV3Projection.FromSlice(existing, slice, rid);
+            EnsureRemoveKeepsSelections(
+                legacy,
+                platform.Resolved,
+                removed,
+                authorized,
+                rid
             );
         }
     }

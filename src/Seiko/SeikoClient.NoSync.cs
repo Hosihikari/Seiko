@@ -20,7 +20,9 @@ public sealed partial class SeikoClient
         bool latestInstallable,
         bool allowCritical,
         bool offline,
-        DeploymentTransaction transaction
+        DeploymentTransaction transaction,
+        IReadOnlySet<string>? removedNames = null,
+        IReadOnlySet<string>? authorizedNames = null
     )
     {
         var rid = TargetRid(config);
@@ -46,6 +48,7 @@ public sealed partial class SeikoClient
             existingV3?.Target?.Rids,
             false
         );
+        EnsureRemoveKeepsSelections(existingV3, resolution, removedNames, authorizedNames);
         EnsureOriginDigestsUnchanged(existingV3, resolution);
         if (existingV3 is not null)
         {
