@@ -126,9 +126,6 @@ public sealed class MultiPlatformResolver : IDisposable
             .Select(source => new SharedMetadataSource(source, _budget))
             .ToList();
         var originFiles = new OriginFileCache(_budget);
-        var originNames = _origins
-            .Select(spec => spec.Name)
-            .ToHashSet(StringComparer.Ordinal);
 
         IReadOnlyList<ISeiSource> SourcesFor(ResolutionTarget target)
         {
@@ -238,13 +235,16 @@ public sealed class MultiPlatformResolver : IDisposable
         }
         else
         {
-            var discoveredRids = DiscoverRids(
+            var discoveredRids = PlatformDiscovery.DiscoverRids(
                 specs,
                 preferenceSource,
                 regenerate,
                 baseWrappers,
-                originFiles,
-                originNames
+                _origins,
+                _root,
+                _storeRoot,
+                _budget,
+                originFiles
             );
 
             var results = new Dictionary<ResolutionTarget, TargetSolve>();
@@ -457,178 +457,6 @@ public sealed class MultiPlatformResolver : IDisposable
                 Supported = false,
                 Problem = ex.Message,
             };
-        }
-    }
-
-    private List<string> DiscoverRids(
-        IReadOnlyList<SeiSpec> specs,
-        SeikoLock? existingLock,
-        bool regenerate,
-        IReadOnlyList<SharedMetadataSource> baseWrappers,
-        OriginFileCache originFiles,
-        HashSet<string> originNames
-    )
-    {
-        var names = new Queue<string>();
-        var seenNames = new HashSet<string>(StringComparer.Ordinal);
-        var rids = new SortedSet<string>(StringComparer.Ordinal);
-
-        void AddName(string? name)
-        {
-            if (name is not null && SeiName.IsValid(name) && seenNames.Add(name))
-            {
-                names.Enqueue(name);
-            }
-        }
-
-        void AddRid(string? value)
-        {
-            if (RidIdentity.IsWildcard(value))
-            {
-                return;
-            }
-
-            var normalized = value!.Trim().ToLowerInvariant();
-            if (normalized.Length > 0)
-            {
-                rids.Add(normalized);
-            }
-        }
-
-        // Only dependencies pull another package into the graph. The other
-        // three relations constrain packages that are already introduced by a
-        // direct declaration or a dependency; reading their targets here would
-        // make discovery depend on unrelated metadata.
-        void AddDependencyNames(IEnumerable<SeiDependency>? relations)
-        {
-            foreach (var relation in relations ?? [])
-            {
-                if (relation is not null)
-                {
-                    AddName(relation.Name);
-                }
-            }
-        }
-
-        foreach (var spec in specs)
-        {
-            AddName(spec.Name);
-        }
-
-        if (!regenerate && existingLock is not null)
-        {
-            SeedLockRids(existingLock, AddRid);
-        }
-
-        if (_origins.Count > 0)
-        {
-            var discovery = new OriginSource(
-                _origins,
-                _root,
-                ResolutionTarget.Other,
-                _storeRoot,
-                originFiles,
-                existingLock
-            );
-            discovery.Discover(null, AddRid, name => AddName(name));
-        }
-
-        while (names.Count > 0)
-        {
-            var name = names.Dequeue();
-            if (originNames.Contains(name))
-            {
-                // The origin declaration answers this name before any
-                // configured source; OriginSource.Discover scanned every
-                // declared manifest already.
-                continue;
-            }
-
-            SeiIndex? index = null;
-            foreach (var source in baseWrappers)
-            {
-                index = source.GetSei(name);
-                if (index is not null)
-                {
-                    break;
-                }
-            }
-
-            if (index is null)
-            {
-                continue;
-            }
-
-            foreach (var version in index.Versions ?? [])
-            {
-                if (version is null)
-                {
-                    continue;
-                }
-
-                AddDependencyNames(version.Dependencies);
-                foreach (var artifact in version.Artifacts ?? [])
-                {
-                    if (artifact is null)
-                    {
-                        continue;
-                    }
-
-                    AddRid(artifact.Rid);
-                    AddDependencyNames(artifact.Dependencies);
-                    foreach (var group in artifact.DependencyGroups ?? [])
-                    {
-                        if (group is null)
-                        {
-                            continue;
-                        }
-
-                        AddDependencyNames(group.Dependencies);
-                    }
-                }
-            }
-        }
-
-        _budget.EnsureDiscoveredRids(rids.Count);
-        return rids.ToList();
-    }
-
-    private static void SeedLockRids(SeikoLock existingLock, Action<string?> addRid)
-    {
-        if (existingLock.Target is { } target)
-        {
-            foreach (var rid in target.Rids)
-            {
-                addRid(rid);
-            }
-        }
-
-        if (existingLock.Coverage is { } coverage)
-        {
-            foreach (var rid in coverage.Supported)
-            {
-                addRid(rid);
-            }
-
-            foreach (var rid in coverage.Unsupported)
-            {
-                addRid(rid);
-            }
-        }
-
-        foreach (var package in existingLock.Sei ?? [])
-        {
-            foreach (var artifact in package.Artifacts ?? [])
-            {
-                addRid(artifact.Rid);
-                if (artifact.When is { } when)
-                {
-                    foreach (var rid in when.Rids)
-                    {
-                        addRid(rid);
-                    }
-                }
-            }
         }
     }
 

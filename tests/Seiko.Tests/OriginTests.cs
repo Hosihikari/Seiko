@@ -7438,6 +7438,180 @@ public sealed class OriginTests
         );
     }
 
+    [Fact]
+    public void OfflineAddNoSync_AutoCoverage_ReportsMissingCachesForEverySolvedPlatform()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei(
+            "windows-lib",
+            new VersionFixture { Version = "1.0.0", Artifacts = [new ArtifactFixture()] }
+        );
+        fixture.AddSei(
+            "linux-lib",
+            new VersionFixture { Version = "1.0.0", Artifacts = [new ArtifactFixture()] }
+        );
+        fixture.WriteHttpConfig(server.BaseUrl, "win-x64");
+        var config = Path.Combine(fixture.Root, "seiko.conf");
+        var lines = File.ReadAllLines(config).ToList();
+        lines.RemoveAll(line => line.StartsWith("sei =", StringComparison.Ordinal));
+        lines.Add("sei = [ { name = \"demo\" } ]");
+        File.WriteAllLines(config, lines);
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "win",
+            rid: "win-x64",
+            dependencies: [("windows-lib", null)],
+            fileName: "demo-win.sei"
+        );
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "linux",
+            rid: "linux-x64",
+            dependencies: [("linux-lib", null)],
+            fileName: "demo-linux.sei"
+        );
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-win.sei\", \"dist/demo-linux.sei\"",
+            "selectors = [ { rid = \"win-x64\" }, { rid = \"linux-x64\" } ]"
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var locked = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
+        Assert.Equal(
+            ["linux-x64", "win-x64"],
+            locked.Coverage!.Supported
+        );
+        Assert.False(locked.Coverage.Other);
+
+        var index = new Uri(server.BaseUrl.TrimEnd('/') + "/index.json");
+        var windowsMetadata = MetadataCache.PathFor(
+            fixture.StoreDirectory,
+            new Uri(index, "sei/windows-lib.json").AbsoluteUri
+        );
+        var linuxMetadata = MetadataCache.PathFor(
+            fixture.StoreDirectory,
+            new Uri(index, "sei/linux-lib.json").AbsoluteUri
+        );
+        Assert.True(File.Exists(windowsMetadata));
+        Assert.True(File.Exists(linuxMetadata));
+        File.Delete(windowsMetadata);
+        File.Delete(linuxMetadata);
+        var fresh = fixture.WriteOrigin(
+            "fresh",
+            "1.0.0",
+            "fresh.txt",
+            "fresh",
+            fileName: "fresh.sei"
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Add(
+                fixture.Root,
+                fixture.Rel(fresh),
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: true
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("sei/windows-lib.json", error.Message);
+        Assert.Contains("sei/linux-lib.json", error.Message);
+    }
+
+    [Fact]
+    public void OfflineAddNoSync_AutoCoverage_ReportsNewlyDiscoveredPlatformCacheGap()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei(
+            "windows-lib",
+            new VersionFixture { Version = "1.0.0", Artifacts = [new ArtifactFixture()] }
+        );
+        fixture.AddSei(
+            "linux-lib",
+            new VersionFixture { Version = "1.0.0", Artifacts = [new ArtifactFixture()] }
+        );
+        fixture.WriteHttpConfig(server.BaseUrl, "win-x64");
+        var config = Path.Combine(fixture.Root, "seiko.conf");
+        var lines = File.ReadAllLines(config).ToList();
+        lines.RemoveAll(line => line.StartsWith("sei =", StringComparison.Ordinal));
+        lines.Add("sei = [ { name = \"demo\" } ]");
+        File.WriteAllLines(config, lines);
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "win",
+            rid: "win-x64",
+            dependencies: [("windows-lib", null)],
+            fileName: "demo-win.sei"
+        );
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "any",
+            fileName: "demo-any.sei"
+        );
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "\"dist/demo-win.sei\", \"dist/demo-any.sei\"",
+            "selectors = [ { rid = \"win-x64\" }, { rid = \"*\" } ]"
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var locked = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
+        Assert.Equal(["win-x64"], locked.Coverage!.Supported);
+        Assert.True(locked.Coverage.Other);
+
+        var index = new Uri(server.BaseUrl.TrimEnd('/') + "/index.json");
+        var windowsMetadata = MetadataCache.PathFor(
+            fixture.StoreDirectory,
+            new Uri(index, "sei/windows-lib.json").AbsoluteUri
+        );
+        var linuxMetadata = MetadataCache.PathFor(
+            fixture.StoreDirectory,
+            new Uri(index, "sei/linux-lib.json").AbsoluteUri
+        );
+        Assert.True(File.Exists(windowsMetadata));
+        File.Delete(windowsMetadata);
+        File.Delete(linuxMetadata);
+        var fresh = fixture.WriteOrigin(
+            "fresh",
+            "1.0.0",
+            "fresh.txt",
+            "fresh",
+            rid: "linux-x64",
+            dependencies: [("linux-lib", null)],
+            fileName: "fresh-linux.sei"
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Add(
+                fixture.Root,
+                fixture.Rel(fresh),
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: true
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("sei/windows-lib.json", error.Message);
+        Assert.Contains("sei/linux-lib.json", error.Message);
+    }
+
     // Two http sources in order; each fixture serves its own directory.
     private static void WriteTwoSourceConfig(
         Fixture fixture,
