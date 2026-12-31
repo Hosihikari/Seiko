@@ -742,7 +742,9 @@ internal sealed class OriginSource : ISeiSource
 
     // Discovery hooks: scan selectors and every declared origin manifest
     // reachable from this declaration, adding concrete RID conditions and
-    // relation names without locking the choice to one target.
+    // dependency names without locking the choice to one target. As in the
+    // solver, only dependencies introduce a package; prerequisites, optional
+    // peers and conflicts constrain packages that already exist in the graph.
     internal void Discover(
         IReadOnlySet<string>? onlyNames,
         Action<string> addRid,
@@ -760,19 +762,12 @@ internal sealed class OriginSource : ISeiSource
             {
                 var selector = spec.Selectors[i];
                 AddConditionRid(selector.Rid, addRid);
-                AddRelationNames(selector.Prerequisites, addName);
                 var path = DeclaredPath(spec.Name, spec.Paths[i]);
                 var manifest = ReadManifest(path, spec.Name);
                 var artifact = manifest.Artifact!;
                 AddConditionRid(artifact.Rid, addRid);
-                AddRelationNames(manifest.Dependencies, addName);
-                AddRelationNames(manifest.Prerequisites, addName);
-                AddRelationNames(manifest.OptionalPeers, addName);
-                AddRelationNames(manifest.Conflicts, addName);
-                AddRelationNames(artifact.Dependencies, addName);
-                AddRelationNames(artifact.Prerequisites, addName);
-                AddRelationNames(artifact.OptionalPeers, addName);
-                AddRelationNames(artifact.Conflicts, addName);
+                AddDependencyNames(manifest.Dependencies, addName);
+                AddDependencyNames(artifact.Dependencies, addName);
                 foreach (var group in artifact.DependencyGroups ?? [])
                 {
                     if (group is null)
@@ -780,10 +775,7 @@ internal sealed class OriginSource : ISeiSource
                         continue;
                     }
 
-                    AddRelationNames(group.Dependencies, addName);
-                    AddRelationNames(group.Prerequisites, addName);
-                    AddRelationNames(group.OptionalPeers, addName);
-                    AddRelationNames(group.Conflicts, addName);
+                    AddDependencyNames(group.Dependencies, addName);
                 }
             }
         }
@@ -801,7 +793,7 @@ internal sealed class OriginSource : ISeiSource
         }
     }
 
-    private static void AddRelationNames(
+    private static void AddDependencyNames(
         IEnumerable<SeiDependency>? relations,
         Action<string> addName
     )

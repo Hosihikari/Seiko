@@ -495,7 +495,11 @@ public sealed class MultiPlatformResolver : IDisposable
             }
         }
 
-        void AddRelationNames(IEnumerable<SeiDependency>? relations)
+        // Only dependencies pull another package into the graph. The other
+        // three relations constrain packages that are already introduced by a
+        // direct declaration or a dependency; reading their targets here would
+        // make discovery depend on unrelated metadata.
+        void AddDependencyNames(IEnumerable<SeiDependency>? relations)
         {
             foreach (var relation in relations ?? [])
             {
@@ -562,10 +566,7 @@ public sealed class MultiPlatformResolver : IDisposable
                     continue;
                 }
 
-                AddRelationNames(version.Dependencies);
-                AddRelationNames(version.Prerequisites);
-                AddRelationNames(version.OptionalPeers);
-                AddRelationNames(version.Conflicts);
+                AddDependencyNames(version.Dependencies);
                 foreach (var artifact in version.Artifacts ?? [])
                 {
                     if (artifact is null)
@@ -574,10 +575,7 @@ public sealed class MultiPlatformResolver : IDisposable
                     }
 
                     AddRid(artifact.Rid);
-                    AddRelationNames(artifact.Dependencies);
-                    AddRelationNames(artifact.Prerequisites);
-                    AddRelationNames(artifact.OptionalPeers);
-                    AddRelationNames(artifact.Conflicts);
+                    AddDependencyNames(artifact.Dependencies);
                     foreach (var group in artifact.DependencyGroups ?? [])
                     {
                         if (group is null)
@@ -585,10 +583,7 @@ public sealed class MultiPlatformResolver : IDisposable
                             continue;
                         }
 
-                        AddRelationNames(group.Dependencies);
-                        AddRelationNames(group.Prerequisites);
-                        AddRelationNames(group.OptionalPeers);
-                        AddRelationNames(group.Conflicts);
+                        AddDependencyNames(group.Dependencies);
                     }
                 }
             }

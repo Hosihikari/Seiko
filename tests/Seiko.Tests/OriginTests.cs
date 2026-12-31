@@ -648,6 +648,47 @@ public sealed class OriginTests
     }
 
     [Fact]
+    public void OfflineLock_DoesNotReadAConflictTargetFromRemoteSource()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei(
+            "remote",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["remote.txt"] = "remote" } }],
+            }
+        );
+        fixture.WriteHttpConfig(server.BaseUrl, "win-x64");
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "origin",
+            conflicts: [("ghost", null)]
+        );
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "dist/demo.sei",
+            "selectors = [ { rid = \"*\" } ]"
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+
+        var result = client.Lock(fixture.Root, fixture.StoreDirectory, offline: true);
+
+        Assert.True(result.Written);
+        Assert.Equal(
+            ["demo"],
+            V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!.Sei.Select(item =>
+                item.Name
+            )
+        );
+    }
+
+    [Fact]
     public void Sync_KeepsOriginPathWhenTheFileIsGone()
     {
         using var fixture = new Fixture();
