@@ -262,11 +262,32 @@ internal sealed class OriginSource : ISeiSource
             : BuildChosen(spec);
     }
 
-    // A replay uses exactly what the lock pinned: the stored path, its digest
-    // and the artifact conditions of that entry. Nothing is re-chosen from the
-    // current declaration, so a declaration edited since cannot shift it.
+    // A replay uses what the lock pinned: the stored path, its digest and the
+    // artifact conditions of that entry. Nothing is re-chosen, but the current
+    // declaration must still authorize that path for this RID.
     private SeiIndex BuildLocked(OriginSpec spec, LockedOrigin locked)
     {
+        var allowed = spec
+            .Paths.Select((candidate, index) => (Path: candidate, Index: index))
+            .Where(item => OriginPaths.SameFile(item.Path, locked.Path, Root))
+            .Where(item =>
+                item.Index < spec.Selectors.Count
+                && SelectorMatchesTarget(spec.Selectors[item.Index])
+            )
+            .ToList();
+        if (allowed.Count == 0)
+        {
+            var declared = spec.Paths.Any(candidate =>
+                OriginPaths.SameFile(candidate, locked.Path, Root)
+            );
+            throw new SeikoException(
+                declared
+                    ? $"{spec.Name}: locked origin path '{locked.Path}' has no selector matching rid '{_rid}'"
+                    : $"{spec.Name}: locked origin path '{locked.Path}' is not declared",
+                "resolve"
+            );
+        }
+
         var path = LockedFile(spec.Name, locked.Path, locked.Digest, locked.SnapshotOnMismatch);
         var manifest = ReadManifest(path, spec.Name);
         var artifact = manifest.Artifact!;
@@ -296,24 +317,12 @@ internal sealed class OriginSource : ISeiSource
         // The locked selector's own prerequisites are part of the recorded
         // artifact-level share, so they are part of the merge base on top of
         // the file's declaration. A path may carry more than one selector, and
-        // the lock names only the path, so each candidate is tried; the one
-        // whose declared scope merges to the lock's lists is the selector that
-        // was locked.
-        var candidates = spec
-            .Paths.Select((candidate, index) => (Path: candidate, Index: index))
-            .Where(item => string.Equals(item.Path, locked.Path, StringComparison.Ordinal))
-            .Select(item => item.Index < spec.Selectors.Count ? spec.Selectors[item.Index] : null)
+        // the lock names only the path, so each authorized candidate is tried;
+        // the one whose declared scope merges to the lock's lists is the
+        // selector that was locked.
+        var candidates = allowed
+            .Select(item => spec.Selectors[item.Index])
             .ToList();
-        if (candidates.Count == 0)
-        {
-            candidates.Add(null);
-        }
-
-        // A null candidate means "the path no longer matches any selector", so
-        // the comparison base is the bare declaration. Whether that candidate
-        // *matched* has to be tracked separately: `selector` staying null is
-        // ambiguous between "the null base matched" and "nothing matched", and
-        // the guard below must fire for the second case.
         OriginSelector? selector = null;
         var matched = false;
         foreach (var candidate in candidates)
@@ -662,6 +671,11 @@ internal sealed class OriginSource : ISeiSource
 
         return matches;
     }
+
+    private bool SelectorMatchesTarget(OriginSelector selector) =>
+        _target.IsOther
+            ? RidIdentity.IsWildcard(selector.Rid)
+            : RidIdentity.Matches(selector.Rid, _target.Rid!);
 
     private string DeclaredPath(string name, string stored)
     {
