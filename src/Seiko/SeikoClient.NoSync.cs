@@ -196,9 +196,18 @@ public sealed partial class SeikoClient
             var pendingTransaction = File.Exists(
                 Path.Combine(root, ".seiko", "transaction.json")
             );
-            var warnings = pendingTransaction
-                ? solved.Resolution.Warnings.Concat([PendingTransactionWarning]).ToList()
-                : solved.Resolution.Warnings.ToList();
+            var warnings = solved.Resolution.Warnings.ToList();
+            if (offline)
+            {
+                // The preview was solved from cached remote metadata; mark it
+                // like the other offline validation results.
+                warnings.Add(OfflineCacheWarning);
+            }
+
+            if (pendingTransaction)
+            {
+                warnings.Add(PendingTransactionWarning);
+            }
             var resolved = PreviewResolution(solved.Resolution, rid);
             var installed = PlatformViews.ReadInstalledSnapshot(root);
             // --no-sync touches no deployed files, so its preview must not
