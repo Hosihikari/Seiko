@@ -731,6 +731,135 @@ public sealed class OriginTests
     }
 
     [Fact]
+    public void UpdateLatestNoSync_UsesLockTargetForOriginSelection()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "v1",
+            fileName: "demo-linux.sei"
+        );
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "dist/demo-linux.sei",
+            "selectors = [ { rid = \"linux-x64\" } ]"
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["linux-x64"]);
+        fixture.WriteOrigin(
+            "demo",
+            "2.0.0",
+            "demo.txt",
+            "v2",
+            fileName: "demo-linux.sei"
+        );
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var configBefore = File.ReadAllBytes(configPath);
+        var lockBefore = File.ReadAllBytes(lockPath);
+
+        var preview = client.Update(
+            fixture.Root,
+            "demo",
+            latest: true,
+            storeRoot: fixture.StoreDirectory,
+            dryRun: true,
+            noSync: true
+        );
+
+        Assert.NotNull(preview.Preview);
+        Assert.Empty(preview.Preview!.DeploymentChanges);
+        Assert.Contains(
+            preview.Preview.LockChanges,
+            item =>
+                item.Action == "update"
+                && item.Name == "demo"
+                && item.From == "1.0.0"
+                && item.To == "2.0.0"
+                && item.Platform == "linux-x64"
+        );
+        Assert.Equal(configBefore, File.ReadAllBytes(configPath));
+        Assert.Equal(lockBefore, File.ReadAllBytes(lockPath));
+
+        var actual = client.Update(
+            fixture.Root,
+            "demo",
+            latest: true,
+            storeRoot: fixture.StoreDirectory,
+            noSync: true
+        );
+
+        Assert.Equal(0, actual.FilesDeployed);
+        var lockAfter = V3.LockFile.Read(lockPath)!;
+        Assert.Equal("2.0.0", lockAfter.Slice("linux-x64").Find("demo")!.Version);
+        Assert.Equal(
+            "[2.0.0]",
+            Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version
+        );
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "demo.txt")));
+    }
+
+    [Fact]
+    public void UpdateLatestNoSync_AutoCoveragePreselectsFromOriginSelectors()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        fixture.WriteOrigin(
+            "demo",
+            "2.0.0",
+            "demo.txt",
+            "v2",
+            fileName: "demo-linux.sei"
+        );
+        WriteOriginConfig(
+            fixture,
+            "demo",
+            "dist/demo-linux.sei",
+            "selectors = [ { rid = \"linux-x64\" } ]"
+        );
+        var client = new SeikoClient();
+
+        var preview = client.Update(
+            fixture.Root,
+            "demo",
+            latest: true,
+            storeRoot: fixture.StoreDirectory,
+            dryRun: true,
+            noSync: true
+        );
+
+        Assert.NotNull(preview.Preview);
+        Assert.Contains(
+            preview.Preview!.LockChanges,
+            item =>
+                item.Action == "add"
+                && item.Name == "demo"
+                && item.To == "2.0.0"
+                && item.Platform == "linux-x64"
+        );
+
+        var actual = client.Update(
+            fixture.Root,
+            "demo",
+            latest: true,
+            storeRoot: fixture.StoreDirectory,
+            noSync: true
+        );
+
+        Assert.Equal(0, actual.FilesDeployed);
+        var lockAfter = V3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock"))!;
+        Assert.Equal("2.0.0", lockAfter.Slice("linux-x64").Find("demo")!.Version);
+        Assert.Equal(
+            "[2.0.0]",
+            Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version
+        );
+    }
+
+    [Fact]
     public void OfflineProbe_AllowsDuplicateOriginVersionNodesWithDifferentRelations()
     {
         using var fixture = new Fixture();
