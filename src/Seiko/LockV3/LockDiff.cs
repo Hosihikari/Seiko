@@ -153,7 +153,7 @@ internal static class LockDiff
         }
     }
 
-    private static SortedSet<string> UnionRids(V3.SeikoLock left, V3.SeikoLock right)
+    internal static SortedSet<string> UnionRids(V3.SeikoLock? left, V3.SeikoLock? right)
     {
         var rids = new SortedSet<string>(StringComparer.Ordinal);
         void Add(V3.SeikoLock lockFile)
@@ -198,8 +198,16 @@ internal static class LockDiff
             }
         }
 
-        Add(left);
-        Add(right);
+        if (left is not null)
+        {
+            Add(left);
+        }
+
+        if (right is not null)
+        {
+            Add(right);
+        }
+
         return rids;
     }
 

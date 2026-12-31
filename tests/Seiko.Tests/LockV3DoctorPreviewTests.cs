@@ -765,4 +765,305 @@ public sealed class LockV3DoctorPreviewTests
             Assert.Contains(option, stderr);
         }
     }
+
+    [Fact]
+    public void Preview_LockDryRun_WhenSourceAddsWindowsArtifact_ReportsOnlyThatArtifactChange()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture { Files = { ["a.txt"] = "any" } },
+                ],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture { Files = { ["b.txt"] = "any" } },
+                ],
+            }
+        );
+        fixture.WriteConfig(
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var oldLock = V3.LockFile.Read(lockPath)!;
+        Assert.Null(oldLock.Target);
+        Assert.Null(oldLock.Coverage);
+
+        var index = Path.Combine(fixture.SourceDirectory, "sei", "a.json");
+        var node = JsonNode.Parse(File.ReadAllText(index))!;
+        var artifacts = node["versions"]![0]!["artifacts"]!.AsArray();
+        var windows = artifacts[0]!.DeepClone();
+        windows["rid"] = "win-x64";
+        artifacts.Add(windows);
+        File.WriteAllText(index, node.ToJsonString());
+        fixture.RefreshCatalog();
+
+        var data = RunCli(
+            fixture,
+            "lock",
+            "--root",
+            fixture.Root,
+            "--store",
+            fixture.StoreDirectory,
+            "--dry-run"
+        );
+        var lockChanges = data["lockChanges"]!.AsArray();
+        Assert.Contains(
+            lockChanges,
+            change => change!["action"]?.GetValue<string>() == "coverage"
+        );
+        var update = Assert.Single(
+            lockChanges,
+            change => change!["action"]?.GetValue<string>() == "update"
+        )!;
+        Assert.Equal("a", update["name"]!.GetValue<string>());
+        Assert.Equal("win-x64", update["platform"]!.GetValue<string>());
+        Assert.Equal("artifact differs", update["message"]!.GetValue<string>());
+        Assert.DoesNotContain(
+            lockChanges,
+            change => change!["action"]?.GetValue<string>() is "add" or "remove"
+        );
+        Assert.DoesNotContain(
+            lockChanges,
+            change => change!["name"]?.GetValue<string>() == "b"
+        );
+        Assert.Equal(
+            V3.LockFile.Serialize(oldLock),
+            V3.LockFile.Serialize(V3.LockFile.Read(lockPath)!)
+        );
+    }
+
+    private static V3.SeikoLock UniversalAB() =>
+        LockV3Fixture.Parse(
+            new V3.SeikoLock
+            {
+                Direct = ["a", "b"],
+                Sei =
+                [
+                    LockV3Fixture.Package(
+                        "a",
+                        artifacts: [LockV3Fixture.Artifact(sha: LockV3Fixture.ShaA)]
+                    ),
+                    LockV3Fixture.Package(
+                        "b",
+                        artifacts: [LockV3Fixture.Artifact(sha: LockV3Fixture.ShaB)]
+                    ),
+                ],
+            }
+        );
+
+    private static V3.SeikoLock WindowsSplitAB() =>
+        LockV3Fixture.Parse(
+            new V3.SeikoLock
+            {
+                Coverage = new V3.LockCoverage { Supported = ["win-x64"], Other = true },
+                Direct = ["a", "b"],
+                Sei =
+                [
+                    LockV3Fixture.Package(
+                        "a",
+                        artifacts:
+                        [
+                            LockV3Fixture.Artifact("win-x64", LockV3Fixture.ShaC),
+                            LockV3Fixture.Artifact(
+                                when: new V3.LockWhen { Other = true },
+                                sha: LockV3Fixture.ShaA
+                            ),
+                        ]
+                    ),
+                    LockV3Fixture.Package(
+                        "b",
+                        artifacts: [LockV3Fixture.Artifact(sha: LockV3Fixture.ShaB)]
+                    ),
+                ],
+            }
+        );
+
+    private static V3.SeikoLock WindowsLinuxSplitAB() =>
+        LockV3Fixture.Parse(
+            new V3.SeikoLock
+            {
+                Coverage = new V3.LockCoverage
+                {
+                    Supported = ["linux-x64", "win-x64"],
+                    Other = true,
+                },
+                Direct = ["a", "b"],
+                Sei =
+                [
+                    LockV3Fixture.Package(
+                        "a",
+                        artifacts:
+                        [
+                            LockV3Fixture.Artifact("win-x64", LockV3Fixture.ShaC),
+                            LockV3Fixture.Artifact("linux-x64", LockV3Fixture.ShaD),
+                            LockV3Fixture.Artifact(
+                                when: new V3.LockWhen { Other = true },
+                                sha: LockV3Fixture.ShaA
+                            ),
+                        ]
+                    ),
+                    LockV3Fixture.Package(
+                        "b",
+                        artifacts: [LockV3Fixture.Artifact(sha: LockV3Fixture.ShaB)]
+                    ),
+                ],
+            }
+        );
+
+    [Fact]
+    public void DiffLock_UniversalToWindowsSplit_ReportsOnlyChangedArtifactOnWindows()
+    {
+        var changes = LockPreview.DiffLock(UniversalAB(), WindowsSplitAB());
+
+        Assert.Contains(changes, change => change.Action == "coverage");
+        var update = Assert.Single(changes, change => change.Action == "update");
+        Assert.Equal("a", update.Name);
+        Assert.Equal(LockV3Fixture.ShaC, update.Artifact);
+        Assert.Equal("win-x64", update.Platform);
+        Assert.Equal("artifact differs", update.Message);
+        Assert.DoesNotContain(changes, change => change.Action is "add" or "remove");
+        Assert.DoesNotContain(changes, change => change.Name == "b");
+    }
+
+    [Fact]
+    public void DiffLock_WindowsSplitToUniversal_DoesNotReportUnchangedOtherPackagesRemoved()
+    {
+        var changes = LockPreview.DiffLock(WindowsSplitAB(), UniversalAB());
+
+        Assert.Contains(changes, change => change.Action == "coverage");
+        var update = Assert.Single(changes, change => change.Action == "update");
+        Assert.Equal("a", update.Name);
+        Assert.Equal(LockV3Fixture.ShaA, update.Artifact);
+        Assert.Equal("win-x64", update.Platform);
+        Assert.Equal("artifact differs", update.Message);
+        Assert.DoesNotContain(changes, change => change.Action is "add" or "remove");
+        Assert.DoesNotContain(changes, change => change.Name == "b");
+    }
+
+    [Fact]
+    public void DiffLock_PlatformPromotedFromOther_ComparesAgainstOtherResult()
+    {
+        var changes = LockPreview.DiffLock(WindowsSplitAB(), WindowsLinuxSplitAB());
+
+        Assert.Contains(changes, change => change.Action == "coverage");
+        var update = Assert.Single(changes, change => change.Action == "update");
+        Assert.Equal("a", update.Name);
+        Assert.Equal(LockV3Fixture.ShaD, update.Artifact);
+        Assert.Equal("linux-x64", update.Platform);
+        Assert.Equal("artifact differs", update.Message);
+        Assert.DoesNotContain(changes, change => change.Action is "add" or "remove");
+        Assert.DoesNotContain(changes, change => change.Name == "b");
+    }
+
+    [Fact]
+    public void DiffLock_UnsupportedPlatformFoldedIntoOther_ReportsAddedPackages()
+    {
+        var oldLock = LockV3Fixture.Parse(
+            LockV3Fixture.Replace(
+                WindowsSplitAB(),
+                coverage: new V3.LockCoverage
+                {
+                    Supported = ["win-x64"],
+                    Unsupported = ["osx-arm64"],
+                    Other = true,
+                }
+            )
+        );
+        var newLock = WindowsSplitAB();
+
+        var changes = LockPreview.DiffLock(oldLock, newLock);
+
+        Assert.Contains(changes, change => change.Action == "coverage");
+        Assert.Equal(
+            ["a", "b"],
+            changes
+                .Where(change => change.Action == "add")
+                .Select(change => change.Name!)
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .ToArray()
+        );
+        Assert.All(
+            changes.Where(change => change.Action == "add"),
+            change => Assert.Equal("osx-arm64", change.Platform)
+        );
+        Assert.DoesNotContain(changes, change => change.Action is "update" or "remove");
+    }
+
+    [Fact]
+    public void DiffLock_TargetExtension_LeavesOutsidePlatformUncoveredAndAddsNewPlatform()
+    {
+        var oldLock = LockV3Fixture.Parse(
+            new V3.SeikoLock
+            {
+                Target = new V3.LockTarget { Rids = ["win-x64"] },
+                Direct = ["a", "b"],
+                Sei =
+                [
+                    LockV3Fixture.Package(
+                        "a",
+                        artifacts: [LockV3Fixture.Artifact("win-x64", LockV3Fixture.ShaC)]
+                    ),
+                    LockV3Fixture.Package(
+                        "b",
+                        artifacts: [LockV3Fixture.Artifact(sha: LockV3Fixture.ShaB)]
+                    ),
+                ],
+            }
+        );
+        var newLock = LockV3Fixture.Parse(
+            new V3.SeikoLock
+            {
+                Target = new V3.LockTarget { Rids = ["linux-x64", "win-x64"] },
+                Direct = ["a", "b"],
+                Sei =
+                [
+                    LockV3Fixture.Package(
+                        "a",
+                        artifacts:
+                        [
+                            LockV3Fixture.Artifact("win-x64", LockV3Fixture.ShaC),
+                            LockV3Fixture.Artifact("linux-x64", LockV3Fixture.ShaD),
+                        ]
+                    ),
+                    LockV3Fixture.Package(
+                        "b",
+                        artifacts: [LockV3Fixture.Artifact(sha: LockV3Fixture.ShaB)]
+                    ),
+                ],
+            }
+        );
+
+        var changes = LockPreview.DiffLock(oldLock, newLock);
+
+        Assert.Contains(changes, change => change.Action == "coverage");
+        Assert.Equal(
+            ["a", "b"],
+            changes
+                .Where(change => change.Action == "add")
+                .Select(change => change.Name!)
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .ToArray()
+        );
+        Assert.All(
+            changes.Where(change => change.Action == "add"),
+            change => Assert.Equal("linux-x64", change.Platform)
+        );
+        Assert.DoesNotContain(changes, change => change.Action is "update" or "remove");
+    }
 }
