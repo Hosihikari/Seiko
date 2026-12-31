@@ -2490,14 +2490,32 @@ public sealed partial class SeikoClient
 
             if (writeConfig)
             {
+                var targetRids = V3.LockFile.Read(Path.Combine(root, "seiko.lock"))
+                    ?.Target?.Rids;
                 foreach (var target in targets)
                 {
-                    var version = FindLatestVersion(
-                        preloaded!.Sources,
-                        target.Name,
-                        allowPrerelease,
-                        allowCritical
-                    )
+                    var originDeclared = config.Origin.Any(origin =>
+                        string.Equals(origin.Name, target.Name, StringComparison.Ordinal)
+                    );
+                    var version =
+                        (
+                            originDeclared
+                                ? FindLatestOriginVersion(
+                                    config,
+                                    target.Name,
+                                    root,
+                                    storePath,
+                                    targetRids,
+                                    allowPrerelease,
+                                    allowCritical
+                                )
+                                : FindLatestVersion(
+                                    preloaded!.Sources,
+                                    target.Name,
+                                    allowPrerelease,
+                                    allowCritical
+                                )
+                        )
                         ?? throw new SeikoException(
                             $"no version of {target.Name} found in any source",
                             "source"
@@ -2627,35 +2645,108 @@ public sealed partial class SeikoClient
                 continue;
             }
 
-            NuGetVersion? best = null;
-            foreach (var entry in index.Versions)
-            {
-                if (
-                    entry.Yanked
-                    || (Retirement.IsCritical(entry) && !allowCritical)
-                    || !NuGetVersion.TryParse(entry.Version, out var version)
-                )
-                {
-                    continue;
-                }
-
-                if (!allowPrerelease && version.IsPrerelease)
-                {
-                    continue;
-                }
-
-                if (best is null || version > best)
-                {
-                    best = version;
-                }
-            }
-
             // The resolver takes every version of a name from the first source
             // that has it, so latest must be chosen from that source too.
-            return best?.ToNormalizedString();
+            return LatestCandidate(index, allowPrerelease, allowCritical)?.ToNormalizedString();
         }
 
         return null;
+    }
+
+    // `update --latest` pins an exact version before the full solve. Origin
+    // files are selected per target, so the preselection has to read them
+    // under the same target range as the final solve: the lock's explicit
+    // target RIDs when it has one, otherwise every concrete selector plus
+    // Other for wildcard selectors. Using only the configured platform would
+    // reject valid origin files selected by another platform.
+    private static string? FindLatestOriginVersion(
+        SeikoConfig config,
+        string name,
+        string root,
+        string? storePath,
+        IReadOnlyList<string>? targetRids,
+        bool allowPrerelease,
+        bool allowCritical
+    )
+    {
+        var spec = config.Origin.FirstOrDefault(origin =>
+            string.Equals(origin.Name, name, StringComparison.Ordinal)
+        );
+        if (spec is null)
+        {
+            return null;
+        }
+
+        var targets = new List<V3.ResolutionTarget>();
+        if (targetRids is not null)
+        {
+            foreach (var rid in targetRids)
+            {
+                targets.Add(V3.ResolutionTarget.Concrete(rid));
+            }
+        }
+        else
+        {
+            foreach (var selector in spec.Selectors)
+            {
+                targets.Add(
+                    RidIdentity.IsWildcard(selector.Rid)
+                        ? V3.ResolutionTarget.Other
+                        : V3.ResolutionTarget.Concrete(selector.Rid!)
+                );
+            }
+        }
+
+        NuGetVersion? best = null;
+        foreach (var target in targets.Distinct())
+        {
+            var source = new OriginSource(config.Origin, root, target, storePath);
+            var index = source.GetSei(name);
+            if (index is null)
+            {
+                continue;
+            }
+
+            var version = LatestCandidate(index, allowPrerelease, allowCritical);
+            if (version is not null && (best is null || version > best))
+            {
+                best = version;
+            }
+        }
+
+        return best?.ToNormalizedString();
+    }
+
+    private static NuGetVersion? LatestCandidate(
+        SeiIndex index,
+        bool allowPrerelease,
+        bool allowCritical
+    )
+    {
+        NuGetVersion? best = null;
+        foreach (var entry in index.Versions)
+        {
+            if (
+                entry.Yanked
+                || (Retirement.IsCritical(entry) && !allowCritical)
+                || !NuGetVersion.TryParse(entry.Version, out var version)
+            )
+            {
+                continue;
+            }
+
+            if (!allowPrerelease && version.IsPrerelease)
+            {
+                continue;
+            }
+
+            if (best is null || version > best)
+            {
+                best = version;
+            }
+        }
+
+        return best;
     }
 
     // Online diagnostics only; doctor stays local. A missing catalog is a
