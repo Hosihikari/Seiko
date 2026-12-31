@@ -430,11 +430,16 @@ var rollbackDryRun = new Option<bool>("--dry-run")
 {
     Description = Loc.Get("opt.rollback-dry-run"),
 };
+var rollbackAllowRidChange = new Option<bool>("--allow-rid-change")
+{
+    Description = Loc.Get("opt.allow-rid-change"),
+};
 var rollbackProxy = ProxyOption();
 rollback.Add(rollbackRoot);
 rollback.Add(rollbackStore);
 rollback.Add(rollbackTo);
 rollback.Add(rollbackDryRun);
+rollback.Add(rollbackAllowRidChange);
 rollback.Add(rollbackProxy);
 rollback.SetAction(parseResult =>
     Run("rollback", parseResult.GetValue(colorOption) ?? "auto", IsJson(parseResult), () =>
@@ -446,7 +451,8 @@ rollback.SetAction(parseResult =>
             IsOffline(parseResult),
             IsDiagnostics(parseResult),
             IsJson(parseResult),
-            parseResult.GetValue(rollbackDryRun)
+            parseResult.GetValue(rollbackDryRun),
+            parseResult.GetValue(rollbackAllowRidChange)
         )
     )
 );
@@ -2233,7 +2239,8 @@ static int Rollback(
     bool offline,
     bool diagnostics,
     bool json,
-    bool dryRun
+    bool dryRun,
+    bool allowRidChange
 )
 {
     if (toGeneration is < 1)
@@ -2245,7 +2252,13 @@ static int Rollback(
     if (dryRun)
     {
         // Preview never fetches; --offline is implied and accepted.
-        var preview = new SeikoClient().PreviewRollback(root, toGeneration, store, offline);
+        var preview = new SeikoClient().PreviewRollback(
+            root,
+            toGeneration,
+            store,
+            offline,
+            allowRidChange
+        );
         if (json)
         {
             WriteJson(
@@ -2271,7 +2284,14 @@ static int Rollback(
         return 0;
     }
 
-    var result = new SeikoClient().Rollback(root, store, toGeneration, proxy, offline);
+    var result = new SeikoClient().Rollback(
+        root,
+        store,
+        toGeneration,
+        proxy,
+        offline,
+        allowRidChange
+    );
     if (json)
     {
         WriteJson(

@@ -1367,7 +1367,8 @@ public sealed class SeikoMcpServer
                 root,
                 Int(arguments, "to"),
                 StorePath(arguments),
-                Bool(arguments, "offline")
+                Bool(arguments, "offline"),
+                Bool(arguments, "allowRidChange")
             );
             return new JsonObject
             {
@@ -1388,7 +1389,8 @@ public sealed class SeikoMcpServer
             StorePath(arguments),
             Int(arguments, "to"),
             OptionalString(arguments, "proxy"),
-            Bool(arguments, "offline")
+            Bool(arguments, "offline"),
+            Bool(arguments, "allowRidChange")
         );
         return new JsonObject
         {
@@ -2070,6 +2072,7 @@ public sealed class SeikoMcpServer
                 ["store"] = new JsonObject { ["type"] = "string" },
                 ["to"] = new JsonObject { ["type"] = "integer" },
                 ["proxy"] = new JsonObject { ["type"] = "string" },
+                ["allowRidChange"] = new JsonObject { ["type"] = "boolean" },
             },
             new JsonArray(JsonValue.Create("root"))
         );

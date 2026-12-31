@@ -319,10 +319,19 @@ public sealed class LocalState
     // is not readable unambiguously: a missing mark could mean either "never
     // reset" or "written by a build that had no mark", and the deployment
     // behaves differently for each. v0 rejects old state instead of guessing.
-    public const int CurrentSchemaVersion = 3;
+    // 4 records the actual deployed RID; a transitional v3 state may still be
+    // read for its file ownership, digests and adopted/preserved marks, but
+    // its missing RID is never guessed (ADR-0047).
+    public const int CurrentSchemaVersion = 4;
+    public const int PreviousSchemaVersion = 3;
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public int Generation { get; set; }
+
+    // The platform actually deployed, distinct from `config.rid` (the
+    // platform the next operation targets). Null only when reading the
+    // transitional v3 state; v4 always writes a concrete RID.
+    public string? Rid { get; set; }
     public Dictionary<string, DeployedFile> Files { get; set; } = new(StringComparer.Ordinal);
 }
 

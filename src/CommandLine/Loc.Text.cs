@@ -98,6 +98,10 @@ internal static partial class Loc
             [
                 "Show the diff to the target generation without changing anything.",
             ],
+            ["opt.allow-rid-change"] =
+            [
+                "Allow rolling back to a generation deployed for a different RID.",
+            ],
             ["opt.search-terms"] = ["Name, description, or tag fragments to search for."],
             ["opt.tag"] = ["Only sei with this exact tag."],
             ["opt.license"] = ["Only sei with this exact SPDX license."],
@@ -256,6 +260,7 @@ internal static partial class Loc
             ["opt.purge"] = ["同时删除 config/seiko/<name>.conf 和 data/seiko/<name>/。"],
             ["opt.to"] = ["要回滚到的代际编号。"],
             ["opt.rollback-dry-run"] = ["显示与目标代际的差异，不做任何改动。"],
+            ["opt.allow-rid-change"] = ["允许回滚到以不同 RID 部署的代际。"],
             ["opt.search-terms"] = ["要搜索的名称、简介或标签片段。"],
             ["opt.tag"] = ["只匹配带此精确标签的 sei。"],
             ["opt.license"] = ["只匹配此精确 SPDX 许可证的 sei。"],
@@ -423,6 +428,10 @@ internal static partial class Loc
             ["opt.rollback-dry-run"] =
             [
                 "Afficher le diff vers la génération cible sans rien modifier.",
+            ],
+            ["opt.allow-rid-change"] =
+            [
+                "Autoriser le retour vers une génération déployée pour un autre RID.",
             ],
             ["opt.search-terms"] =
             [
@@ -627,6 +636,10 @@ internal static partial class Loc
             ["opt.purge"] = ["Также удалить config/seiko/<name>.conf и data/seiko/<name>/."],
             ["opt.to"] = ["Номер генерации для отката."],
             ["opt.rollback-dry-run"] = ["Показать различия с целевой генерацией, ничего не меняя."],
+            ["opt.allow-rid-change"] =
+            [
+                "Разрешить откат к генерации, развёрнутой для другого RID.",
+            ],
             ["opt.search-terms"] = ["Фрагменты имени, описания или тега для поиска."],
             ["opt.tag"] = ["Только sei с этим точным тегом."],
             ["opt.license"] = ["Только sei с этой точной лицензией SPDX."],
@@ -858,6 +871,10 @@ internal static partial class Loc
             [
                 "Mostrar las diferencias con la generación de destino sin cambiar nada.",
             ],
+            ["opt.allow-rid-change"] =
+            [
+                "Permitir volver a una generación desplegada para otro RID.",
+            ],
             ["opt.search-terms"] = ["Fragmentos de nombre, descripción o etiqueta que buscar."],
             ["opt.tag"] = ["Solo sei con esta etiqueta exacta."],
             ["opt.license"] = ["Solo sei con esta licencia SPDX exacta."],
@@ -1044,6 +1061,7 @@ internal static partial class Loc
             ["opt.purge"] = ["حذف config/seiko/<name>.conf وdata/seiko/<name>/ أيضًا."],
             ["opt.to"] = ["رقم الجيل المطلوب الرجوع إليه."],
             ["opt.rollback-dry-run"] = ["عرض الفروق مع الجيل الهدف دون تغيير أي شيء."],
+            ["opt.allow-rid-change"] = ["السماح بالرجوع إلى جيل نُشر لـ RID مختلف."],
             ["opt.search-terms"] = ["أجزاء من الاسم أو الوصف أو الوسم للبحث عنها."],
             ["opt.tag"] = ["sei ذات هذا الوسم فقط."],
             ["opt.license"] = ["sei ذات رخصة SPDX هذه فقط."],

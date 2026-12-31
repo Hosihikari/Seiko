@@ -375,7 +375,7 @@ public sealed class Doctor
             return;
         }
 
-        if (state.SchemaVersion != LocalState.CurrentSchemaVersion)
+        if (!DeploymentState.IsReadableSchema(state.SchemaVersion))
         {
             // v0 does not read old state, so checking old file records would
             // report findings against ownership the next sync ignores.
@@ -399,6 +399,21 @@ public sealed class Doctor
                     "invalid deployment state: files is null",
                     statePath,
                     "doctor.deploy-state-files"
+                )
+            );
+            return;
+        }
+
+        if (
+            state.SchemaVersion == LocalState.CurrentSchemaVersion
+            && DeploymentState.TryNormalizeRid(state.Rid) is null
+        )
+        {
+            findings.Add(
+                Error(
+                    "deploy-state",
+                    "invalid deployment state: rid is missing",
+                    statePath
                 )
             );
             return;
