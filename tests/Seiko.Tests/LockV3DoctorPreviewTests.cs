@@ -1097,7 +1097,7 @@ public sealed class LockV3DoctorPreviewTests
         Assert.Equal("demo", update.Name);
         Assert.Equal("1.0.0", update.From);
         Assert.Equal("1.0.0", update.To);
-        Assert.Equal(PlatformViews.OtherLabel, update.Platform);
+        Assert.Equal("Other", update.Platform);
         Assert.Equal("origin path differs", update.Message);
         var described = Assert.Single(LockDiff.SubstantiveChanges(oldLock, newLock));
         Assert.Contains("demo differs", described, StringComparison.Ordinal);

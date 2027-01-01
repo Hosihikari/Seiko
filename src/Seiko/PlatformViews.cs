@@ -38,7 +38,9 @@ internal static class PlatformViews
     public const string Universal = "universal";
     public const string Coverage = "coverage";
     public const string Target = "target";
-    public const string OtherLabel = "other";
+    // Concrete RIDs are normalized to lowercase, so the capitalized category
+    // label cannot collide with the real concrete RID "other".
+    public const string OtherLabel = "Other";
 
     public static string Mode(V3.SeikoLock? lockFile) =>
         lockFile is null ? Universal

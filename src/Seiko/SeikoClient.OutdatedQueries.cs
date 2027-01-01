@@ -195,7 +195,7 @@ public sealed partial class SeikoClient
     )
     {
         var resolverRid = target.IsOther ? "*" : target.Rid!;
-        var ridLabel = target.IsOther ? PlatformViews.OtherLabel : target.Rid!;
+        var ridLabel = PlatformViews.Label(target);
         var lockFile = LockV3Projection.FromSlice(fullLock, slice, resolverRid);
         var rangeTexts = config
             .Sei.GroupBy(spec => spec.Name, StringComparer.Ordinal)

@@ -2139,7 +2139,7 @@ static int List(
 
         if (result.Other.Packages.Count > 0 || result.Targets.Count == 0)
         {
-            Console.WriteLine("[other]");
+            Console.WriteLine($"[{PlatformViews.OtherLabel}]");
             PrintListPackages(result.Other.Packages, installed && !locked, locked && !installed);
         }
 
