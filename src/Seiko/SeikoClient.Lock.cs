@@ -275,25 +275,61 @@ public sealed partial class SeikoClient
         );
     }
 
+    private static PlatformResolution? CurrentPlatform(
+        MultiPlatformResolution full,
+        string rid
+    ) =>
+        full.Find(ResolutionTarget.Concrete(rid)) ?? full.Find(ResolutionTarget.Other);
+
     private static (IReadOnlyList<ResolvedSei> Resolved, bool Supported) CurrentResolution(
         MultiPlatformResolution full,
         string rid
     )
     {
-        var concrete = full.Find(ResolutionTarget.Concrete(rid));
-        if (concrete is not null)
-        {
-            return (concrete.Supported ? concrete.Resolved : [], concrete.Supported);
-        }
-
-        var other = full.Find(ResolutionTarget.Other);
-        if (other is not null)
-        {
-            return (other.Supported ? other.Resolved : [], other.Supported);
-        }
-
-        return ([], false);
+        var platform = CurrentPlatform(full, rid);
+        return (
+            platform is { Supported: true } ? platform.Resolved : [],
+            platform?.Supported == true
+        );
     }
+
+    // A deployment must have a real solution for the operation RID. An empty
+    // supported graph is still deployable; only an unsupported slice is not.
+    private static IReadOnlyList<ResolvedSei> RequireCurrentPlatform(
+        string rid,
+        PlatformResolution? platform
+    )
+    {
+        if (platform is { Supported: true })
+        {
+            return platform.Resolved;
+        }
+
+        throw CurrentPlatformUnsolvable(rid, platform?.Problem);
+    }
+
+    private static void RequireCurrentPlatformSupported(
+        string rid,
+        bool supported,
+        string? problem = null
+    )
+    {
+        if (!supported)
+        {
+            throw CurrentPlatformUnsolvable(rid, problem);
+        }
+    }
+
+    private static SeikoException CurrentPlatformUnsolvable(string rid, string? problem) =>
+        new(
+            string.IsNullOrWhiteSpace(problem)
+                ? $"current platform '{rid}' has no solution"
+                : $"current platform '{rid}' has no solution: {problem}",
+            "resolve"
+        )
+        {
+            IsUnsolvable = true,
+        };
 
     // A rebuilt file with the same version is a different artifact under one
     // identity; silently rewriting the lock would make two roots disagree

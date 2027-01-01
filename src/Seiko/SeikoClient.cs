@@ -362,6 +362,10 @@ public sealed partial class SeikoClient
                 scope.Sources = sources;
             }
 
+            RequireCurrentPlatformSupported(
+                rid,
+                existingV3!.Slice(V3.ResolutionTarget.Concrete(rid)).Supported
+            );
             var replayLock = LockV3Replay.SliceLock(existingV3!, rid);
             EnsureFrozenOriginIdentity(replayLock, config);
             BindLockedOrigins(sources, replayLock);
@@ -396,7 +400,7 @@ public sealed partial class SeikoClient
                 );
             }
 
-            resolved = current.Supported ? current.Resolved : [];
+            resolved = RequireCurrentPlatform(rid, current);
             lockFileV3 = existingV3!;
             lockFile = LockV3Replay.SliceLock(existingV3!, rid);
             warnings = current.Warnings;
@@ -420,8 +424,7 @@ public sealed partial class SeikoClient
                     null,
                     false
                 );
-                var current = CurrentResolution(full, rid);
-                resolved = current.Resolved;
+                resolved = RequireCurrentPlatform(rid, CurrentPlatform(full, rid));
                 lockFileV3 = full.Lock;
                 lockFile = LockV3Replay.SliceLock(lockFileV3, rid);
                 warnings = full.Warnings;
@@ -449,8 +452,7 @@ public sealed partial class SeikoClient
                 );
                 EnsureOriginDigestsUnchanged(existingV3, root, full);
                 LockDiff.EnsureNoCoverageLoss(existingV3, full.Lock, full);
-                var current = CurrentResolution(full, rid);
-                resolved = current.Resolved;
+                resolved = RequireCurrentPlatform(rid, CurrentPlatform(full, rid));
                 lockChanged = !string.Equals(
                     V3.LockFile.Serialize(existingV3),
                     V3.LockFile.Serialize(full.Lock),
@@ -486,7 +488,7 @@ public sealed partial class SeikoClient
                 // stays put.
                 if (difference is null && updateNames is null)
                 {
-                    resolved = current.Supported ? current.Resolved : [];
+                    resolved = RequireCurrentPlatform(rid, current);
                     if (existingV3 is not null && resolved.Count > 0)
                     {
                         EnsureOriginDigestsUnchanged(existingV3, root, resolved);
@@ -518,8 +520,7 @@ public sealed partial class SeikoClient
                     );
                     EnsureOriginDigestsUnchanged(existingV3, root, full);
                     LockDiff.EnsureNoCoverageLoss(existingV3, full.Lock, full);
-                    var next = CurrentResolution(full, rid);
-                    resolved = next.Resolved;
+                    resolved = RequireCurrentPlatform(rid, CurrentPlatform(full, rid));
                     lockChanged = !string.Equals(
                         V3.LockFile.Serialize(existingV3),
                         V3.LockFile.Serialize(full.Lock),
