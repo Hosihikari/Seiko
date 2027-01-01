@@ -811,8 +811,10 @@ public sealed class LockV3Tests
             valid,
             sei: [Package("demo")]
         );
-        var error = Assert.Throws<SeikoException>(() => V3.LockValidator.Validate(wildcard));
-        Assert.Contains("complete solution", error.Message);
+        V3.LockValidator.Validate(wildcard);
+        Assert.True(wildcard.Slice("win-x64").Supported);
+        Assert.False(wildcard.Slice("linux-x64").Supported);
+        Assert.False(wildcard.Slice(V3.ResolutionTarget.Other).Supported);
 
         var otherPromised = new V3.SeikoLock
         {
@@ -860,8 +862,63 @@ public sealed class LockV3Tests
                 ),
             ],
         };
-        error = Assert.Throws<SeikoException>(() => V3.LockValidator.Validate(otherBroken));
-        Assert.Contains("missing-helper", error.Message);
+        var parseError = Assert.Throws<SeikoException>(() =>
+            V3.LockValidator.Validate(otherBroken)
+        );
+        Assert.Contains("missing-helper", parseError.Message);
+    }
+
+    [Fact]
+    public void Validate_OmittedWhenIsLimitedToSolvedPlatforms()
+    {
+        var unsupportedCovered = new V3.SeikoLock
+        {
+            Coverage = new V3.LockCoverage
+            {
+                Unsupported = ["linux-x64"],
+                Other = true,
+            },
+            Direct = ["demo"],
+            Sei = [Package("demo")],
+        };
+        var parsed = V3.LockFile.Parse(V3.LockFile.Serialize(unsupportedCovered));
+        Assert.True(parsed.Slice("win-x64").Supported);
+        Assert.False(parsed.Slice("linux-x64").Supported);
+        Assert.True(parsed.Slice(V3.ResolutionTarget.Other).Supported);
+
+        var otherUnsupported = new V3.SeikoLock
+        {
+            Coverage = new V3.LockCoverage
+            {
+                Supported = ["win-x64"],
+                Other = false,
+            },
+            Direct = ["demo"],
+            Sei = [Package("demo")],
+        };
+        V3.LockValidator.Validate(otherUnsupported);
+        Assert.True(otherUnsupported.Slice("win-x64").Supported);
+        Assert.False(otherUnsupported.Slice("linux-x64").Supported);
+        Assert.False(otherUnsupported.Slice(V3.ResolutionTarget.Other).Supported);
+
+        // Explicit conditions still may not name an unsupported platform.
+        var explicitUnsupported = Replace(
+            unsupportedCovered,
+            sei:
+            [
+                Package(
+                    "demo",
+                    artifacts:
+                    [
+                        Artifact(when: new V3.LockWhen { Rids = ["linux-x64"] }),
+                    ]
+                ),
+            ]
+        );
+        var error = Assert.Throws<SeikoException>(() =>
+            V3.LockValidator.Validate(explicitUnsupported)
+        );
+        Assert.Contains("when.rid", error.Message);
     }
 
     [Fact]

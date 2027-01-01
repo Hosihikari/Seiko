@@ -184,6 +184,60 @@ public sealed class LockV3MultiPlatformTests
     }
 
     [Fact]
+    public void Composer_OmittedWhenSpansOnlySolvedPlatforms()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "native",
+            Version("1.0.0", Art("win-x64", "native"))
+        );
+        fixture.AddSei(
+            "demo",
+            Version(
+                "1.0.0",
+                Art(
+                    content: "any",
+                    dependencies: [new DepFixture("native", "[1.0.0]")]
+                )
+            )
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo"));
+
+        var result = Resolve(fixture);
+
+        var coverage = Assert.IsType<V3.LockCoverage>(result.Lock.Coverage);
+        Assert.Equal(["win-x64"], coverage.Supported);
+        Assert.False(coverage.Other);
+        var demo = result.Lock.Sei.Single(item => item.Name == "demo");
+        var wildcard = Assert.Single(demo.Artifacts);
+        Assert.Null(wildcard.Rid);
+        Assert.Null(wildcard.When);
+        Assert.True(result.Lock.Slice("win-x64").Supported);
+        Assert.False(result.Lock.Slice(V3.ResolutionTarget.Other).Supported);
+
+        using var wildcardFixture = new Fixture();
+        wildcardFixture.AddSei("demo", Version("1.0.0", Art(content: "any")));
+        wildcardFixture.WriteConfig("win-x64", new SpecFixture("demo"));
+        var universal = Resolve(wildcardFixture);
+        var other = universal.Find(V3.ResolutionTarget.Other)!;
+        var composed = V3.LockComposer.Compose(
+            ConfigLoader.Load(wildcardFixture.Root).Sei,
+            target: null,
+            new V3.LockCoverage
+            {
+                Unsupported = ["linux-x64"],
+                Other = true,
+            },
+            [new V3.ComposedPlatform(V3.ResolutionTarget.Other, other.Resolved)]
+        );
+        var composedWildcard = Assert.Single(Assert.Single(composed.Sei).Artifacts);
+        Assert.Null(composedWildcard.When);
+        Assert.True(composed.Slice("win-x64").Supported);
+        Assert.False(composed.Slice("linux-x64").Supported);
+        Assert.True(composed.Slice(V3.ResolutionTarget.Other).Supported);
+    }
+
+    [Fact]
     public void ExplicitTargets_AreCanonicalizedAndExcludeOutsidePlatforms()
     {
         using var fixture = new Fixture();
@@ -468,8 +522,7 @@ public sealed class LockV3MultiPlatformTests
         var artifact = Assert.Single(result.Lock.Sei.Single().Artifacts);
         Assert.Null(artifact.Rid);
         Assert.Equal("dist/demo-win.sei", artifact.OriginPath);
-        Assert.Equal(["win-x64"], artifact.When!.Rids);
-        Assert.False(artifact.When.Other);
+        Assert.Null(artifact.When);
     }
 
     [Fact]
