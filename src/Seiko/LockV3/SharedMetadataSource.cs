@@ -68,6 +68,13 @@ internal sealed class SharedMetadataSource : ISeiSource, ISourceWrapper
     // flags must clone it rather than mutate the shared value.
     internal OfflineProbeRead GetSeiForProbe(string name)
     {
+        if (_inner is UnavailableSource unavailable)
+        {
+            // Keep the probe's null out of the shared cache: a later formal
+            // read must still reach the source and raise its own error.
+            return unavailable.ReadForOfflineProbe(name);
+        }
+
         if (_cache.TryGetValue(name, out var cached))
         {
             if (cached is not null)

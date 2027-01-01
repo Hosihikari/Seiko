@@ -893,6 +893,85 @@ public sealed class OfflineDependencyWriteTests
     }
 
     [Fact]
+    public void OfflineUpdate_UnavailableSourceNeededOnlyOnAnotherPlatform_ReportsSourceError()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "helper",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture { Files = { ["helper.txt"] = "helper" } },
+                ],
+            }
+        );
+        var sourceA = Path.Combine(fixture.Root, "source-a");
+        Directory.CreateDirectory(Path.Combine(sourceA, "sei"));
+        var aIndexPath = Path.Combine(sourceA, "index.json");
+        File.WriteAllText(aIndexPath, """{"schemaVersion":2,"sei":[]}""");
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "win",
+            fileName: "demo-win.sei"
+        );
+        fixture.WriteOrigin(
+            "demo",
+            "1.0.0",
+            "demo.txt",
+            "linux",
+            fileName: "demo-linux.sei",
+            dependencies: [("helper", null)]
+        );
+        var aIndex = aIndexPath.Replace('\\', '/');
+        var bIndex = Path.Combine(fixture.SourceDirectory, "index.json").Replace('\\', '/');
+        fixture.WriteSourcesConfig(
+            [Fixture.SourceBlock("a", aIndex), Fixture.SourceBlock("b", bIndex)],
+            "win-x64"
+        );
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        File.WriteAllText(
+            configPath,
+            $$"""
+            schemaVersion = {{SeikoConfig.CurrentSchemaVersion}}
+            sources = [
+              { id = "a", index = "{{aIndex}}" },
+              { id = "b", index = "{{bIndex}}" }
+            ]
+            rid = "win-x64"
+            origin = [
+              { name = "demo", paths = ["dist/demo-win.sei", "dist/demo-linux.sei"], selectors = [ { rid = "win-x64" }, { rid = "linux-x64" } ] }
+            ]
+            sei = [
+              { name = "demo" }
+            ]
+            """
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        Assert.Equal("win", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+        // The current platform's origin file has no dependencies, so its
+        // prechecks never need A; the full coverage solve needs helper on
+        // linux and must not treat A as an ordinary source that lacks it.
+        File.WriteAllText(aIndexPath, """{"schemaVersion":99,"sei":[]}""");
+        var configBefore = File.ReadAllBytes(configPath);
+        var lockBefore = File.ReadAllBytes(LockPath(fixture));
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(fixture.Root, storeRoot: fixture.StoreDirectory, offline: true)
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("schemaVersion 99", error.Message);
+        Assert.Equal(configBefore, File.ReadAllBytes(configPath));
+        Assert.Equal(lockBefore, File.ReadAllBytes(LockPath(fixture)));
+        Assert.Equal("win", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+    }
+
+    [Fact]
     public void OfflineDependencyWrites_WorkThroughCliAndMcp()
     {
         using var fixture = new Fixture();
