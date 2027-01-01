@@ -104,6 +104,7 @@ public sealed class McpLockAndNoSyncTests
         Assert.False(first["offlineCacheBased"]!.GetValue<bool>());
         Assert.Empty(first["deploymentChanges"]!.AsArray());
         Assert.IsType<JsonArray>(first["lockChanges"]);
+        Assert.False(first.ContainsKey("changes"));
         Assert.NotNull(first["platform"]);
         var automatic = ReadLock(fixture);
         Assert.Null(automatic.Target);
@@ -210,7 +211,7 @@ public sealed class McpLockAndNoSyncTests
         );
         Assert.False(upToDate["written"]!.GetValue<bool>());
         Assert.False(upToDate["changed"]!.GetValue<bool>());
-        Assert.Empty(upToDate["changes"]!.AsArray());
+        Assert.False(upToDate.ContainsKey("changes"));
         Assert.Empty(upToDate["lockChanges"]!.AsArray());
         Assert.Empty(upToDate["deploymentChanges"]!.AsArray());
         Assert.Equal(lockBefore, File.ReadAllBytes(lockPath));
@@ -242,6 +243,7 @@ public sealed class McpLockAndNoSyncTests
         );
         Assert.False(preview["written"]!.GetValue<bool>());
         Assert.True(preview["changed"]!.GetValue<bool>());
+        Assert.False(preview.ContainsKey("changes"));
         Assert.Empty(preview["deploymentChanges"]!.AsArray());
         Assert.Contains(
             preview["lockChanges"]!.AsArray(),

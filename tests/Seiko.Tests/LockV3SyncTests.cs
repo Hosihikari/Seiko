@@ -1498,7 +1498,9 @@ public sealed class LockV3SyncTests
         Assert.True(data["written"]!.GetValue<bool>());
         Assert.True(data["changed"]!.GetValue<bool>());
         Assert.False(data["offlineCacheBased"]!.GetValue<bool>());
-        Assert.NotEmpty(data["changes"]!.AsArray());
+        Assert.False(data.AsObject().ContainsKey("changes"));
+        Assert.NotEmpty(data["lockChanges"]!.AsArray());
+        Assert.Empty(data["deploymentChanges"]!.AsArray());
         Assert.True(File.Exists(LockPath(fixture)));
         Assert.False(File.Exists(Path.Combine(fixture.Root, "hello.txt")));
 
@@ -1518,7 +1520,9 @@ public sealed class LockV3SyncTests
         var checkData = JsonNode.Parse(checkOut)!["data"]!;
         Assert.False(checkData["written"]!.GetValue<bool>());
         Assert.False(checkData["changed"]!.GetValue<bool>());
-        Assert.Empty(checkData["changes"]!.AsArray());
+        Assert.False(checkData.AsObject().ContainsKey("changes"));
+        Assert.Empty(checkData["lockChanges"]!.AsArray());
+        Assert.Empty(checkData["deploymentChanges"]!.AsArray());
 
         var (conflictOut, _, conflictExit) = Cli.Run([
             "lock",

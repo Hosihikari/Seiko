@@ -828,7 +828,6 @@ public sealed class SeikoMcpServer
         {
             ["written"] = result.Written,
             ["changed"] = result.Changed,
-            ["changes"] = Strings(result.Changes),
             ["lockChanges"] = JsonNode.Parse(
                 Serialize(
                     result.LockChanges.ToList(),
