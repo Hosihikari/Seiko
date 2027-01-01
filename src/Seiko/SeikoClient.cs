@@ -1546,6 +1546,8 @@ public sealed partial class SeikoClient
                         storePath,
                         root,
                         existingV3,
+                        allowPrerelease,
+                        allowCritical,
                         originFiles
                     );
                 }
@@ -2272,6 +2274,8 @@ public sealed partial class SeikoClient
         string storePath,
         string root,
         V3.SeikoLock? existingV3,
+        bool allowPrerelease,
+        bool allowCritical,
         OriginFileCache originFiles
     )
     {
@@ -2326,7 +2330,10 @@ public sealed partial class SeikoClient
                         root,
                         storePath,
                         budget,
-                        originFiles
+                        originFiles,
+                        allowPrerelease,
+                        updateNames: null,
+                        allowCritical
                     )
                 );
             }

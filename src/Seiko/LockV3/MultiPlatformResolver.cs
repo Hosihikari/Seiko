@@ -244,7 +244,10 @@ public sealed class MultiPlatformResolver : IDisposable
                 _root,
                 _storeRoot,
                 _budget,
-                originFiles
+                originFiles,
+                allowPrerelease,
+                updateNames,
+                allowCritical
             );
 
             var results = new Dictionary<ResolutionTarget, TargetSolve>();

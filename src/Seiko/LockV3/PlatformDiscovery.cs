@@ -1,3 +1,5 @@
+using NuGet.Versioning;
+
 namespace Seiko.LockV3;
 
 // Platform discovery shared by the full auto-coverage solve and the offline
@@ -16,21 +18,17 @@ internal static class PlatformDiscovery
         string root,
         string? storeRoot,
         ResolutionBudget budget,
-        OriginFileCache originFiles
+        OriginFileCache originFiles,
+        bool allowPrerelease = false,
+        IReadOnlySet<string>? updateNames = null,
+        bool allowCritical = false
     )
     {
         var originNames = origins.Select(spec => spec.Name).ToHashSet(StringComparer.Ordinal);
-        var names = new Queue<string>();
-        var seenNames = new HashSet<string>(StringComparer.Ordinal);
+        var requirements = new Queue<(string Name, VersionRange Range)>();
+        var seenRequirements = new HashSet<string>(StringComparer.Ordinal);
+        var expandedVersions = new HashSet<string>(StringComparer.Ordinal);
         var rids = new SortedSet<string>(StringComparer.Ordinal);
-
-        void AddName(string? name)
-        {
-            if (name is not null && SeiName.IsValid(name) && seenNames.Add(name))
-            {
-                names.Enqueue(name);
-            }
-        }
 
         void AddRid(string? value)
         {
@@ -46,24 +44,23 @@ internal static class PlatformDiscovery
             }
         }
 
-        // Only dependencies pull another package into the graph. The other
-        // three relations constrain packages that are already introduced by a
-        // direct declaration or a dependency; reading their targets here would
-        // make discovery depend on unrelated metadata.
-        void AddDependencyNames(IEnumerable<SeiDependency>? relations)
+        void AddRequirement(string? name, string? version)
         {
-            foreach (var relation in relations ?? [])
+            if (name is null || !SeiName.IsValid(name) || originNames.Contains(name))
             {
-                if (relation is not null)
-                {
-                    AddName(relation.Name);
-                }
+                return;
+            }
+
+            var range = ParseRange(version, name);
+            if (seenRequirements.Add(name + "\u001f" + range.ToString()))
+            {
+                requirements.Enqueue((name, range));
             }
         }
 
         foreach (var spec in specs)
         {
-            AddName(spec.Name);
+            AddRequirement(spec.Name, spec.Version);
         }
 
         if (!regenerate && existingLock is not null)
@@ -81,24 +78,33 @@ internal static class PlatformDiscovery
                 originFiles,
                 existingLock
             );
-            discovery.Discover(null, AddRid, name => AddName(name));
+            discovery.Discover(
+                null,
+                AddRid,
+                dependency => AddRequirement(dependency.Name, dependency.Version)
+            );
         }
 
-        while (names.Count > 0)
+        var lockedVersions = LockedVersions(existingLock, updateNames);
+
+        // Incremental discovery: only versions that can take part in the
+        // current constraints contribute RIDs, dependency groups and further
+        // dependency requirements. Versions excluded by a range (or retired)
+        // are never expanded, so unreachable historical metadata is not read.
+        while (requirements.Count > 0)
         {
-            var name = names.Dequeue();
-            if (originNames.Contains(name))
+            var requirement = requirements.Dequeue();
+            if (originNames.Contains(requirement.Name))
             {
-                // The origin declaration answers this name before any
-                // configured source; OriginSource.Discover scanned every
-                // declared manifest already.
+                // Origin declarations answer this name before any configured
+                // source; OriginSource.Discover already scanned their manifests.
                 continue;
             }
 
             SeiIndex? index = null;
             foreach (var source in indexSources)
             {
-                index = source.GetSei(name);
+                index = source.GetSei(requirement.Name);
                 if (index is not null)
                 {
                     break;
@@ -110,38 +116,165 @@ internal static class PlatformDiscovery
                 continue;
             }
 
-            foreach (var version in index.Versions ?? [])
+            var rangeAllowsPrerelease =
+                allowPrerelease || Resolver.RangeAllowsPrerelease(requirement.Range);
+            var locked = lockedVersions.TryGetValue(requirement.Name, out var versions)
+                ? versions
+                : null;
+            foreach (var entry in index.Versions ?? [])
             {
-                if (version is null)
+                if (entry is null || !NuGetVersion.TryParse(entry.Version, out var version))
                 {
                     continue;
                 }
 
-                AddDependencyNames(version.Dependencies);
-                foreach (var artifact in version.Artifacts ?? [])
+                if (entry.ProbeUnknown || index.ProbeShadowed)
                 {
-                    if (artifact is null)
+                    // Offline placeholders have invented versions, so no
+                    // admission check applies; see Resolver.Candidates.
+                }
+                else
+                {
+                    if (!requirement.Range.Satisfies(version))
                     {
                         continue;
                     }
 
-                    AddRid(artifact.Rid);
-                    AddDependencyNames(artifact.Dependencies);
-                    foreach (var group in artifact.DependencyGroups ?? [])
+                    if (version.IsPrerelease && !rangeAllowsPrerelease)
                     {
-                        if (group is null)
-                        {
-                            continue;
-                        }
+                        continue;
+                    }
 
-                        AddDependencyNames(group.Dependencies);
+                    if (
+                        entry.Yanked
+                        && !(locked is not null && locked.Contains(version))
+                    )
+                    {
+                        continue;
+                    }
+
+                    if (Retirement.IsCritical(entry) && !allowCritical)
+                    {
+                        continue;
                     }
                 }
+
+                if (
+                    !expandedVersions.Add(
+                        requirement.Name
+                            + "\u001f"
+                            + version.ToNormalizedString()
+                    )
+                )
+                {
+                    continue;
+                }
+
+                AddVersionMetadata(entry, AddRid, AddRequirement);
             }
         }
 
         budget.EnsureDiscoveredRids(rids.Count);
         return rids.ToList();
+    }
+
+    // Only dependencies introduce packages; prerequisites, optional peers and
+    // conflicts constrain packages that are already in the graph.
+    private static void AddVersionMetadata(
+        SeiVersionEntry version,
+        Action<string?> addRid,
+        Action<string?, string?> addRequirement
+    )
+    {
+        foreach (var dependency in version.Dependencies ?? [])
+        {
+            if (dependency is not null)
+            {
+                addRequirement(dependency.Name, dependency.Version);
+            }
+        }
+
+        foreach (var artifact in version.Artifacts ?? [])
+        {
+            if (artifact is null)
+            {
+                continue;
+            }
+
+            addRid(artifact.Rid);
+            foreach (var dependency in artifact.Dependencies ?? [])
+            {
+                if (dependency is not null)
+                {
+                    addRequirement(dependency.Name, dependency.Version);
+                }
+            }
+
+            foreach (var group in artifact.DependencyGroups ?? [])
+            {
+                if (group is null)
+                {
+                    continue;
+                }
+
+                foreach (var dependency in group.Dependencies ?? [])
+                {
+                    if (dependency is not null)
+                    {
+                        addRequirement(dependency.Name, dependency.Version);
+                    }
+                }
+            }
+        }
+    }
+
+    private static Dictionary<string, HashSet<NuGetVersion>> LockedVersions(
+        SeikoLock? existingLock,
+        IReadOnlySet<string>? updateNames
+    )
+    {
+        var locked = new Dictionary<string, HashSet<NuGetVersion>>(StringComparer.Ordinal);
+        if (existingLock is null)
+        {
+            return locked;
+        }
+
+        foreach (var package in existingLock.Sei ?? [])
+        {
+            if (
+                package is null
+                || updateNames?.Contains(package.Name) == true
+                || !NuGetVersion.TryParse(package.Version, out var version)
+            )
+            {
+                continue;
+            }
+
+            if (!locked.TryGetValue(package.Name, out var versions))
+            {
+                versions = [];
+                locked[package.Name] = versions;
+            }
+
+            versions.Add(version);
+        }
+
+        return locked;
+    }
+
+    private static VersionRange ParseRange(string? text, string name)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Trim() == "*")
+        {
+            return VersionRange.All;
+        }
+
+        if (!VersionRange.TryParse(text, out var range))
+        {
+            throw new SeikoException($"invalid version range '{text}' for {name}", "resolve");
+        }
+
+        return range;
     }
 
     public static void SeedLockRids(SeikoLock existingLock, Action<string?> addRid)

@@ -777,13 +777,14 @@ internal sealed class OriginSource : ISeiSource
 
     // Discovery hooks: scan selectors and every declared origin manifest
     // reachable from this declaration, adding concrete RID conditions and
-    // dependency names without locking the choice to one target. As in the
-    // solver, only dependencies introduce a package; prerequisites, optional
-    // peers and conflicts constrain packages that already exist in the graph.
+    // dependency requirements without locking the choice to one target. As in
+    // the solver, only dependencies introduce a package; prerequisites,
+    // optional peers and conflicts constrain packages that already exist in
+    // the graph.
     internal void Discover(
         IReadOnlySet<string>? onlyNames,
         Action<string> addRid,
-        Action<string> addName
+        Action<SeiDependency> addDependency
     )
     {
         foreach (var spec in _specs.Values.OrderBy(spec => spec.Name, StringComparer.Ordinal))
@@ -801,8 +802,8 @@ internal sealed class OriginSource : ISeiSource
                 var manifest = ReadManifest(path, spec.Name);
                 var artifact = manifest.Artifact!;
                 AddConditionRid(artifact.Rid, addRid);
-                AddDependencyNames(manifest.Dependencies, addName);
-                AddDependencyNames(artifact.Dependencies, addName);
+                AddDependencies(manifest.Dependencies, addDependency);
+                AddDependencies(artifact.Dependencies, addDependency);
                 foreach (var group in artifact.DependencyGroups ?? [])
                 {
                     if (group is null)
@@ -810,7 +811,7 @@ internal sealed class OriginSource : ISeiSource
                         continue;
                     }
 
-                    AddDependencyNames(group.Dependencies, addName);
+                    AddDependencies(group.Dependencies, addDependency);
                 }
             }
         }
@@ -828,16 +829,16 @@ internal sealed class OriginSource : ISeiSource
         }
     }
 
-    private static void AddDependencyNames(
+    private static void AddDependencies(
         IEnumerable<SeiDependency>? relations,
-        Action<string> addName
+        Action<SeiDependency> addDependency
     )
     {
         foreach (var relation in relations ?? [])
         {
             if (relation is not null && !string.IsNullOrEmpty(relation.Name))
             {
-                addName(relation.Name);
+                addDependency(relation);
             }
         }
     }
