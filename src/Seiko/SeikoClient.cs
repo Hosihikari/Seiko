@@ -138,7 +138,8 @@ public sealed partial class SeikoClient
         bool resetPreserved = false,
         SourceScope? preloaded = null,
         IReadOnlySet<string>? removedNames = null,
-        IReadOnlySet<string>? authorizedNames = null
+        IReadOnlySet<string>? authorizedNames = null,
+        bool deferOfflineUnsolvable = false
     )
     {
         // A declaration-changing command resolves from local sources or
@@ -192,7 +193,8 @@ public sealed partial class SeikoClient
                 resetPreserved,
                 preloaded,
                 removedNames,
-                authorizedNames
+                authorizedNames,
+                deferOfflineUnsolvable
             );
         }
         finally
@@ -228,7 +230,8 @@ public sealed partial class SeikoClient
         bool resetPreserved,
         SourceScope? preloaded,
         IReadOnlySet<string>? removedNames,
-        IReadOnlySet<string>? authorizedNames
+        IReadOnlySet<string>? authorizedNames,
+        bool deferOfflineUnsolvable = false
     )
     {
         var pendingTransaction = false;
@@ -323,32 +326,40 @@ public sealed partial class SeikoClient
             try
             {
                 var operation = effectivePreloaded?.Operation;
-                OfflineMetadata
-                    .Verify(
-                        config,
-                        storePath,
-                        root,
-                        specs,
-                        // Only `--frozen` reads no resolver; `--locked` resolves like a
-                        // normal run and then compares against the lock.
-                        frozenGraph: mode == SyncMode.Frozen ? existingLock : null,
-                        allowPrerelease: allowPrerelease,
-                        allowCritical: allowCritical,
-                        // The probe must resolve what this run will: same lock (for
-                        // yanked versions it may keep), same platform and options.
-                        existing: existingLock,
-                        rid: rid,
-                        updateNames: updateNames,
-                        latestInstallable: latestInstallable,
-                        originFiles: operation?.OriginFiles,
-                        operation: operation,
-                        sharedSources:
-                            effectivePreloaded is null
-                                ? null
-                                : ConfiguredSources(effectivePreloaded),
-                        existingV3: existingV3
+                var verified = OfflineMetadata.Verify(
+                    config,
+                    storePath,
+                    root,
+                    specs,
+                    // Only `--frozen` reads no resolver; `--locked` resolves like a
+                    // normal run and then compares against the lock.
+                    frozenGraph: mode == SyncMode.Frozen ? existingLock : null,
+                    allowPrerelease: allowPrerelease,
+                    allowCritical: allowCritical,
+                    // The probe must resolve what this run will: same lock (for
+                    // yanked versions it may keep), same platform and options.
+                    existing: existingLock,
+                    rid: rid,
+                    updateNames: updateNames,
+                    latestInstallable: latestInstallable,
+                    originFiles: operation?.OriginFiles,
+                    operation: operation,
+                    sharedSources:
+                        effectivePreloaded is null
+                            ? null
+                            : ConfiguredSources(effectivePreloaded),
+                    existingV3: existingV3
+                );
+                if (
+                    !(
+                        deferOfflineUnsolvable
+                        && verified.Missing.Count == 0
+                        && verified.Failure is { IsUnsolvable: true }
                     )
-                    .ThrowIfAny();
+                )
+                {
+                    verified.ThrowIfAny();
+                }
             }
             catch (SeikoException ex) when (mode is SyncMode.Frozen or SyncMode.Locked)
             {
@@ -1869,7 +1880,8 @@ public sealed partial class SeikoClient
         IReadOnlyList<OriginSpec>? origins = null,
         IReadOnlySet<string>? removedNames = null,
         IReadOnlySet<string>? authorizedNames = null,
-        bool noSync = false
+        bool noSync = false,
+        bool deferOfflineUnsolvable = false
     ) =>
         noSync
             ? PreviewNoSyncWithoutWriting(
@@ -1916,7 +1928,8 @@ public sealed partial class SeikoClient
                 resetPreserved,
                 preloaded,
                 removedNames,
-                authorizedNames
+                authorizedNames,
+                deferOfflineUnsolvable
             );
 
     private static SyncResult WriteSpecsAndSync(
@@ -2412,7 +2425,8 @@ public sealed partial class SeikoClient
         V3.ResolutionOperation operation,
         IReadOnlyList<ISeiSource> configuredSources,
         SeikoException? discoveryFailure,
-        IReadOnlySet<string>? updateNames = null
+        IReadOnlySet<string>? updateNames = null,
+        bool annotateUnsolvable = false
     )
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
@@ -2448,7 +2462,11 @@ public sealed partial class SeikoClient
             incomplete |= result.Incomplete;
             if (result.Failure is not null)
             {
-                failures.Add(result.Failure);
+                failures.Add(
+                    annotateUnsolvable && result.Failure.IsUnsolvable
+                        ? WithBlockingPlatform(result.Failure, rid, existingV3)
+                        : result.Failure
+                );
             }
         }
 
@@ -2474,7 +2492,9 @@ public sealed partial class SeikoClient
         bool noSync,
         SourceScope scope,
         IReadOnlyList<AddSpecification>? bare = null,
-        IReadOnlySet<string>? updateNames = null
+        IReadOnlySet<string>? updateNames = null,
+        LatestProbeReport? latestProbe = null,
+        bool deferUnsolvableToSolve = false
     )
     {
         var operation =
@@ -2522,11 +2542,30 @@ public sealed partial class SeikoClient
             operation,
             configuredSources,
             discoveryFailure,
-            updateNames
+            updateNames,
+            annotateUnsolvable: deferUnsolvableToSolve
         );
         if (discoveryMissing is not null)
         {
             precheck.Missing.UnionWith(discoveryMissing);
+        }
+
+        if (latestProbe is not null)
+        {
+            // Keep what the latest preselection already observed: later probes
+            // may stop at another target before reading these sources again.
+            precheck.Missing.UnionWith(latestProbe.Missing);
+            if (latestProbe.Failures.Count > 0)
+            {
+                var failures = new List<SeikoException>();
+                if (precheck.Failure is not null)
+                {
+                    failures.Add(precheck.Failure);
+                }
+
+                failures.AddRange(latestProbe.Failures);
+                precheck = precheck with { Failure = CombinePrecheckFailures(failures) };
+            }
         }
 
         if (bare is { Count: > 0 } && config.Sources.Count > 0)
@@ -2575,6 +2614,18 @@ public sealed partial class SeikoClient
             // A no-deploy run solves the lock's target scope and does not
             // require the configured device platform to have a solution, so
             // let the full solve decide after every covered platform is tried.
+            precheck = precheck with { Failure = null };
+        }
+        else if (
+            deferUnsolvableToSolve
+            && precheck.Missing.Count == 0
+            && precheck.Failure is { IsUnsolvable: true }
+        )
+        {
+            // Latest preselection can make the proposed declaration normally
+            // unsolvable before the full solve runs. Let that solve name every
+            // blocking platform and reason; gaps still fail here with the
+            // platform-tagged failure above.
             precheck = precheck with { Failure = null };
         }
 
@@ -2642,6 +2693,29 @@ public sealed partial class SeikoClient
             Hint = primary.Hint,
             HintKey = primary.HintKey,
             IsUnsolvable = primary.IsUnsolvable,
+        };
+    }
+
+    // Keep the solver's original reason, hint and cause while naming the
+    // platform that blocked a precheck. Explicit target wording matches the
+    // formal multi-platform solve's own diagnosis.
+    private static SeikoException WithBlockingPlatform(
+        SeikoException failure,
+        string rid,
+        V3.SeikoLock? existingV3
+    )
+    {
+        var explicitTarget =
+            existingV3?.Target is { Rids.Count: > 0 } target
+            && target.Rids.Any(candidate => V3.LockText.RidEquivalent(candidate, rid));
+        var prefix = explicitTarget
+            ? $"explicit target platform '{rid}' has no solution"
+            : $"current platform '{rid}' has no solution";
+        return new SeikoException($"{prefix}: {failure.Message}", "resolve", failure)
+        {
+            Hint = failure.Hint,
+            HintKey = failure.HintKey,
+            IsUnsolvable = true,
         };
     }
 
@@ -3122,6 +3196,7 @@ public sealed partial class SeikoClient
                 );
             }
 
+            LatestProbeReport? latestProbe = null;
             if (offline && writeConfig)
             {
                 // Precheck the declaration `--latest` is about to write, not
@@ -3130,6 +3205,7 @@ public sealed partial class SeikoClient
                 // reads keep an offline cache gap summarized by the precheck;
                 // a target that cannot be selected keeps its range here and is
                 // still reported by the normal selection below.
+                latestProbe = new LatestProbeReport();
                 var probeRids = V3.LockFile.Read(Path.Combine(root, "seiko.lock"))
                     ?.Target?.Rids;
                 foreach (var target in targets)
@@ -3146,17 +3222,19 @@ public sealed partial class SeikoClient
                             allowCritical,
                             preloaded!,
                             existingV3,
-                            offlineProbe: true
+                            offlineProbe: true,
+                            latestProbe
                         );
                         if (version is not null)
                         {
                             target.Version = $"[{version}]";
                         }
                     }
-                    catch (SeikoException)
+                    catch (SeikoException failure)
                     {
-                        // The precheck reports the source failure or metadata
-                        // gap with the rest of the proposed declaration.
+                        // Retain the failure for the unified precheck report;
+                        // a later target may stop before reading this source.
+                        latestProbe.Failures.Add(failure);
                     }
                 }
             }
@@ -3174,7 +3252,9 @@ public sealed partial class SeikoClient
                     latestInstallable,
                     noSync,
                     preloaded!,
-                    updateNames: updateNames
+                    updateNames: updateNames,
+                    latestProbe: latestProbe,
+                    deferUnsolvableToSolve: writeConfig
                 );
             }
 
@@ -3230,7 +3310,8 @@ public sealed partial class SeikoClient
                     offline: offline,
                     resetPreserved: resetPreserved,
                     preloaded: preloaded,
-                    originsOverrideAllowed: true
+                    originsOverrideAllowed: true,
+                    deferOfflineUnsolvable: writeConfig
                 );
 
             if (dryRun)
@@ -3254,7 +3335,8 @@ public sealed partial class SeikoClient
                     offline,
                     resetPreserved,
                     preloaded,
-                    noSync: noSync
+                    noSync: noSync,
+                    deferOfflineUnsolvable: writeConfig
                 );
             }
 
@@ -3316,6 +3398,12 @@ public sealed partial class SeikoClient
         }
     }
 
+    private sealed class LatestProbeReport
+    {
+        public SortedSet<string> Missing { get; } = new(StringComparer.Ordinal);
+        public List<SeikoException> Failures { get; } = [];
+    }
+
     private static string? FindLatestTargetVersion(
         SeikoConfig config,
         SeiSpec target,
@@ -3326,7 +3414,8 @@ public sealed partial class SeikoClient
         bool allowCritical,
         SourceScope scope,
         V3.SeikoLock? existingLock,
-        bool offlineProbe
+        bool offlineProbe,
+        LatestProbeReport? report = null
     )
     {
         var originDeclared = config.Origin.Any(origin =>
@@ -3343,7 +3432,8 @@ public sealed partial class SeikoClient
                 allowCritical,
                 scope.Operation!,
                 existingLock,
-                offlineProbe
+                offlineProbe,
+                report
             )
             : FindLatestVersion(
                 scope.Sources,
@@ -3351,7 +3441,8 @@ public sealed partial class SeikoClient
                 allowPrerelease,
                 allowCritical,
                 scope.Operation!,
-                offlineProbe
+                offlineProbe,
+                report
             );
     }
 
@@ -3361,15 +3452,28 @@ public sealed partial class SeikoClient
         bool allowPrerelease,
         bool allowCritical,
         V3.ResolutionOperation operation,
-        bool offlineProbe = false
+        bool offlineProbe = false,
+        LatestProbeReport? report = null
     )
     {
         foreach (var source in operation.WrapAll(sources))
         {
-            var index =
-                offlineProbe && source is V3.SharedMetadataSource shared
-                    ? shared.GetSeiForProbe(name).Index
-                    : source.GetSei(name);
+            SeiIndex? index;
+            if (offlineProbe && source is V3.SharedMetadataSource shared)
+            {
+                var read = shared.GetSeiForProbe(name);
+                if (read.Index is null && read.CacheUnknown)
+                {
+                    report?.Missing.Add($"sei/{name}.json from source '{source.Id}'");
+                }
+
+                index = read.Index;
+            }
+            else
+            {
+                index = source.GetSei(name);
+            }
+
             if (index is null)
             {
                 continue;
@@ -3399,7 +3503,8 @@ public sealed partial class SeikoClient
         bool allowCritical,
         V3.ResolutionOperation operation,
         V3.SeikoLock? existingLock = null,
-        bool offlineProbe = false
+        bool offlineProbe = false,
+        LatestProbeReport? report = null
     )
     {
         var spec = config.Origin.FirstOrDefault(origin =>
@@ -3440,10 +3545,22 @@ public sealed partial class SeikoClient
                 storePath,
                 existingLock
             );
-            var index =
-                offlineProbe && source is V3.SharedMetadataSource shared
-                    ? shared.GetSeiForProbe(name).Index
-                    : source.GetSei(name);
+            SeiIndex? index;
+            if (offlineProbe && source is V3.SharedMetadataSource shared)
+            {
+                var read = shared.GetSeiForProbe(name);
+                if (read.Index is null && read.CacheUnknown)
+                {
+                    report?.Missing.Add($"sei/{name}.json from source '{source.Id}'");
+                }
+
+                index = read.Index;
+            }
+            else
+            {
+                index = source.GetSei(name);
+            }
+
             if (index is null)
             {
                 continue;

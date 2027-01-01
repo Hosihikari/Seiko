@@ -431,6 +431,323 @@ public sealed class OfflineDependencyWriteTests
     }
 
     [Fact]
+    public void OfflineUpdateLatest_ExplicitTargetConflict_ReportsBlockingPlatformAndReason()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["demo.txt"] = "one" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Dependencies = [new DepFixture("helper", "[2.0.0]")],
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["demo.txt"] = "two" },
+                    },
+                ],
+            }
+        );
+        fixture.AddSei(
+            "helper",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["helper.txt"] = "helper" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["win-x64"]);
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var configBefore = File.ReadAllBytes(configPath);
+        var lockBefore = File.ReadAllBytes(LockPath(fixture));
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(
+                fixture.Root,
+                "demo",
+                latest: true,
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains(
+            "explicit target platform 'win-x64' has no solution: "
+                + "version conflict for helper",
+            error.Message
+        );
+        Assert.Equal(configBefore, File.ReadAllBytes(configPath));
+        Assert.Equal(lockBefore, File.ReadAllBytes(LockPath(fixture)));
+    }
+
+    [Fact]
+    public void OfflineUpdateLatest_AllPlatformsUnsolvable_ReportsEveryBlockingPlatform()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "alpha",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["alpha.txt"] = "one-win" },
+                    },
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["alpha.txt"] = "one-linux" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["alpha.txt"] = "two-win" },
+                        Conflicts = [new DepFixture("beta", "[1.0.0]")],
+                    },
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["alpha.txt"] = "two-linux" },
+                        Conflicts = [new DepFixture("gamma", "[1.0.0]")],
+                    },
+                ],
+            }
+        );
+        foreach (var name in new[] { "beta", "gamma" })
+        {
+            fixture.AddSei(
+                name,
+                new VersionFixture
+                {
+                    Version = "1.0.0",
+                    Artifacts =
+                    [
+                        new ArtifactFixture
+                        {
+                            Files = { [name + ".txt"] = name },
+                        },
+                    ],
+                }
+            );
+        }
+        fixture.WriteConfig(
+            "win-x64",
+            new SpecFixture("alpha", "*"),
+            new SpecFixture("beta", "[1.0.0]"),
+            new SpecFixture("gamma", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(
+                fixture.Root,
+                "alpha",
+                latest: true,
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains(
+            "win-x64: artifact conflict: alpha 2.0.0 cannot coexist with beta 1.0.0",
+            error.Message
+        );
+        Assert.Contains(
+            "linux-x64: artifact conflict: alpha 2.0.0 cannot coexist with gamma 1.0.0",
+            error.Message
+        );
+        Assert.Contains("Other: no artifact of alpha 2.0.0 matches rid 'Other'", error.Message);
+    }
+
+    [Fact]
+    public void OfflineUpdateLatestPreview_PreservesCacheGapFoundDuringPreselection()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["a.txt"] = "a-one" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["a.txt"] = "a-two" },
+                    },
+                ],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["b.txt"] = "b-one" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        File.Delete(
+            MetadataCache.PathFor(
+                fixture.StoreDirectory,
+                server.BaseUrl.TrimEnd('/') + "/sei/b.json"
+            )
+        );
+        var requestsBefore = server.Requests.Count;
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(
+                fixture.Root,
+                latest: true,
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true
+            )
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains("no artifact of a 2.0.0 matches rid 'win-x64'", error.Message);
+        Assert.Contains("sei/b.json from source 'http'", error.Message);
+        Assert.Equal(requestsBefore, server.Requests.Count);
+    }
+
+    [Fact]
+    public void OfflineUpdateLatestPreview_PreservesSourceFailureFoundDuringPreselection()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["a.txt"] = "a-one" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["a.txt"] = "a-two" },
+                    },
+                ],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["b.txt"] = "b-one" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig(
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        File.WriteAllText(
+            Path.Combine(fixture.SourceDirectory, "sei", "b.json"),
+            "{ not json"
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(
+                fixture.Root,
+                latest: true,
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("invalid sei index for b", error.Message);
+        Assert.Contains("no artifact of a 2.0.0 matches rid 'win-x64'", error.Message);
+    }
+
+    [Fact]
     public void OfflineUpdateWithinRange_LocalSource_UpdatesLockAndDeployment()
     {
         using var fixture = new Fixture();
