@@ -477,6 +477,10 @@ internal static class OfflineMetadata
             {
                 read = shared.GetSeiForProbe(name);
             }
+            else if (source is UnavailableSource unavailable)
+            {
+                read = unavailable.ReadForOfflineProbe(name);
+            }
             else
             {
                 var value = source.GetSei(name);

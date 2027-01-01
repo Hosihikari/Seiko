@@ -23,7 +23,16 @@ internal sealed class UnavailableSource : ISeiSource
     public SeiIndex? GetSei(string name)
     {
         Touched = true;
-        return null;
+        throw Failure;
+    }
+
+    // Offline probes keep walking the rest of the graph to collect every gap
+    // and failure; a real read must not mistake the unavailable source for an
+    // absent package.
+    internal LockV3.OfflineProbeRead ReadForOfflineProbe(string name)
+    {
+        Touched = true;
+        return new LockV3.OfflineProbeRead(null, false);
     }
 
     public string ResolveArtifact(ArtifactLocation source) => source.Url;
