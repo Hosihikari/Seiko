@@ -1438,6 +1438,243 @@ public sealed class LockV3MultiPlatformTests
     }
 
     [Fact]
+    public void OfflinePrecheck_SharesOperationMetadataReadsAndImmutableViewWithFormalResolve()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "lib",
+            Version("1.0.0", Art(content: "lib"))
+        );
+        fixture.AddSei(
+            "demo",
+            Version(
+                "1.0.0",
+                Art(
+                    content: "demo",
+                    dependencies: [new DepFixture("lib", "[1.0.0]")]
+                )
+            )
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo"));
+        var config = ConfigLoader.Load(fixture.Root);
+        var counting = new CountingSource(new LocalSource(config.Sources[0], fixture.Root));
+        IReadOnlyList<ISeiSource> sources = [counting];
+        var budget = new ResolutionBudget();
+        var operation = new ResolutionOperation(budget);
+
+        var precheck = OfflineMetadata.Verify(
+            config,
+            fixture.StoreDirectory,
+            fixture.Root,
+            config.Sei,
+            rid: "win-x64",
+            operation: operation,
+            sharedSources: sources
+        );
+        precheck.ThrowIfAny();
+
+        Assert.Equal(1, counting.Reads["demo"]);
+        Assert.Equal(1, counting.Reads["lib"]);
+        var metadataReads = budget.MetadataReads;
+        var precheckWork = budget.SearchWork;
+        Assert.True(metadataReads >= 2);
+        Assert.True(precheckWork > 0);
+
+        // A later source change cannot leak into the operation's immutable
+        // view, and the formal resolve reads nothing a second time.
+        fixture.AddSei("demo", Version("2.0.0", Art(content: "demo2")));
+
+        using var resolver = new MultiPlatformResolver(
+            operation.WrapAll(sources),
+            config.Origin,
+            fixture.Root,
+            fixture.StoreDirectory,
+            operation
+        );
+        var full = resolver.Resolve(config.Sei, explicitRids: ["win-x64"]);
+
+        Assert.Equal(
+            "1.0.0",
+            full.Lock.Slice("win-x64").Find("demo")!.Version
+        );
+        Assert.Equal(1, counting.Reads["demo"]);
+        Assert.Equal(1, counting.Reads["lib"]);
+        Assert.Equal(metadataReads, budget.MetadataReads);
+        Assert.True(budget.SearchWork > precheckWork);
+    }
+
+    [Fact]
+    public void OfflinePrecheck_CumulativeBudgetIncludesPrecheckSearchWork()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei("demo", Version("1.0.0", Art(content: "demo")));
+        fixture.WriteConfig("win-x64", new SpecFixture("demo"));
+        var config = ConfigLoader.Load(fixture.Root);
+
+        ISeiSource[] NewSources() =>
+            [new LocalSource(config.Sources[0], fixture.Root)];
+
+        var measuredBudget = new ResolutionBudget();
+        var measured = new ResolutionOperation(measuredBudget);
+        OfflineMetadata
+            .Verify(
+                config,
+                fixture.StoreDirectory,
+                fixture.Root,
+                config.Sei,
+                rid: "win-x64",
+                operation: measured,
+                sharedSources: NewSources()
+            )
+            .ThrowIfAny();
+        var precheckWork = measuredBudget.SearchWork;
+        Assert.True(precheckWork > 0);
+
+        var limitedBudget = new ResolutionBudget(maxSearchWork: precheckWork);
+        var limited = new ResolutionOperation(limitedBudget);
+        OfflineMetadata
+            .Verify(
+                config,
+                fixture.StoreDirectory,
+                fixture.Root,
+                config.Sei,
+                rid: "win-x64",
+                operation: limited,
+                sharedSources: NewSources()
+            )
+            .ThrowIfAny();
+        Assert.Equal(precheckWork, limitedBudget.SearchWork);
+
+        using var resolver = new MultiPlatformResolver(
+            limited.WrapAll(NewSources()),
+            config.Origin,
+            fixture.Root,
+            fixture.StoreDirectory,
+            limited
+        );
+        var error = Assert.Throws<SeikoException>(() =>
+            resolver.Resolve(config.Sei, explicitRids: ["win-x64"])
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains("resolution budget exceeded for search work", error.Message);
+        Assert.True(limitedBudget.SearchWork > precheckWork);
+    }
+
+    [Fact]
+    public void OfflinePrecheck_MetadataBudgetCoversPrecheckReads()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei("lib", Version("1.0.0", Art(content: "lib")));
+        fixture.AddSei(
+            "demo",
+            Version(
+                "1.0.0",
+                Art(
+                    content: "demo",
+                    dependencies: [new DepFixture("lib", "[1.0.0]")]
+                )
+            )
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo"));
+        var config = ConfigLoader.Load(fixture.Root);
+        var operation = new ResolutionOperation(new ResolutionBudget(maxMetadataReads: 1));
+
+        var result = OfflineMetadata.Verify(
+            config,
+            fixture.StoreDirectory,
+            fixture.Root,
+            config.Sei,
+            rid: "win-x64",
+            operation: operation,
+            sharedSources: [new LocalSource(config.Sources[0], fixture.Root)]
+        );
+
+        Assert.NotNull(result.Failure);
+        Assert.Equal("resolve", result.Failure!.Code);
+        Assert.Contains("resolution budget exceeded for metadata reads", result.Failure.Message);
+        Assert.True(operation.Budget.MetadataReads >= 2);
+    }
+
+    [Fact]
+    public void OfflinePrecheck_PlaceholderStaysInProbeAndNotInSharedSource()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei("a", Version("1.0.0", Art(content: "a")));
+        fixture.WriteHttpConfig(server.BaseUrl, "win-x64", new SpecFixture("a", "[1.0.0]"));
+        var config = ConfigLoader.Load(fixture.Root);
+        using var session = new DownloadSession(1, CancellationToken.None);
+        var http = new HttpSource(
+            config.Sources[0],
+            proxy: null,
+            session,
+            fixture.StoreDirectory,
+            offline: true
+        );
+        var operation = new ResolutionOperation();
+
+        var result = OfflineMetadata.Verify(
+            config,
+            fixture.StoreDirectory,
+            fixture.Root,
+            config.Sei,
+            rid: "win-x64",
+            operation: operation,
+            sharedSources: [http]
+        );
+
+        Assert.Equal(["sei/a.json from source 'http'"], result.Missing.ToArray());
+        var shared = Assert.IsType<SharedMetadataSource>(operation.Wrap(http));
+        var error = Assert.Throws<SeikoException>(() => shared.GetSei("a"));
+        Assert.Contains("offline: metadata for a is not cached", error.Message);
+    }
+
+    [Fact]
+    public void OfflinePrecheck_DoesNotStampProbeShadowOntoSharedIndex()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei("a", Version("1.0.0", Art(content: "a")));
+        var localIndex = Path.Combine(fixture.SourceDirectory, "index.json").Replace('\\', '/');
+        fixture.WriteSourcesConfig(
+            [
+                Fixture.SourceBlock("http", server.BaseUrl + "index.json"),
+                Fixture.SourceBlock("local", localIndex),
+            ],
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]")
+        );
+        var config = ConfigLoader.Load(fixture.Root);
+        using var session = new DownloadSession(1, CancellationToken.None);
+        var http = new HttpSource(
+            config.Sources[0],
+            proxy: null,
+            session,
+            fixture.StoreDirectory,
+            offline: true
+        );
+        var local = new LocalSource(config.Sources[1], fixture.Root);
+        var operation = new ResolutionOperation();
+
+        var result = OfflineMetadata.Verify(
+            config,
+            fixture.StoreDirectory,
+            fixture.Root,
+            config.Sei,
+            rid: "win-x64",
+            operation: operation,
+            sharedSources: [http, local]
+        );
+
+        Assert.Equal(["sei/a.json from source 'http'"], result.Missing.ToArray());
+        var sharedLocal = Assert.IsType<SharedMetadataSource>(operation.Wrap(local));
+        var cached = sharedLocal.GetSei("a");
+        Assert.NotNull(cached);
+        Assert.False(cached!.ProbeShadowed);
+    }
+
+    [Fact]
     public void Differential_SliceResolveAll_MatchesSingleRidResolve()
     {
         using var fixture = new Fixture();

@@ -358,6 +358,398 @@ public sealed class OfflineTests
         Assert.Equal("app", info.Name);
     }
 
+    [Fact]
+    public void SyncLockedOffline_ReadsLocalMetadataOnceAcrossPrecheckAndResolve()
+    {
+        using var fixture = new Fixture();
+        Seed(fixture);
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        var reads = new List<string>();
+
+        using (CountLocalReads(reads))
+        {
+            client.Sync(
+                fixture.Root,
+                fixture.StoreDirectory,
+                mode: SyncMode.Locked,
+                offline: true
+            );
+        }
+
+        Assert.Equal(1, reads.Count(name => name == "hello"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AddOfflinePreview_ReadsLocalMetadataOnceAcrossPrecheckAndResolve(bool noSync)
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "hello" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64");
+        var reads = new List<string>();
+
+        SyncResult result;
+        using (CountLocalReads(reads))
+        {
+            result = new SeikoClient().Add(
+                fixture.Root,
+                "hello",
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: noSync
+            );
+        }
+
+        Assert.NotNull(result.Preview);
+        Assert.Equal(1, reads.Count(name => name == "hello"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RemoveOfflinePreview_ReadsRemainingLocalMetadataOnceAcrossPrecheckAndResolve(
+        bool noSync
+    )
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "a",
+            new VersionFixture { Version = "1.0.0", Artifacts = [new ArtifactFixture()] }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture { Version = "1.0.0", Artifacts = [new ArtifactFixture()] }
+        );
+        fixture.WriteConfig(
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        var reads = new List<string>();
+
+        SyncResult result;
+        using (CountLocalReads(reads))
+        {
+            result = client.Remove(
+                fixture.Root,
+                "a",
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: noSync
+            );
+        }
+
+        Assert.NotNull(result.Preview);
+        Assert.Equal(1, reads.Count(name => name == "b"));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void UpdateOfflinePreview_ReadsLocalMetadataOnceAcrossPrecheckAndResolve(
+        bool latest,
+        bool noSync
+    )
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "one" } }],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "two" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        var reads = new List<string>();
+
+        SyncResult result;
+        using (CountLocalReads(reads))
+        {
+            result = client.Update(
+                fixture.Root,
+                "hello",
+                latest: latest,
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: noSync
+            );
+        }
+
+        Assert.NotNull(result.Preview);
+        Assert.Equal(1, reads.Count(name => name == "hello"));
+    }
+
+    [Fact]
+    public void LockCheckOffline_ReadsLocalMetadataOnceAcrossPrecheckAndResolve()
+    {
+        using var fixture = new Fixture();
+        Seed(fixture);
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var reads = new List<string>();
+
+        using (CountLocalReads(reads))
+        {
+            client.Lock(fixture.Root, fixture.StoreDirectory, check: true, offline: true);
+        }
+
+        Assert.Equal(1, reads.Count(name => name == "hello"));
+    }
+
+    [Fact]
+    public void LockCheckOffline_ReportsAllMissingMetadataGaps()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["a.txt"] = "a" } }],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["b.txt"] = "b" } }],
+            }
+        );
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        foreach (var name in new[] { "a", "b" })
+        {
+            File.Delete(
+                MetadataCache.PathFor(
+                    fixture.StoreDirectory,
+                    server.BaseUrl.TrimEnd('/') + $"/sei/{name}.json"
+                )
+            );
+        }
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Lock(fixture.Root, fixture.StoreDirectory, check: true, offline: true)
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("validation incomplete", error.Message);
+        Assert.Contains("sei/a.json from source 'http'", error.Message);
+        Assert.Contains("sei/b.json from source 'http'", error.Message);
+        Assert.Contains(SeikoClient.OfflineCacheWarning, error.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RemoveOfflinePreview_ReportsAllMissingMetadataGaps(bool noSync)
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        foreach (var name in new[] { "a", "b", "c" })
+        {
+            fixture.AddSei(
+                name,
+                new VersionFixture
+                {
+                    Version = "1.0.0",
+                    Artifacts =
+                    [
+                        new ArtifactFixture { Files = { [name + ".txt"] = name } },
+                    ],
+                }
+            );
+        }
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]"),
+            new SpecFixture("c", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        foreach (var name in new[] { "b", "c" })
+        {
+            File.Delete(
+                MetadataCache.PathFor(
+                    fixture.StoreDirectory,
+                    server.BaseUrl.TrimEnd('/') + $"/sei/{name}.json"
+                )
+            );
+        }
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Remove(
+                fixture.Root,
+                "a",
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: noSync
+            )
+        );
+
+        Assert.Contains("sei/b.json from source 'http'", error.Message);
+        Assert.Contains("sei/c.json from source 'http'", error.Message);
+    }
+
+    [Fact]
+    public void UpdateLatestOfflinePreview_ReportsAllMissingMetadataGaps()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["a.txt"] = "a" } }],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["b.txt"] = "b" } }],
+            }
+        );
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        foreach (var name in new[] { "a", "b" })
+        {
+            File.Delete(
+                MetadataCache.PathFor(
+                    fixture.StoreDirectory,
+                    server.BaseUrl.TrimEnd('/') + $"/sei/{name}.json"
+                )
+            );
+        }
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(
+                fixture.Root,
+                "a",
+                latest: true,
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true
+            )
+        );
+
+        Assert.Contains("sei/a.json from source 'http'", error.Message);
+        Assert.Contains("sei/b.json from source 'http'", error.Message);
+    }
+
+    [Fact]
+    public void NoSyncUpdateOfflinePreview_ReportsAllMissingMetadataGaps()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["a.txt"] = "a" } }],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["b.txt"] = "b" } }],
+            }
+        );
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        foreach (var name in new[] { "a", "b" })
+        {
+            File.Delete(
+                MetadataCache.PathFor(
+                    fixture.StoreDirectory,
+                    server.BaseUrl.TrimEnd('/') + $"/sei/{name}.json"
+                )
+            );
+        }
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(
+                fixture.Root,
+                "a",
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: true
+            )
+        );
+
+        Assert.Contains("sei/a.json from source 'http'", error.Message);
+        Assert.Contains("sei/b.json from source 'http'", error.Message);
+    }
+
+    private static IDisposable CountLocalReads(List<string> reads)
+    {
+        var hook = typeof(LocalSource).GetProperty(
+            "ReadForTests",
+            System.Reflection.BindingFlags.Static
+                | System.Reflection.BindingFlags.NonPublic
+        );
+        Assert.NotNull(hook);
+        var slot = (AsyncLocal<Action<string>?>)hook!.GetValue(null)!;
+        slot.Value = reads.Add;
+        return new ResetLocalReads(() => slot.Value = null);
+    }
+
+    private sealed class ResetLocalReads(Action restore) : IDisposable
+    {
+        public void Dispose() => restore();
+    }
+
     private static string Config(params string[] sources) =>
         string.Join(
             "\n",

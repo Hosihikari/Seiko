@@ -296,15 +296,33 @@ public sealed partial class SeikoClient
             }
         }
 
+        using var ownedOfflineScope =
+            offline && preloaded is null
+                ? BuildOperationScope(
+                    config,
+                    root,
+                    proxy,
+                    session,
+                    storePath,
+                    offline,
+                    tolerateSourceFailures: true,
+                    existingLock: existingV3,
+                    ownsSession: false
+                )
+                : null;
+        var effectivePreloaded = preloaded ?? ownedOfflineScope;
+
         if (offline)
         {
-            // Collect every missing cached entry before constructing sources,
-            // which would otherwise fail on the first one. Only `--frozen`
-            // replays; every other mode resolves with the options below.
-            // The proposed set, not the on-disk one: an `add` has not written
-            // its declarations yet, so the file would still name the old set.
+            // Collect every missing cached entry before resolving; the
+            // pre-check shares the operation's source view and budget with the
+            // formal run below. Only `--frozen` replays; every other mode
+            // resolves with the options below. The proposed set, not the
+            // on-disk one: an `add` has not written its declarations yet, so
+            // the file would still name the old set.
             try
             {
+                var operation = effectivePreloaded?.Operation;
                 OfflineMetadata
                     .Verify(
                         config,
@@ -321,7 +339,15 @@ public sealed partial class SeikoClient
                         existing: existingLock,
                         rid: rid,
                         updateNames: updateNames,
-                        latestInstallable: latestInstallable
+                        latestInstallable: latestInstallable,
+                        originFiles: operation?.OriginFiles,
+                        operation: operation,
+                        sharedSources:
+                            effectivePreloaded is null
+                                ? null
+                                : ConfiguredSources(effectivePreloaded),
+                        sourceFailures: effectivePreloaded?.SourceFailures,
+                        existingV3: existingV3
                     )
                     .ThrowIfAny();
             }
@@ -346,7 +372,7 @@ public sealed partial class SeikoClient
                     storePath,
                     offline,
                     mode == SyncMode.Normal && offline && !dryRun,
-                    preloaded
+                    effectivePreloaded
                 );
 
         IReadOnlyList<ResolvedSei> resolved;
@@ -361,9 +387,12 @@ public sealed partial class SeikoClient
             try
             {
                 var sources =
-                    preloaded?.Sources
-                    ?? LoadSources(config, root, proxy, session, storePath, offline);
-                if (preloaded is null)
+                    effectivePreloaded is not null
+                        ? (
+                            effectivePreloaded.Operation ?? new V3.ResolutionOperation()
+                        ).WrapAll(effectivePreloaded.Sources)
+                        : LoadSources(config, root, proxy, session, storePath, offline);
+                if (effectivePreloaded is null)
                 {
                     scope.Sources = sources;
                 }
@@ -1543,142 +1572,69 @@ public sealed partial class SeikoClient
 
         var existingLock = LockFile.Read(Path.Combine(root, "seiko.lock"));
 
-        // The pre-resolution below reads metadata before SyncLocked's own
-        // pre-check would, so it has to be pre-checked too — otherwise it
-        // fails on the first gap with nothing summarised. Same proposed set,
-        // origin and options as the run, minus what the run adds itself.
-        if (offline)
-        {
-            // One immutable origin file view for this whole offline precheck:
-            // automatic-coverage discovery and every per-RID probe share the
-            // manifests, sizes and whole-file digests instead of reading the
-            // same origin paths once per platform.
-            var originFiles = new OriginFileCache();
-            V3.SeikoLock? existingV3 = null;
-            IReadOnlyList<string> precheckRids = [TargetRid(config)];
-            SortedSet<string>? discoveryMissing = null;
-            SeikoException? discoveryFailure = null;
-            if (noSync)
-            {
-                // A no-deploy run solves the lock's target scope, not the
-                // configured device platform. Explicit targets precheck each
-                // of their own slices; automatic coverage uses the same
-                // discovery the full solve runs, so every concrete platform it
-                // will solve and Other are checked without walking RIDs the
-                // declarations never reach.
-                existingV3 = LockFile.ReadV3(Path.Combine(root, "seiko.lock"));
-                if (existingV3?.Target is { Rids.Count: > 0 } explicitTarget)
-                {
-                    precheckRids = explicitTarget.Rids;
-                }
-                else
-                {
-                    (precheckRids, discoveryMissing, discoveryFailure) = AutoPrecheckRids(
-                        config,
-                        storePath,
-                        root,
-                        existingV3,
-                        allowPrerelease,
-                        allowCritical,
-                        originFiles
-                    );
-                }
-            }
-
-            var precheck = VerifyOfflinePreCheck(
-                config,
-                storePath,
-                root,
-                precheckRids,
-                existingLock,
-                existingV3,
-                allowPrerelease,
-                allowCritical,
-                latestInstallable,
-                originFiles,
-                discoveryFailure
-            );
-            if (discoveryMissing is not null)
-            {
-                precheck.Missing.UnionWith(discoveryMissing);
-            }
-
-            // The ambiguity check below asks the sources for each bare name
-            // before the run does. Both halves collect into one list and
-            // fail together: the second must not stay hidden behind the
-            // first.
-            if (bare.Count > 0 && config.Sources.Count > 0)
-            {
-                OfflineMetadata.VerifyNames(
-                    precheck.Missing,
-                    config,
-                    storePath,
-                    root,
-                    bare.Select(addition =>
-                        OriginSource.ReadName(
-                            addition.Path!,
-                            root,
-                            storePath,
-                            DeclaredOriginName(
-                                config,
-                                root,
-                                OriginPaths.Resolve(addition.Path!, root)
-                            )
-                        )
-                    )
-                );
-            }
-
-            if (noSync && precheck.Failure is { IsUnsolvable: true })
-            {
-                // A no-deploy run solves the lock's target scope and does not
-                // require the configured device platform to have a solution,
-                // so let the full solve decide after every covered platform
-                // is tried (lock-format-v3 §11.4). Missing cached metadata and
-                // real source or read failures still fail here.
-                precheck = precheck with { Failure = null };
-            }
-
-            try
-            {
-                precheck.ThrowIfAny();
-            }
-            catch (SeikoException ex) when (offline)
-            {
-                throw OfflineCacheBasedFailure(ex);
-            }
-        }
-
-        // The ambiguity check reads source indexes, so it belongs here, after
-        // the pre-check has had the first word. `bare.Count > 0` makes the
-        // scope worth keeping: the run below reuses it.
         SourceScope? preloaded = null;
         var preSession = new DownloadSession(jobs, cancellationToken);
         try
         {
+            V3.SeikoLock? existingV3 = null;
+            if (offline && noSync)
+            {
+                // A no-deploy run solves the lock's target scope, not the
+                // configured device platform. Explicit targets precheck each
+                // of their own slices; automatic coverage uses the same
+                // discovery the full solve runs.
+                existingV3 = LockFile.ReadV3(Path.Combine(root, "seiko.lock"));
+            }
+
             if (
-                defaultRangeTargets.Count > 0
+                offline
+                || defaultRangeTargets.Count > 0
                 || (existingLock is not null && removedNames.Count > 0)
                 || (bare.Count > 0 && config.Sources.Count > 0)
             )
             {
                 // The scope owns the session from here, so a failing source
                 // constructor still disposes everything already built. The
-                // operation is initialized once for pre-pass and sync alike.
-                var operation = new V3.ResolutionOperation();
-                preloaded = new SourceScope(
-                    LoadSources(
+                // operation is initialized once for the pre-check, pre-pass
+                // and sync alike.
+                preloaded = BuildOperationScope(
+                    config,
+                    root,
+                    proxy,
+                    preSession,
+                    storePath,
+                    offline,
+                    tolerateSourceFailures: offline,
+                    existingLock: existingV3
+                );
+            }
+
+            // The pre-resolution below reads metadata before SyncLocked's own
+            // pre-check would, so it has to be pre-checked too — otherwise it
+            // fails on the first gap with nothing summarised. Same proposed set,
+            // origin and options as the run, minus what the run adds itself.
+            if (offline)
+            {
+                try
+                {
+                    PrecheckOfflineProposed(
                         config,
                         root,
-                        proxy,
-                        preSession,
                         storePath,
-                        offline,
-                        operation: operation
-                    ),
-                    preSession,
-                    operation
-                );
+                        existingLock,
+                        existingV3,
+                        allowPrerelease,
+                        allowCritical,
+                        latestInstallable,
+                        noSync,
+                        preloaded!,
+                        bare
+                    );
+                }
+                catch (SeikoException ex) when (offline)
+                {
+                    throw OfflineCacheBasedFailure(ex);
+                }
             }
 
             if (bare.Count > 0 && config.Sources.Count > 0)
@@ -2344,110 +2300,75 @@ public sealed partial class SeikoClient
         V3.SeikoLock? existingV3,
         bool allowPrerelease,
         bool allowCritical,
-        OriginFileCache originFiles
+        V3.ResolutionOperation operation,
+        IReadOnlyList<ISeiSource> configuredSources
     )
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
         var rids = new SortedSet<string>(StringComparer.Ordinal);
         SeikoException? discoveryFailure = null;
-        var budget = new V3.ResolutionBudget();
         var sources = new List<ISeiSource>();
-        var owned = new List<IDisposable>();
+        foreach (var source in configuredSources)
+        {
+            sources.Add(
+                new PrecheckDiscoverySource(operation.Wrap(source), missing)
+            );
+        }
+
         try
         {
-            foreach (var source in config.Sources)
-            {
-                try
-                {
-                    HttpSource? http = null;
-                    ISeiSource raw;
-                    if (SourceUrls.IsHttp(source.Index))
-                    {
-                        http = new HttpSource(source, storePath);
-                        owned.Add(http);
-                        raw = http;
-                    }
-                    else
-                    {
-                        raw = new LocalSource(source, root);
-                    }
-
-                    sources.Add(
-                        new V3.SharedMetadataSource(
-                            new PrecheckDiscoverySource(raw, http, missing),
-                            budget
-                        )
-                    );
-                }
-                catch (Exception ex) when (ex is SeikoException or JsonException)
-                {
-                    // The per-platform probes report source construction
-                    // failures; discovery only walks the sources that opened.
-                }
-            }
-
-            try
-            {
-                rids.UnionWith(
-                    V3.PlatformDiscovery.DiscoverRids(
-                        config.Sei,
-                        existingV3,
-                        regenerate: false,
-                        sources,
-                        config.Origin,
-                        root,
-                        storePath,
-                        budget,
-                        originFiles,
-                        allowPrerelease,
-                        updateNames: null,
-                        allowCritical
-                    )
-                );
-            }
-            catch (SeikoException ex)
-            {
-                // Keep a real discovery failure alongside the per-platform
-                // results: it must not depend on which platform happens to be
-                // checked next, and some candidate metadata is never reached
-                // by the per-platform probes.
-                discoveryFailure = ex;
-            }
-
-            if (existingV3 is not null)
-            {
-                V3.PlatformDiscovery.SeedLockRids(
+            rids.UnionWith(
+                V3.PlatformDiscovery.DiscoverRids(
+                    config.Sei,
                     existingV3,
-                    rid =>
-                    {
-                        if (!string.IsNullOrWhiteSpace(rid) && !RidIdentity.IsWildcard(rid))
-                        {
-                            rids.Add(rid.Trim().ToLowerInvariant());
-                        }
-                    }
-                );
-            }
+                    regenerate: false,
+                    sources,
+                    config.Origin,
+                    root,
+                    storePath,
+                    operation.Budget,
+                    operation.OriginFiles,
+                    allowPrerelease,
+                    updateNames: null,
+                    allowCritical
+                )
+            );
+        }
+        catch (SeikoException ex)
+        {
+            // Keep a real discovery failure alongside the per-platform
+            // results: it must not depend on which platform happens to be
+            // checked next, and some candidate metadata is never reached
+            // by the per-platform probes.
+            discoveryFailure = ex;
+        }
 
-            foreach (var origin in config.Origin)
-            {
-                foreach (var selector in origin.Selectors)
+        if (existingV3 is not null)
+        {
+            V3.PlatformDiscovery.SeedLockRids(
+                existingV3,
+                rid =>
                 {
-                    if (selector is not null && !RidIdentity.IsWildcard(selector.Rid))
+                    if (!string.IsNullOrWhiteSpace(rid) && !RidIdentity.IsWildcard(rid))
                     {
-                        var normalized = selector.Rid!.Trim().ToLowerInvariant();
-                        if (normalized.Length > 0)
-                        {
-                            rids.Add(normalized);
-                        }
+                        rids.Add(rid.Trim().ToLowerInvariant());
                     }
                 }
-            }
+            );
         }
-        finally
+
+        foreach (var origin in config.Origin)
         {
-            foreach (var item in owned)
+            foreach (var selector in origin.Selectors)
             {
-                item.Dispose();
+                if (selector is not null && !RidIdentity.IsWildcard(selector.Rid))
+                {
+                    var normalized = selector.Rid!.Trim().ToLowerInvariant();
+                    if (normalized.Length > 0)
+                    {
+                        rids.Add(normalized);
+                    }
+                }
             }
         }
 
@@ -2461,17 +2382,11 @@ public sealed partial class SeikoClient
     private sealed class PrecheckDiscoverySource : ISeiSource
     {
         private readonly ISeiSource _inner;
-        private readonly HttpSource? _http;
         private readonly SortedSet<string> _missing;
 
-        public PrecheckDiscoverySource(
-            ISeiSource inner,
-            HttpSource? http,
-            SortedSet<string> missing
-        )
+        public PrecheckDiscoverySource(ISeiSource inner, SortedSet<string> missing)
         {
             _inner = inner;
-            _http = http;
             _missing = missing;
         }
 
@@ -2481,13 +2396,23 @@ public sealed partial class SeikoClient
 
         public SeiIndex? GetSei(string name)
         {
-            var index = _inner.GetSei(name);
-            if (index is null && _http?.IsCacheUnknown(name) == true)
+            V3.OfflineProbeRead read;
+            if (_inner is V3.SharedMetadataSource shared)
+            {
+                read = shared.GetSeiForProbe(name);
+            }
+            else
+            {
+                var index = _inner.GetSei(name);
+                read = new V3.OfflineProbeRead(index, false);
+            }
+
+            if (read.Index is null && read.CacheUnknown)
             {
                 _missing.Add($"sei/{name}.json from source '{_inner.Id}'");
             }
 
-            return index;
+            return read.Index;
         }
 
         public string ResolveArtifact(ArtifactLocation source) =>
@@ -2517,8 +2442,11 @@ public sealed partial class SeikoClient
         bool allowPrerelease,
         bool allowCritical,
         bool latestInstallable,
-        OriginFileCache originFiles,
-        SeikoException? discoveryFailure
+        V3.ResolutionOperation operation,
+        IReadOnlyList<ISeiSource> configuredSources,
+        IReadOnlyList<SeikoException> sourceFailures,
+        SeikoException? discoveryFailure,
+        IReadOnlySet<string>? updateNames = null
     )
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
@@ -2528,9 +2456,9 @@ public sealed partial class SeikoClient
             failures.Add(discoveryFailure);
         }
         var incomplete = false;
-        // Every RID keeps its own selector context; the shared cache is the
-        // one immutable manifest/digest view for this precheck, including
-        // discovery and snapshot fallback verification.
+        // Every RID keeps its own selector context; the shared operation holds
+        // one immutable source view, manifest/digest cache and cumulative
+        // budget for discovery, the precheck and the formal run.
         foreach (var rid in rids)
         {
             var existing = PrecheckExistingLock(existingLock, existingV3, rid);
@@ -2543,8 +2471,13 @@ public sealed partial class SeikoClient
                 allowCritical: allowCritical,
                 existing: existing,
                 rid: rid,
+                updateNames: updateNames,
                 latestInstallable: latestInstallable,
-                originFiles: originFiles
+                originFiles: operation.OriginFiles,
+                operation: operation,
+                sharedSources: configuredSources,
+                sourceFailures: sourceFailures,
+                existingV3: existingV3
             );
             missing.UnionWith(result.Missing);
             incomplete |= result.Incomplete;
@@ -2559,6 +2492,112 @@ public sealed partial class SeikoClient
             CombinePrecheckFailures(failures),
             incomplete
         );
+    }
+
+    // The offline pre-check shared by the dependency operations: discovery
+    // and every platform probe read through the operation's source view and
+    // budget, and the same operation continues into the formal run.
+    private static void PrecheckOfflineProposed(
+        SeikoConfig config,
+        string root,
+        string storePath,
+        SeikoLock? existingLock,
+        V3.SeikoLock? existingV3,
+        bool allowPrerelease,
+        bool allowCritical,
+        bool latestInstallable,
+        bool noSync,
+        SourceScope scope,
+        IReadOnlyList<AddSpecification>? bare = null,
+        IReadOnlySet<string>? updateNames = null
+    )
+    {
+        var operation =
+            scope.Operation
+            ?? throw new InvalidOperationException("offline precheck requires an operation scope");
+        var configuredSources = ConfiguredSources(scope);
+        IReadOnlyList<string> precheckRids = [TargetRid(config)];
+        SortedSet<string>? discoveryMissing = null;
+        SeikoException? discoveryFailure = null;
+        if (noSync)
+        {
+            // A no-deploy run solves the lock's target scope, not the
+            // configured device platform. Explicit targets precheck each of
+            // their own slices; automatic coverage uses the same discovery
+            // the full solve runs.
+            if (existingV3?.Target is { Rids.Count: > 0 } explicitTarget)
+            {
+                precheckRids = explicitTarget.Rids;
+            }
+            else
+            {
+                (precheckRids, discoveryMissing, discoveryFailure) = AutoPrecheckRids(
+                    config,
+                    storePath,
+                    root,
+                    existingV3,
+                    allowPrerelease,
+                    allowCritical,
+                    operation,
+                    configuredSources
+                );
+            }
+        }
+
+        var precheck = VerifyOfflinePreCheck(
+            config,
+            storePath,
+            root,
+            precheckRids,
+            existingLock,
+            existingV3,
+            allowPrerelease,
+            allowCritical,
+            latestInstallable,
+            operation,
+            configuredSources,
+            scope.SourceFailures,
+            discoveryFailure,
+            updateNames
+        );
+        if (discoveryMissing is not null)
+        {
+            precheck.Missing.UnionWith(discoveryMissing);
+        }
+
+        if (bare is { Count: > 0 } && config.Sources.Count > 0)
+        {
+            OfflineMetadata.VerifyNames(
+                precheck.Missing,
+                config,
+                storePath,
+                root,
+                bare.Select(addition =>
+                    OriginSource.ReadName(
+                        addition.Path!,
+                        root,
+                        storePath,
+                        DeclaredOriginName(
+                            config,
+                            root,
+                            OriginPaths.Resolve(addition.Path!, root)
+                        )
+                    )
+                ),
+                operation,
+                configuredSources
+            );
+        }
+
+        if (noSync && precheck.Failure is { IsUnsolvable: true })
+        {
+            // A no-deploy run solves the lock's target scope and does not
+            // require the configured device platform to have a solution, so
+            // let the full solve decide after every covered platform is tried.
+            precheck = precheck with { Failure = null };
+        }
+
+        precheck.ThrowIfAny();
     }
 
     // Automatic coverage allows a platform to be normally unsolvable, while
@@ -2806,26 +2845,45 @@ public sealed partial class SeikoClient
         );
 
         var removedNames = new HashSet<string>(StringComparer.Ordinal) { name };
-        var existingLock = LockFile.Read(Path.Combine(root, "seiko.lock"));
+        var lockPath = Path.Combine(root, "seiko.lock");
+        var existingLock = LockFile.Read(lockPath);
         SourceScope? preloaded = null;
         var preSession = new DownloadSession(jobs, cancellationToken);
         try
         {
-            if (existingLock is not null)
+            V3.SeikoLock? existingV3 = null;
+            if (offline && noSync)
             {
-                var operation = new V3.ResolutionOperation();
-                preloaded = new SourceScope(
-                    LoadSources(
-                        config,
-                        root,
-                        proxy,
-                        preSession,
-                        storePath,
-                        offline,
-                        operation: operation
-                    ),
+                existingV3 = LockFile.ReadV3(lockPath);
+            }
+
+            if (offline || existingLock is not null)
+            {
+                preloaded = BuildOperationScope(
+                    config,
+                    root,
+                    proxy,
                     preSession,
-                    operation
+                    storePath,
+                    offline,
+                    tolerateSourceFailures: offline,
+                    existingLock: existingV3
+                );
+            }
+
+            if (offline)
+            {
+                PrecheckOfflineProposed(
+                    config,
+                    root,
+                    storePath,
+                    existingLock,
+                    existingV3,
+                    allowPrerelease,
+                    allowCritical,
+                    latestInstallable,
+                    noSync,
+                    preloaded!
                 );
             }
 
@@ -3050,28 +3108,53 @@ public sealed partial class SeikoClient
         }
 
         var writeConfig = latest && targets.Count > 0;
+        var updateNames = targets.Select(spec => spec.Name).ToHashSet(StringComparer.Ordinal);
         SourceScope? preloaded = null;
         var preSession = new DownloadSession(jobs, cancellationToken);
         try
         {
-            if (writeConfig || (dryRun && targets.Count > 0))
+            SeikoLock? existingLock = null;
+            V3.SeikoLock? existingV3 = null;
+            if (offline)
             {
-                // The pre-resolve and the sync/preview below share one source
-                // cache and operation budget; the second resolution still
-                // happens, but no metadata is fetched twice.
-                var operation = new V3.ResolutionOperation();
-                preloaded = new SourceScope(
-                    LoadSources(
-                        config,
-                        root,
-                        proxy,
-                        preSession,
-                        storePath,
-                        offline,
-                        operation: operation
-                    ),
+                var lockPath = Path.Combine(root, "seiko.lock");
+                existingLock = LockFile.Read(lockPath);
+                if (noSync)
+                {
+                    existingV3 = LockFile.ReadV3(lockPath);
+                }
+            }
+
+            if (offline || writeConfig || (dryRun && targets.Count > 0))
+            {
+                // The pre-check, pre-resolve and sync/preview below share one
+                // source cache, metadata view and operation budget.
+                preloaded = BuildOperationScope(
+                    config,
+                    root,
+                    proxy,
                     preSession,
-                    operation
+                    storePath,
+                    offline,
+                    tolerateSourceFailures: offline,
+                    existingLock: existingV3
+                );
+            }
+
+            if (offline)
+            {
+                PrecheckOfflineProposed(
+                    config,
+                    root,
+                    storePath,
+                    existingLock,
+                    existingV3,
+                    allowPrerelease,
+                    allowCritical,
+                    latestInstallable,
+                    noSync,
+                    preloaded!,
+                    updateNames: updateNames
                 );
             }
 
@@ -3118,7 +3201,6 @@ public sealed partial class SeikoClient
                 }
             }
 
-            var updateNames = targets.Select(spec => spec.Name).ToHashSet(StringComparer.Ordinal);
             SyncResult Sync(DeploymentTransaction? transaction) =>
                 SyncLocked(
                     root,
@@ -5916,7 +5998,9 @@ public sealed partial class SeikoClient
         string? storePath = null,
         bool offline = false,
         string? rid = null,
-        V3.ResolutionOperation? operation = null
+        V3.ResolutionOperation? operation = null,
+        List<SeikoException>? sourceFailures = null,
+        V3.SeikoLock? existingLock = null
     )
     {
         // Origin entries answer before any configured source (ADR-0044).
@@ -5939,7 +6023,8 @@ public sealed partial class SeikoClient
                             RidIdentity.IsWildcard(originRid)
                                 ? V3.ResolutionTarget.Other
                                 : V3.ResolutionTarget.Concrete(originRid),
-                            storePath
+                            storePath,
+                            existingLock
                         )
                     );
                 }
@@ -5947,7 +6032,30 @@ public sealed partial class SeikoClient
 
             foreach (var source in config.Sources)
             {
-                sources.Add(CreateSource(source, root, proxy, session, storePath, offline));
+                if (sourceFailures is null)
+                {
+                    sources.Add(CreateSource(source, root, proxy, session, storePath, offline));
+                    continue;
+                }
+
+                try
+                {
+                    sources.Add(CreateSource(source, root, proxy, session, storePath, offline));
+                }
+                catch (Exception ex)
+                    when (ex is SeikoException or System.Text.Json.JsonException)
+                {
+                    // The pre-check still reports a source that cannot open
+                    // beside the gaps the rest of the graph produces.
+                    sourceFailures.Add(
+                        ex as SeikoException
+                        ?? new SeikoException(
+                            $"source '{source.Id}': invalid index ({ex.Message})",
+                            "source",
+                            ex
+                        )
+                    );
+                }
             }
         }
         catch
@@ -5964,6 +6072,43 @@ public sealed partial class SeikoClient
 
         return sources;
     }
+
+    private static SourceScope BuildOperationScope(
+        SeikoConfig config,
+        string root,
+        string? proxy,
+        DownloadSession session,
+        string? storePath,
+        bool offline,
+        bool tolerateSourceFailures,
+        V3.SeikoLock? existingLock = null,
+        bool ownsSession = true
+    )
+    {
+        var operation = new V3.ResolutionOperation();
+        var failures = tolerateSourceFailures ? new List<SeikoException>() : null;
+        var sources = LoadSources(
+            config,
+            root,
+            proxy,
+            session,
+            storePath,
+            offline,
+            operation: operation,
+            sourceFailures: failures,
+            existingLock: existingLock
+        );
+        var scope = new SourceScope(sources, ownsSession ? session : null, operation);
+        if (failures is not null)
+        {
+            scope.SourceFailures.AddRange(failures);
+        }
+
+        return scope;
+    }
+
+    private static List<ISeiSource> ConfiguredSources(SourceScope scope) =>
+        scope.Sources.Where(source => !SourceInterop.IsOrigin(source)).ToList();
 
     internal static ISeiSource CreateSource(
         SourceConfig source,

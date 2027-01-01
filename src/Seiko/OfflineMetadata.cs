@@ -50,10 +50,28 @@ internal static class OfflineMetadata
         string rid = "",
         IReadOnlySet<string>? updateNames = null,
         bool latestInstallable = false,
-        OriginFileCache? originFiles = null
+        OriginFileCache? originFiles = null,
+        ResolutionOperation? operation = null,
+        IReadOnlyList<ISeiSource>? sharedSources = null,
+        IReadOnlyList<SeikoException>? sourceFailures = null,
+        LockV3.SeikoLock? existingV3 = null
     )
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
+
+        ProbeSource CreateProbe(string target) =>
+            operation is null
+                ? new ProbeSource(config, root, storePath, target, originFiles)
+                : new ProbeSource(
+                    config,
+                    root,
+                    storePath,
+                    target,
+                    operation,
+                    sharedSources,
+                    sourceFailures,
+                    existingV3
+                );
 
         // `--frozen` is the one mode that never resolves: it replays the
         // lock, which reads the locked source of every entry and then every
@@ -63,8 +81,8 @@ internal static class OfflineMetadata
         // verdicts. `--locked` resolves normally and takes the path below.
         if (frozenGraph is not null)
         {
-            var target = string.IsNullOrWhiteSpace(rid) ? SeikoClient.TargetRid(config) : rid;
-            using var replay = new ProbeSource(config, root, storePath, target, originFiles);
+            var frozenTarget = string.IsNullOrWhiteSpace(rid) ? SeikoClient.TargetRid(config) : rid;
+            using var replay = CreateProbe(frozenTarget);
             try
             {
                 // The replay binds locked origins before it resolves; the
@@ -93,19 +111,23 @@ internal static class OfflineMetadata
         // whose answer is missing, and the run collects every graph it
         // reaches, so one pass finds the gaps on all of them.
         var targetRid = string.IsNullOrWhiteSpace(rid) ? SeikoClient.TargetRid(config) : rid;
-        using var probe = new ProbeSource(config, root, storePath, targetRid, originFiles);
+        using var probe = CreateProbe(targetRid);
+        var target = RidIdentity.IsWildcard(targetRid)
+            ? ResolutionTarget.Other
+            : ResolutionTarget.Concrete(targetRid);
         var resolver = new Resolver(
             [probe],
             // The real run's lock, so a yanked version it already holds stays
             // a candidate here too (never the replay branch above).
             existing,
-            targetRid,
+            target,
             allowPrerelease,
             updateNames,
             latestInstallable,
             allowCritical,
             probe.OnSolution,
-            collectAll: true
+            collectAll: true,
+            globalBudget: operation?.Budget
         );
         SeikoException? failure = null;
         try
@@ -194,6 +216,7 @@ internal static class OfflineMetadata
     // retry it would need. A cached 404 is an answer and reports nothing.
     private sealed class ProbeSource : ISeiSource, IDisposable
     {
+        private readonly List<ISeiSource> _underlying = [];
         private readonly List<ISeiSource> _real = [];
         private readonly List<HttpSource> _probes = [];
         private readonly Dictionary<string, int> _owner = new(StringComparer.Ordinal);
@@ -210,14 +233,11 @@ internal static class OfflineMetadata
             {
                 if (config.Origin.Count > 0)
                 {
-                    var target = RidIdentity.IsWildcard(rid)
-                        ? ResolutionTarget.Other
-                        : ResolutionTarget.Concrete(rid);
-                    _real.Add(
+                    _underlying.Add(
                         new OriginSource(
                             config.Origin,
                             root,
-                            target,
+                            TargetFor(rid),
                             storePath,
                             originFiles
                         )
@@ -232,11 +252,11 @@ internal static class OfflineMetadata
                         {
                             var probe = new HttpSource(source, storePath);
                             _probes.Add(probe);
-                            _real.Add(probe);
+                            _underlying.Add(probe);
                         }
                         else
                         {
-                            _real.Add(new LocalSource(source, root));
+                            _underlying.Add(new LocalSource(source, root));
                         }
                     }
                     catch (Exception ex)
@@ -245,14 +265,7 @@ internal static class OfflineMetadata
                         // A source that will not open fails the real run, but
                         // the rest of the graph can still be walked; the
                         // failure is kept and reported with the gaps.
-                        SourceFailures.Add(
-                            ex as SeikoException
-                                ?? new SeikoException(
-                                    $"source '{source.Id}': invalid index ({ex.Message})",
-                                    "source",
-                                    ex
-                                )
-                        );
+                        SourceFailures.Add(ConvertSourceFailure(source, ex));
                     }
                 }
             }
@@ -260,6 +273,113 @@ internal static class OfflineMetadata
             {
                 Dispose();
                 throw;
+            }
+
+            BuildViews();
+        }
+
+        public ProbeSource(
+            SeikoConfig config,
+            string root,
+            string storePath,
+            string rid,
+            ResolutionOperation operation,
+            IReadOnlyList<ISeiSource>? sharedSources,
+            IReadOnlyList<SeikoException>? sharedFailures,
+            LockV3.SeikoLock? existingV3
+        )
+        {
+            try
+            {
+                if (config.Origin.Count > 0)
+                {
+                    _underlying.Add(
+                        operation.Origin(
+                            config.Origin,
+                            root,
+                            TargetFor(rid),
+                            storePath,
+                            existingV3
+                        )
+                    );
+                }
+
+                if (sharedSources is not null)
+                {
+                    foreach (var source in sharedSources)
+                    {
+                        _underlying.Add(operation.Wrap(source));
+                    }
+                }
+                else
+                {
+                    foreach (var source in config.Sources)
+                    {
+                        try
+                        {
+                            ISeiSource raw;
+                            if (IsHttp(source))
+                            {
+                                var probe = new HttpSource(source, storePath);
+                                _probes.Add(probe);
+                                raw = probe;
+                            }
+                            else
+                            {
+                                raw = new LocalSource(source, root);
+                            }
+
+                            _underlying.Add(operation.Wrap(raw));
+                        }
+                        catch (Exception ex)
+                            when (ex is SeikoException or System.Text.Json.JsonException)
+                        {
+                            SourceFailures.Add(ConvertSourceFailure(source, ex));
+                        }
+                    }
+                }
+
+                if (sharedFailures is not null)
+                {
+                    foreach (var failure in sharedFailures)
+                    {
+                        if (!SourceFailures.Contains(failure))
+                        {
+                            SourceFailures.Add(failure);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+
+            BuildViews();
+        }
+
+        private static ResolutionTarget TargetFor(string rid) =>
+            RidIdentity.IsWildcard(rid)
+                ? ResolutionTarget.Other
+                : ResolutionTarget.Concrete(rid);
+
+        private static SeikoException ConvertSourceFailure(
+            SourceConfig source,
+            Exception ex
+        ) =>
+            ex as SeikoException
+            ?? new SeikoException(
+                $"source '{source.Id}': invalid index ({ex.Message})",
+                "source",
+                ex
+            );
+
+        private void BuildViews()
+        {
+            for (var i = 0; i < _underlying.Count; i++)
+            {
+                _real.Add(new ProbeView(this, _underlying[i], i));
             }
         }
 
@@ -280,17 +400,19 @@ internal static class OfflineMetadata
             for (var i = 0; i < _real.Count; i++)
             {
                 var read = Read(i, name);
-                if (read is not null)
+                if (read.Index is not null)
                 {
                     _owner.TryAdd(name, i);
                     // The real run still stops at the earlier source that
                     // could not be read: whatever it holds wins, and it is
-                    // not necessarily this entry.
-                    read.ProbeShadowed = unknownBefore;
-                    return read;
+                    // not necessarily this entry. Clone before marking so a
+                    // shared operation's real cached index stays untouched.
+                    return unknownBefore || read.Index.ProbeShadowed
+                        ? Shadowed(read.Index, unknownBefore)
+                        : read.Index;
                 }
 
-                unknownBefore |= _real[i] is HttpSource http && http.IsCacheUnknown(name);
+                unknownBefore |= read.CacheUnknown;
             }
 
             if (!unknownBefore)
@@ -305,10 +427,7 @@ internal static class OfflineMetadata
 
         // The real sources one by one, for a caller that matches by id (the
         // replay does). Each read still goes through the gap log.
-        public IReadOnlyList<ISeiSource> Real =>
-            _forward ??= _real
-                .Select((source, index) => (ISeiSource)new Forwarder(this, source, index))
-                .ToList();
+        public IReadOnlyList<ISeiSource> Real => _real;
 
         // The gaps as the message form the callers produce.
         public SortedSet<string> Gaps()
@@ -322,16 +441,37 @@ internal static class OfflineMetadata
             return gaps;
         }
 
-        private List<ISeiSource>? _forward;
+        private OfflineProbeRead Read(int index, string name)
+        {
+            var source = _underlying[index];
+            OfflineProbeRead read;
+            if (source is SharedMetadataSource shared)
+            {
+                read = shared.GetSeiForProbe(name);
+            }
+            else
+            {
+                var value = source.GetSei(name);
+                var unknown = source is HttpSource http && http.IsCacheUnknown(name);
+                read = new OfflineProbeRead(value, unknown);
+            }
+
+            if (read.Index is null && read.CacheUnknown)
+            {
+                Missing.Add((source.Id, name));
+            }
+
+            return read;
+        }
 
         // One source, routed through the probe so its reads are recorded.
-        private sealed class Forwarder : ISeiSource, ISourceWrapper
+        private sealed class ProbeView : ISeiSource, ISourceWrapper
         {
             private readonly ProbeSource _owner;
             private readonly ISeiSource _source;
             private readonly int _index;
 
-            public Forwarder(ProbeSource owner, ISeiSource source, int index)
+            public ProbeView(ProbeSource owner, ISeiSource source, int index)
             {
                 _owner = owner;
                 _source = source;
@@ -349,12 +489,12 @@ internal static class OfflineMetadata
             public SeiIndex? GetSei(string name)
             {
                 var read = _owner.Read(_index, name);
-                if (read is not null)
+                if (read.Index is not null)
                 {
                     _owner._owner.TryAdd(name, _index);
                 }
 
-                return read;
+                return read.Index;
             }
 
             public string ResolveArtifact(ArtifactLocation source) =>
@@ -421,17 +561,6 @@ internal static class OfflineMetadata
             });
         }
 
-        private SeiIndex? Read(int index, string name)
-        {
-            var read = _real[index].GetSei(name);
-            if (read is null && _real[index] is HttpSource http && http.IsCacheUnknown(name))
-            {
-                Missing.Add((http.Id, name));
-            }
-
-            return read;
-        }
-
         public string ResolveArtifact(ArtifactLocation source) => source.Url;
 
         public Task DownloadAsync(
@@ -479,6 +608,27 @@ internal static class OfflineMetadata
                     },
                 ],
             };
+
+        // A copy carries the probe-only shadow flag without touching the
+        // shared operation's immutable source result.
+        private static SeiIndex Shadowed(SeiIndex source, bool shadowed) =>
+            new()
+            {
+                SchemaVersion = source.SchemaVersion,
+                Name = source.Name,
+                Unlisted = source.Unlisted,
+                Deprecated = source.Deprecated,
+                Project = source.Project,
+                Upstream = source.Upstream,
+                Maintainers = source.Maintainers,
+                SourceUnlisted = source.SourceUnlisted,
+                SourceDeprecated = source.SourceDeprecated,
+                OriginPaths = source.OriginPaths,
+                OriginSelectors = source.OriginSelectors,
+                FromOrigin = source.FromOrigin,
+                Versions = source.Versions,
+                ProbeShadowed = shadowed,
+            };
     }
 
     // The bare-token disambiguation asks each index source for one name in
@@ -493,9 +643,46 @@ internal static class OfflineMetadata
         SeikoConfig config,
         string storePath,
         string root,
-        IEnumerable<string> names
+        IEnumerable<string> names,
+        ResolutionOperation? operation = null,
+        IReadOnlyList<ISeiSource>? sharedSources = null
     )
     {
+        if (operation is not null && sharedSources is not null)
+        {
+            var sources = operation.WrapAll(sharedSources);
+            foreach (var name in names)
+            {
+                foreach (var source in sources)
+                {
+                    OfflineProbeRead read;
+                    if (source is SharedMetadataSource shared)
+                    {
+                        read = shared.GetSeiForProbe(name);
+                    }
+                    else
+                    {
+                        read = new OfflineProbeRead(source.GetSei(name), false);
+                    }
+
+                    if (read.Index is not null)
+                    {
+                        break;
+                    }
+
+                    if (read.CacheUnknown)
+                    {
+                        missing.Add(
+                            $"sei/{name}.json from source '{source.Id}'"
+                                + (read.Unreadable ? " (unreadable)" : "")
+                        );
+                    }
+                }
+            }
+
+            return;
+        }
+
         foreach (var name in names)
         {
             foreach (var source in config.Sources)

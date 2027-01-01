@@ -35,6 +35,10 @@ internal sealed class SourceScope : IDisposable
     // scope participates in resolution.
     public ResolutionOperation? Operation { get; }
 
+    // Sources that failed to open while an offline pre-check builds its
+    // tolerant view; the pre-check reports them alongside cache gaps.
+    public List<SeikoException> SourceFailures { get; } = [];
+
     // Takes over a session created before the scope existed; the scope now
     // releases it.
     public void Own(DownloadSession session) => _session = session;

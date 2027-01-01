@@ -47,21 +47,28 @@ internal sealed class LockSourceSet : IDisposable
     {
         if (preloaded is not null)
         {
-            var reused = preloaded
-                .Sources.Where(source => !SourceInterop.IsOrigin(source))
-                .Select(source =>
+            var operation = preloaded.Operation ?? new ResolutionOperation();
+            var reused = new List<ISeiSource>();
+            foreach (var source in preloaded.Sources.Where(source => !SourceInterop.IsOrigin(source)))
+            {
+                // Use the same operation-wide metadata view the pre-check read
+                // from; the remote-cache ban wraps it so a cached remote answer
+                // still cannot satisfy an offline lock write.
+                var shared = operation.Wrap(source);
+                reused.Add(
                     forbidRemoteMetadata && SourceInterop.IsHttp(source)
-                        ? (ISeiSource)new NoRemoteMetadataSource(source)
-                        : source
-                )
-                .ToList();
+                        ? new NoRemoteMetadataSource(shared)
+                        : shared
+                );
+            }
+
             return new LockSourceSet(
                 reused,
                 config.Origin.ToList(),
                 root,
                 storePath,
                 ownsSources: false,
-                preloaded.Operation ?? new ResolutionOperation()
+                operation
             );
         }
 
