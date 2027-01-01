@@ -128,6 +128,10 @@ public sealed partial class SeikoClient
         {
             throw OfflineIncomplete(ex);
         }
+        catch (SeikoException ex) when (offline)
+        {
+            throw OfflineCacheBasedFailure(ex);
+        }
 
         var newLock = resolution.Lock;
         var warnings = resolution.Warnings.ToList();
@@ -141,47 +145,54 @@ public sealed partial class SeikoClient
             warnings.Add(PendingTransactionWarning);
         }
 
-        // Ordinary lock updates obey the same origin identity rule as sync and
-        // dependency operations: the same version with different bytes is a
-        // checksum error, never a silent rewrite of what 1.0.0 means.
-        // --regenerate explicitly ignores the old lock and may rebaseline.
-        if (!regenerate)
+        try
         {
-            EnsureOriginDigestsUnchanged(existing, root, resolution);
-        }
-
-        var explicitCoverageChange = regenerate || rids is { Count: > 0 };
-        if (!check && !explicitCoverageChange && existing is not null)
-        {
-            LockDiff.EnsureNoCoverageLoss(existing, newLock, resolution);
-        }
-
-        if (check)
-        {
-            var substantive = LockDiff.SubstantiveChanges(existing!, newLock);
-            if (substantive.Count > 0)
+            // Ordinary lock updates obey the same origin identity rule as sync and
+            // dependency operations: the same version with different bytes is a
+            // checksum error, never a silent rewrite of what 1.0.0 means.
+            // --regenerate explicitly ignores the old lock and may rebaseline.
+            if (!regenerate)
             {
-                throw new SeikoException(
-                    "lock check failed: " + string.Join("; ", substantive),
-                    "lock"
-                );
+                EnsureOriginDigestsUnchanged(existing, root, resolution);
             }
 
-            return new LockResult
+            var explicitCoverageChange = regenerate || rids is { Count: > 0 };
+            if (!check && !explicitCoverageChange && existing is not null)
             {
-                Lock = newLock,
-                Changed = false,
-                Written = false,
-                Changes = [],
-                LockChanges = [],
-                Platform = PlatformViews.SingleContext(
-                    newLock,
-                    TargetRid(config),
-                    PlatformViews.ReadInstalledSnapshot(root).Rid
-                ),
-                Warnings = warnings,
-                OfflineCacheBased = offline,
-            };
+                LockDiff.EnsureNoCoverageLoss(existing, newLock, resolution);
+            }
+
+            if (check)
+            {
+                var substantive = LockDiff.SubstantiveChanges(existing!, newLock);
+                if (substantive.Count > 0)
+                {
+                    throw new SeikoException(
+                        "lock check failed: " + string.Join("; ", substantive),
+                        "lock"
+                    );
+                }
+
+                return new LockResult
+                {
+                    Lock = newLock,
+                    Changed = false,
+                    Written = false,
+                    Changes = [],
+                    LockChanges = [],
+                    Platform = PlatformViews.SingleContext(
+                        newLock,
+                        TargetRid(config),
+                        PlatformViews.ReadInstalledSnapshot(root).Rid
+                    ),
+                    Warnings = warnings,
+                    OfflineCacheBased = offline,
+                };
+            }
+        }
+        catch (SeikoException ex) when (offline)
+        {
+            throw OfflineCacheBasedFailure(ex);
         }
 
         var changes = LockDiff.DescribeChanges(existing, newLock);
@@ -421,14 +432,45 @@ public sealed partial class SeikoClient
         }
     }
 
-    private static SeikoException OfflineIncomplete(SeikoException ex) =>
-        new(
-            $"offline: validation incomplete; {ex.Message}",
+    // An offline validation that already had everything it needed in the
+    // local cache can still fail on its own verdict (a difference, a conflict,
+    // a missing artifact). Keep its code, hint and cause, but carry the
+    // cache-source note into the message so human and structured error output
+    // explain the failure the same way successful offline results do. Gap
+    // summaries keep their existing shape so their entries stay parsable.
+    private static SeikoException OfflineCacheBasedFailure(SeikoException ex)
+    {
+        if (
+            ex.Message.Contains(OfflineCacheWarning, StringComparison.Ordinal)
+            || ex.Message.Contains("missing cached metadata:", StringComparison.Ordinal)
+        )
+        {
+            return ex;
+        }
+
+        return new SeikoException(
+            $"{ex.Message} ({OfflineCacheWarning})",
             ex.Code ?? "source",
             ex
         )
         {
             Hint = ex.Hint,
             HintKey = ex.HintKey,
+            IsUnsolvable = ex.IsUnsolvable,
+        };
+    }
+
+    // Put the note before the inner message: a combined gap summary ends with
+    // its own parenthesis, which callers parse from the tail.
+    private static SeikoException OfflineIncomplete(SeikoException ex) =>
+        new(
+            $"offline: validation incomplete; {OfflineCacheWarning}; {ex.Message}",
+            ex.Code ?? "source",
+            ex
+        )
+        {
+            Hint = ex.Hint,
+            HintKey = ex.HintKey,
+            IsUnsolvable = ex.IsUnsolvable,
         };
 }

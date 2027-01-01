@@ -329,6 +329,10 @@ public sealed partial class SeikoClient
             {
                 throw OfflineIncomplete(ex);
             }
+            catch (SeikoException ex) when (offline)
+            {
+                throw OfflineCacheBasedFailure(ex);
+            }
         }
 
         using var lockSources =
@@ -354,116 +358,40 @@ public sealed partial class SeikoClient
 
         if (mode == SyncMode.Frozen)
         {
-            var sources =
-                preloaded?.Sources
-                ?? LoadSources(config, root, proxy, session, storePath, offline);
-            if (preloaded is null)
+            try
             {
-                scope.Sources = sources;
-            }
+                var sources =
+                    preloaded?.Sources
+                    ?? LoadSources(config, root, proxy, session, storePath, offline);
+                if (preloaded is null)
+                {
+                    scope.Sources = sources;
+                }
 
-            RequireCurrentPlatformSupported(
-                rid,
-                existingV3!.Slice(V3.ResolutionTarget.Concrete(rid)).Supported
-            );
-            var replayLock = LockV3Replay.SliceLock(existingV3!, rid);
-            EnsureFrozenOriginIdentity(replayLock, config);
-            BindLockedOrigins(sources, replayLock);
-            resolved = LockReplay.Resolve(sources, replayLock, specs);
-            lockFileV3 = existingV3!;
-            lockFile = replayLock;
-            warnings = Retirement.Warnings(resolved);
-            if (offline)
+                RequireCurrentPlatformSupported(
+                    rid,
+                    existingV3!.Slice(V3.ResolutionTarget.Concrete(rid)).Supported
+                );
+                var replayLock = LockV3Replay.SliceLock(existingV3!, rid);
+                EnsureFrozenOriginIdentity(replayLock, config);
+                BindLockedOrigins(sources, replayLock);
+                resolved = LockReplay.Resolve(sources, replayLock, specs);
+                lockFileV3 = existingV3!;
+                lockFile = replayLock;
+                warnings = Retirement.Warnings(resolved);
+                if (offline)
+                {
+                    warnings = warnings.Concat([OfflineCacheWarning]).ToList();
+                }
+            }
+            catch (SeikoException ex) when (offline)
             {
-                warnings = warnings.Concat([OfflineCacheWarning]).ToList();
+                throw OfflineCacheBasedFailure(ex);
             }
         }
         else if (mode == SyncMode.Locked)
         {
-            var target = V3.ResolutionTarget.Concrete(rid);
-            var current = ResolveTargetPlatform(
-                lockSources!,
-                specs,
-                target,
-                existingV3,
-                allowPrerelease,
-                updateNames,
-                latestInstallable,
-                allowCritical
-            );
-            var difference = LockV3Replay.ComparePlatform(existingV3!, target, current, specs);
-            if (difference is not null)
-            {
-                throw new SeikoException(
-                    $"--locked: lock is out of date ({difference})",
-                    "lock"
-                );
-            }
-
-            resolved = RequireCurrentPlatform(rid, current);
-            lockFileV3 = existingV3!;
-            lockFile = LockV3Replay.SliceLock(existingV3!, rid);
-            warnings = current.Warnings;
-            if (offline)
-            {
-                warnings = warnings.Concat([OfflineCacheWarning]).ToList();
-            }
-        }
-        else
-        {
-            if (existingV3 is null)
-            {
-                var full = ResolveAllPlatforms(
-                    lockSources!,
-                    specs,
-                    allowPrerelease,
-                    updateNames,
-                    latestInstallable,
-                    allowCritical,
-                    null,
-                    null,
-                    false
-                );
-                resolved = RequireCurrentPlatform(rid, CurrentPlatform(full, rid));
-                lockFileV3 = full.Lock;
-                lockFile = LockV3Replay.SliceLock(lockFileV3, rid);
-                warnings = full.Warnings;
-                lockChanged = true;
-                writeLock = true;
-            }
-            else if (!LockV3Replay.DirectDeclarationsSatisfied(existingV3, specs))
-            {
-                var full = ResolveAllPlatforms(
-                    lockSources!,
-                    specs,
-                    allowPrerelease,
-                    updateNames,
-                    latestInstallable,
-                    allowCritical,
-                    existingV3,
-                    existingV3.Target?.Rids,
-                    false
-                );
-                EnsureRemoveKeepsSelections(
-                    existingV3,
-                    full,
-                    removedNames,
-                    authorizedNames
-                );
-                EnsureOriginDigestsUnchanged(existingV3, root, full);
-                LockDiff.EnsureNoCoverageLoss(existingV3, full.Lock, full);
-                resolved = RequireCurrentPlatform(rid, CurrentPlatform(full, rid));
-                lockChanged = !string.Equals(
-                    V3.LockFile.Serialize(existingV3),
-                    V3.LockFile.Serialize(full.Lock),
-                    StringComparison.Ordinal
-                );
-                lockFileV3 = lockChanged ? full.Lock : existingV3;
-                lockFile = LockV3Replay.SliceLock(lockFileV3, rid);
-                warnings = full.Warnings;
-                writeLock = lockChanged;
-            }
-            else
+            try
             {
                 var target = V3.ResolutionTarget.Concrete(rid);
                 var current = ResolveTargetPlatform(
@@ -476,30 +404,54 @@ public sealed partial class SeikoClient
                     latestInstallable,
                     allowCritical
                 );
-                var difference = LockV3Replay.ComparePlatform(
-                    existingV3,
-                    target,
-                    current,
-                    specs
-                );
-                // A plain sync may reuse an unchanged current-platform
-                // selection, but an explicit update must solve the full
-                // coverage: another platform can move even when this one
-                // stays put.
-                if (difference is null && updateNames is null)
+                var difference = LockV3Replay.ComparePlatform(existingV3!, target, current, specs);
+                if (difference is not null)
                 {
-                    resolved = RequireCurrentPlatform(rid, current);
-                    if (existingV3 is not null && resolved.Count > 0)
-                    {
-                        EnsureOriginDigestsUnchanged(existingV3, root, resolved);
-                    }
-
-                    lockFileV3 = existingV3!;
-                    lockFile = LockV3Replay.SliceLock(existingV3!, rid);
-                    warnings = current.Warnings;
-                    writeLock = false;
+                    throw new SeikoException(
+                        $"--locked: lock is out of date ({difference})",
+                        "lock"
+                    );
                 }
-                else
+
+                resolved = RequireCurrentPlatform(rid, current);
+                lockFileV3 = existingV3!;
+                lockFile = LockV3Replay.SliceLock(existingV3!, rid);
+                warnings = current.Warnings;
+                if (offline)
+                {
+                    warnings = warnings.Concat([OfflineCacheWarning]).ToList();
+                }
+            }
+            catch (SeikoException ex) when (offline)
+            {
+                throw OfflineCacheBasedFailure(ex);
+            }
+        }
+        else
+        {
+            try
+            {
+                if (existingV3 is null)
+                {
+                    var full = ResolveAllPlatforms(
+                        lockSources!,
+                        specs,
+                        allowPrerelease,
+                        updateNames,
+                        latestInstallable,
+                        allowCritical,
+                        null,
+                        null,
+                        false
+                    );
+                    resolved = RequireCurrentPlatform(rid, CurrentPlatform(full, rid));
+                    lockFileV3 = full.Lock;
+                    lockFile = LockV3Replay.SliceLock(lockFileV3, rid);
+                    warnings = full.Warnings;
+                    lockChanged = true;
+                    writeLock = true;
+                }
+                else if (!LockV3Replay.DirectDeclarationsSatisfied(existingV3, specs))
                 {
                     var full = ResolveAllPlatforms(
                         lockSources!,
@@ -531,6 +483,79 @@ public sealed partial class SeikoClient
                     warnings = full.Warnings;
                     writeLock = lockChanged;
                 }
+                else
+                {
+                    var target = V3.ResolutionTarget.Concrete(rid);
+                    var current = ResolveTargetPlatform(
+                        lockSources!,
+                        specs,
+                        target,
+                        existingV3,
+                        allowPrerelease,
+                        updateNames,
+                        latestInstallable,
+                        allowCritical
+                    );
+                    var difference = LockV3Replay.ComparePlatform(
+                        existingV3,
+                        target,
+                        current,
+                        specs
+                    );
+                    // A plain sync may reuse an unchanged current-platform
+                    // selection, but an explicit update must solve the full
+                    // coverage: another platform can move even when this one
+                    // stays put.
+                    if (difference is null && updateNames is null)
+                    {
+                        resolved = RequireCurrentPlatform(rid, current);
+                        if (existingV3 is not null && resolved.Count > 0)
+                        {
+                            EnsureOriginDigestsUnchanged(existingV3, root, resolved);
+                        }
+
+                        lockFileV3 = existingV3!;
+                        lockFile = LockV3Replay.SliceLock(existingV3!, rid);
+                        warnings = current.Warnings;
+                        writeLock = false;
+                    }
+                    else
+                    {
+                        var full = ResolveAllPlatforms(
+                            lockSources!,
+                            specs,
+                            allowPrerelease,
+                            updateNames,
+                            latestInstallable,
+                            allowCritical,
+                            existingV3,
+                            existingV3.Target?.Rids,
+                            false
+                        );
+                        EnsureRemoveKeepsSelections(
+                            existingV3,
+                            full,
+                            removedNames,
+                            authorizedNames
+                        );
+                        EnsureOriginDigestsUnchanged(existingV3, root, full);
+                        LockDiff.EnsureNoCoverageLoss(existingV3, full.Lock, full);
+                        resolved = RequireCurrentPlatform(rid, CurrentPlatform(full, rid));
+                        lockChanged = !string.Equals(
+                            V3.LockFile.Serialize(existingV3),
+                            V3.LockFile.Serialize(full.Lock),
+                            StringComparison.Ordinal
+                        );
+                        lockFileV3 = lockChanged ? full.Lock : existingV3;
+                        lockFile = LockV3Replay.SliceLock(lockFileV3, rid);
+                        warnings = full.Warnings;
+                        writeLock = lockChanged;
+                    }
+                }
+            }
+            catch (SeikoException ex) when (offline)
+            {
+                throw OfflineCacheBasedFailure(ex);
             }
         }
 
@@ -557,8 +582,15 @@ public sealed partial class SeikoClient
         Store? store = null;
         if (offline)
         {
-            store = new Store(storePath);
-            OfflineMetadata.EnsureArtifacts(store, resolved);
+            try
+            {
+                store = new Store(storePath);
+                OfflineMetadata.EnsureArtifacts(store, resolved);
+            }
+            catch (SeikoException ex)
+            {
+                throw OfflineCacheBasedFailure(ex);
+            }
         }
 
         if (dryRun)
@@ -1607,7 +1639,14 @@ public sealed partial class SeikoClient
                 precheck = precheck with { Failure = null };
             }
 
-            precheck.ThrowIfAny();
+            try
+            {
+                precheck.ThrowIfAny();
+            }
+            catch (SeikoException ex) when (offline)
+            {
+                throw OfflineCacheBasedFailure(ex);
+            }
         }
 
         // The ambiguity check reads source indexes, so it belongs here, after
@@ -1814,6 +1853,10 @@ public sealed partial class SeikoClient
                     authorizedNames: addNames
                 )
             );
+        }
+        catch (SeikoException ex) when (offline)
+        {
+            throw OfflineCacheBasedFailure(ex);
         }
         finally
         {
@@ -2927,6 +2970,10 @@ public sealed partial class SeikoClient
             : null
             );
         }
+        catch (SeikoException ex) when (offline)
+        {
+            throw OfflineCacheBasedFailure(ex);
+        }
         finally
         {
             // The scope owns the session once it exists; before that only the
@@ -3157,6 +3204,10 @@ public sealed partial class SeikoClient
                     Sync(transaction)
                 )
                 : Sync(null);
+        }
+        catch (SeikoException ex) when (offline)
+        {
+            throw OfflineCacheBasedFailure(ex);
         }
         finally
         {
@@ -4247,11 +4298,19 @@ public sealed partial class SeikoClient
                 .Sei.Where(item => item.Direct)
                 .Select(item => new SeiSpec { Name = item.Name, Version = $"[{item.Version}]" })
                 .ToList();
-            BindLockedOrigins(sources, snapshotLock, snapshotOnMismatch: true);
-            var resolved = LockReplay.Resolve(sources, snapshotLock, specs);
-            if (offline)
+            IReadOnlyList<ResolvedSei> resolved;
+            try
             {
-                OfflineMetadata.EnsureArtifacts(store, resolved);
+                BindLockedOrigins(sources, snapshotLock, snapshotOnMismatch: true);
+                resolved = LockReplay.Resolve(sources, snapshotLock, specs);
+                if (offline)
+                {
+                    OfflineMetadata.EnsureArtifacts(store, resolved);
+                }
+            }
+            catch (SeikoException ex) when (offline)
+            {
+                throw OfflineCacheBasedFailure(ex);
             }
 
             sei = resolved
