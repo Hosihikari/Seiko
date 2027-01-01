@@ -49,7 +49,7 @@ internal static class LockComposer
         var packages = nodes
             .Values.OrderBy(node => node.Name, StringComparer.Ordinal)
             .ThenBy(node => LockText.VersionKey(node.Version), StringComparer.Ordinal)
-            .Select(node => BuildPackage(node, platforms, coverage))
+            .Select(node => BuildPackage(node, platforms))
             .ToList();
 
         var value = new SeikoLock
@@ -69,14 +69,11 @@ internal static class LockComposer
 
     private static LockedSei BuildPackage(
         NodeBuilder node,
-        IReadOnlyList<ComposedPlatform> platforms,
-        LockCoverage? coverage
+        IReadOnlyList<ComposedPlatform> platforms
     )
     {
         var artifacts = node
-            .Artifacts.Values.Select(artifact =>
-                BuildArtifact(artifact, platforms, coverage)
-            )
+            .Artifacts.Values.Select(artifact => BuildArtifact(artifact, platforms))
             .ToList();
         return new LockedSei
         {
@@ -93,10 +90,12 @@ internal static class LockComposer
 
     private static LockedArtifact BuildArtifact(
         ArtifactBuilder artifact,
-        IReadOnlyList<ComposedPlatform> platforms,
-        LockCoverage? coverage
+        IReadOnlyList<ComposedPlatform> platforms
     )
     {
+        // `platforms` contains only solved platforms, so comparing the
+        // selected targets with the original-rid matches gives the exact
+        // solved-platform set an omitted `when` means.
         var allowed = platforms
             .Select(platform => platform.Target)
             .Where(target => ConditionMatches(artifact.Rid, target))
@@ -104,19 +103,6 @@ internal static class LockComposer
         var omit =
             artifact.Selected.Count == allowed.Count
             && allowed.All(artifact.Selected.Contains);
-        if (
-            coverage is not null
-            && artifact.Rid is null
-            && (coverage.Unsupported.Count > 0 || !coverage.Other)
-        )
-        {
-            // An omitted wildcard condition would also activate on covered
-            // platforms whose slice must stay unsolvable: concrete platforms
-            // listed as unsupported, and Other when coverage.other is false.
-            // Keep the chosen platform classes explicit so those slices fail
-            // the way the solver classified them.
-            omit = false;
-        }
 
         LockWhen? when = null;
         if (!omit)

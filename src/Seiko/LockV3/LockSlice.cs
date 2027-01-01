@@ -161,9 +161,54 @@ internal static class LockSliceBuilder
         };
     }
 
+    // Whether the coverage table promises a solution for this class. An
+    // unsupported concrete RID and Other when coverage.other is false are
+    // excluded from condition evaluation, including omitted `when`.
+    private static bool IsSolvedTarget(SeikoLock lockFile, ResolutionTarget target)
+    {
+        if (lockFile.Target is { } explicitTarget)
+        {
+            return !target.IsOther
+                && explicitTarget.Rids.Any(rid =>
+                    LockText.RidEquivalent(rid, target.Rid)
+                );
+        }
+
+        if (lockFile.Coverage is { } coverage)
+        {
+            if (target.IsOther)
+            {
+                return coverage.Other;
+            }
+
+            if (
+                coverage.Supported.Any(rid =>
+                    LockText.RidEquivalent(rid, target.Rid)
+                )
+            )
+            {
+                return true;
+            }
+
+            if (
+                coverage.Unsupported.Any(rid =>
+                    LockText.RidEquivalent(rid, target.Rid)
+                )
+            )
+            {
+                return false;
+            }
+
+            return coverage.Other;
+        }
+
+        return true;
+    }
+
     public static SliceEvaluation Evaluate(SeikoLock lockFile, ResolutionTarget target)
     {
         ArgumentNullException.ThrowIfNull(lockFile);
+        var targetSolved = IsSolvedTarget(lockFile, target);
         var active = new Dictionary<string, List<(LockedSei Package, LockedArtifact Artifact)>>(
             StringComparer.Ordinal
         );
@@ -181,7 +226,7 @@ internal static class LockSliceBuilder
                     return Invalid($"{target}: null artifact in {package.Name}");
                 }
 
-                if (!LockCondition.Matches(artifact, target))
+                if (!LockCondition.Matches(artifact, target, targetSolved))
                 {
                     continue;
                 }

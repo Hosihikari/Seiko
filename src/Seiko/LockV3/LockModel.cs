@@ -65,9 +65,20 @@ public sealed class LockWhen
 internal static class LockCondition
 {
     // Step 3 and 4 of §5.5: the artifact's original rid condition and its
-    // `when` condition both have to admit the target class.
-    public static bool Matches(LockedArtifact artifact, ResolutionTarget target)
+    // `when` condition both have to admit the target class. A class excluded
+    // by the coverage table (`targetSolved` false) is not a solved platform,
+    // so neither an omitted `when` nor an explicit condition activates there.
+    public static bool Matches(
+        LockedArtifact artifact,
+        ResolutionTarget target,
+        bool targetSolved = true
+    )
     {
+        if (!targetSolved)
+        {
+            return false;
+        }
+
         if (
             artifact.Rid is not null
             && !string.Equals(artifact.Rid.Trim(), "*", StringComparison.Ordinal)
