@@ -211,11 +211,7 @@ public sealed class MultiPlatformResolver : IDisposable
                 var solved = Solve(target);
                 if (!solved.Platform.Supported)
                 {
-                    throw solved.Unsolvable
-                        ?? new SeikoException(
-                            $"explicit target platform '{rid}' has no solution",
-                            "resolve"
-                        );
+                    throw ExplicitTargetUnsolvable(rid, solved);
                 }
 
                 platforms.Add(solved.Platform);
@@ -336,13 +332,17 @@ public sealed class MultiPlatformResolver : IDisposable
 
                 if (supported.Count == 0)
                 {
+                    var problems = discoveredRids
+                        .Select(rid =>
+                            $"{rid}: {results[ResolutionTarget.Concrete(rid)].Platform.Problem}")
+                        .Append($"Other: {other.Platform.Problem}");
                     var hintSource =
                         other.Unsolvable
                         ?? results
                             .Values.Select(item => item.Unsolvable)
                             .FirstOrDefault(item => item is not null);
                     throw new SeikoException(
-                        $"no platform has a valid solution (Other: {other.Platform.Problem})",
+                        $"no platform has a valid solution ({string.Join("; ", problems)})",
                         "resolve"
                     )
                     {
@@ -442,6 +442,28 @@ public sealed class MultiPlatformResolver : IDisposable
                 Problem = ex.Message,
             };
         }
+    }
+
+    private static SeikoException ExplicitTargetUnsolvable(string rid, TargetSolve solved)
+    {
+        var reason = solved.Platform.Problem;
+        var message = string.IsNullOrWhiteSpace(reason)
+            ? $"explicit target platform '{rid}' has no solution"
+            : $"explicit target platform '{rid}' has no solution: {reason}";
+        var original = solved.Unsolvable;
+        if (original is null)
+        {
+            return new SeikoException(message, "resolve") { IsUnsolvable = true };
+        }
+
+        // Keep the solver's original reason and its hint while naming the
+        // target that blocked the explicit solve.
+        return new SeikoException(message, "resolve", original)
+        {
+            Hint = original.Hint,
+            HintKey = original.HintKey,
+            IsUnsolvable = original.IsUnsolvable,
+        };
     }
 
     private IReadOnlyList<ISeiSource> BuildSources(
