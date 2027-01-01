@@ -62,6 +62,14 @@ public sealed class OfflineDependencyWriteTests
     private static string LockedString(Fixture fixture, string name) =>
         ReadLock(fixture).Slice("win-x64").Find(name)?.Version ?? "";
 
+    private static void WriteCachedRoot(Fixture fixture, string baseUrl, string json)
+    {
+        var index = new Uri(baseUrl.TrimEnd('/') + "/index.json");
+        var path = MetadataCache.PathFor(fixture.StoreDirectory, index.AbsoluteUri);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, json);
+    }
+
     [Fact]
     public void OfflineAdd_LocalSourceName_WritesLockAndDeploys()
     {
@@ -478,6 +486,184 @@ public sealed class OfflineDependencyWriteTests
         Assert.Empty(ConfigLoader.Load(fixture.Root).Sei);
         Assert.Empty(ConfigLoader.Load(fixture.Root).Origin);
         Assert.Null(ReadLock(fixture).Slice("win-x64").Find("demo"));
+        Assert.Equal(requestsBefore, server.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OfflineRemove_LocalOriginWithBrokenRemoteRootCache_Succeeds(bool noSync)
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.WriteHttpConfig(server.BaseUrl, "win-x64");
+        var origin = fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "demo");
+        var client = new SeikoClient();
+        client.Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
+        Assert.Equal("demo", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+        WriteCachedRoot(fixture, server.BaseUrl, """{"schemaVersion":99,"sei":[]}""");
+        var requestsBefore = server.Requests.Count;
+
+        var result = client.Remove(
+            fixture.Root,
+            "demo",
+            storeRoot: fixture.StoreDirectory,
+            offline: true,
+            noSync: noSync
+        );
+
+        Assert.Empty(ConfigLoader.Load(fixture.Root).Sei);
+        Assert.Empty(ConfigLoader.Load(fixture.Root).Origin);
+        Assert.Null(ReadLock(fixture).Slice("win-x64").Find("demo"));
+        Assert.Equal(requestsBefore, server.Requests.Count);
+        if (noSync)
+        {
+            Assert.Equal(0, result.FilesDeployed);
+            Assert.True(File.Exists(Path.Combine(fixture.Root, "demo.txt")));
+        }
+        else
+        {
+            Assert.False(File.Exists(Path.Combine(fixture.Root, "demo.txt")));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OfflineAdd_LocalOriginWithBrokenRemoteRootCache_Succeeds(bool noSync)
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.WriteHttpConfig(server.BaseUrl, "win-x64");
+        WriteCachedRoot(fixture, server.BaseUrl, """{"schemaVersion":99,"sei":[]}""");
+        var origin = fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "demo");
+        var client = new SeikoClient();
+        var requestsBefore = server.Requests.Count;
+
+        var result = client.Add(
+            fixture.Root,
+            fixture.Rel(origin),
+            storeRoot: fixture.StoreDirectory,
+            offline: true,
+            noSync: noSync
+        );
+
+        var spec = Assert.Single(ConfigLoader.Load(fixture.Root).Sei);
+        Assert.Equal("demo", spec.Name);
+        Assert.Null(spec.Version);
+        Assert.Equal("1.0.0", LockedString(fixture, "demo"));
+        Assert.Equal(requestsBefore, server.Requests.Count);
+        if (noSync)
+        {
+            Assert.Equal(0, result.FilesDeployed);
+            Assert.False(File.Exists(Path.Combine(fixture.Root, "demo.txt")));
+        }
+        else
+        {
+            Assert.Equal("demo", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OfflineUpdateLatest_LocalOriginWithBrokenRemoteRootCache_Succeeds(bool noSync)
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.WriteHttpConfig(server.BaseUrl, "win-x64");
+        var origin = fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "one");
+        var client = new SeikoClient();
+        client.Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
+        Assert.Equal("one", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+        fixture.WriteOrigin("demo", "2.0.0", "demo.txt", "two");
+        WriteCachedRoot(fixture, server.BaseUrl, """{"seiversion":99}""");
+        var requestsBefore = server.Requests.Count;
+
+        var result = client.Update(
+            fixture.Root,
+            "demo",
+            latest: true,
+            storeRoot: fixture.StoreDirectory,
+            offline: true,
+            noSync: noSync
+        );
+
+        Assert.Equal(
+            "[2.0.0]",
+            Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version
+        );
+        Assert.Equal("2.0.0", LockedString(fixture, "demo"));
+        Assert.Equal(requestsBefore, server.Requests.Count);
+        if (noSync)
+        {
+            Assert.Equal(0, result.FilesDeployed);
+            Assert.Equal("one", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+        }
+        else
+        {
+            Assert.Equal("two", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+        }
+    }
+
+    [Fact]
+    public void OfflineAdd_RemoteRootCacheUnsupportedSchema_StillFailsWhenNeeded()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.WriteHttpConfig(server.BaseUrl, "win-x64");
+        WriteCachedRoot(fixture, server.BaseUrl, """{"schemaVersion":99,"sei":[]}""");
+        var client = new SeikoClient();
+        var requestsBefore = server.Requests.Count;
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Add(
+                fixture.Root,
+                "hello",
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("schemaVersion 99", error.Message);
+        Assert.Empty(ConfigLoader.Load(fixture.Root).Sei);
+        Assert.False(File.Exists(LockPath(fixture)));
+        Assert.Equal(requestsBefore, server.Requests.Count);
+    }
+
+    [Fact]
+    public void OfflineAdd_LocalSourceWithBrokenRemoteRootCache_StillFailsCrossSourceCheck()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        AddHello(fixture);
+        var localIndex = Path.Combine(fixture.SourceDirectory, "index.json").Replace('\\', '/');
+        fixture.WriteSourcesConfig(
+            [
+                Fixture.SourceBlock("local", localIndex),
+                Fixture.SourceBlock("http", server.BaseUrl.TrimEnd('/') + "/index.json"),
+            ],
+            "win-x64"
+        );
+        WriteCachedRoot(fixture, server.BaseUrl, """{"schemaVersion":99,"sei":[]}""");
+        var client = new SeikoClient();
+        var beforeConfig = File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.conf"));
+        var requestsBefore = server.Requests.Count;
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Add(
+                fixture.Root,
+                "hello",
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("schemaVersion 99", error.Message);
+        Assert.Equal(beforeConfig, File.ReadAllBytes(Path.Combine(fixture.Root, "seiko.conf")));
+        Assert.False(File.Exists(LockPath(fixture)));
         Assert.Equal(requestsBefore, server.Requests.Count);
     }
 
