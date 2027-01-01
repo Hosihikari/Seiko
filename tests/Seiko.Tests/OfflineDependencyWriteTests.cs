@@ -748,6 +748,266 @@ public sealed class OfflineDependencyWriteTests
     }
 
     [Fact]
+    public void OfflineUpdateLatestNoSyncPreview_ExplicitTargetConflictWithCacheGap_ReportsBoth()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["a.txt"] = "a-one" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["a.txt"] = "a-two" },
+                    },
+                ],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["b.txt"] = "b-one" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["win-x64"]);
+        Assert.Equal(["win-x64"], ReadLock(fixture).Target!.Rids);
+        var cachePath = MetadataCache.PathFor(
+            fixture.StoreDirectory,
+            server.BaseUrl.TrimEnd('/') + "/sei/b.json"
+        );
+        Assert.True(File.Exists(cachePath));
+        File.Delete(cachePath);
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var configBefore = File.ReadAllBytes(configPath);
+        var lockBefore = File.ReadAllBytes(LockPath(fixture));
+        var requestsBefore = server.Requests.Count;
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(
+                fixture.Root,
+                latest: true,
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: true
+            )
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains(
+            "explicit target platform 'win-x64' has no solution: "
+                + "no artifact of a 2.0.0 matches rid 'win-x64'",
+            error.Message
+        );
+        Assert.Contains("sei/b.json from source 'http'", error.Message);
+        Assert.Equal(configBefore, File.ReadAllBytes(configPath));
+        Assert.Equal(lockBefore, File.ReadAllBytes(LockPath(fixture)));
+        Assert.Equal(requestsBefore, server.Requests.Count);
+    }
+
+    [Fact]
+    public void OfflineUpdateLatestNoSyncPreview_AutoCoverageProtectedConflictWithCacheGap_ReportsBoth()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["a.txt"] = "a-one" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["a.txt"] = "a-two" },
+                    },
+                ],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["b.txt"] = "b-one" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        var lockBefore = ReadLock(fixture);
+        Assert.Null(lockBefore.Target);
+        Assert.Contains("win-x64", lockBefore.Coverage!.Supported);
+        File.Delete(
+            MetadataCache.PathFor(
+                fixture.StoreDirectory,
+                server.BaseUrl.TrimEnd('/') + "/sei/b.json"
+            )
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(
+                fixture.Root,
+                latest: true,
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: true
+            )
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains("win-x64", error.Message);
+        Assert.Contains("no artifact of a 2.0.0 matches rid 'win-x64'", error.Message);
+        Assert.Contains("sei/b.json from source 'http'", error.Message);
+    }
+
+    [Fact]
+    public void OfflineUpdateLatestNoSyncPreview_AutoCoverageUnprotectedConflictWithCacheGap_ReportsGapOnly()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["a.txt"] = "a-one" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["a.txt"] = "a-two" },
+                    },
+                ],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["b.txt"] = "b-one" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "linux-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var lockBefore = ReadLock(fixture);
+        Assert.Equal(["linux-x64"], lockBefore.Coverage!.Supported);
+        Assert.False(lockBefore.Coverage.Other);
+        File.Delete(
+            MetadataCache.PathFor(
+                fixture.StoreDirectory,
+                server.BaseUrl.TrimEnd('/') + "/sei/b.json"
+            )
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(
+                fixture.Root,
+                latest: true,
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: true
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("sei/b.json from source 'http'", error.Message);
+        Assert.DoesNotContain("has no solution", error.Message);
+    }
+
+    [Fact]
     public void OfflineUpdateWithinRange_LocalSource_UpdatesLockAndDeployment()
     {
         using var fixture = new Fixture();
