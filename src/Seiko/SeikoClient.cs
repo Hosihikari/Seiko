@@ -355,7 +355,7 @@ public sealed partial class SeikoClient
             {
                 throw OfflineIncomplete(ex);
             }
-            catch (SeikoException ex) when (offline)
+            catch (SeikoException ex) when (offline && dryRun)
             {
                 throw OfflineCacheBasedFailure(ex);
             }
@@ -582,7 +582,7 @@ public sealed partial class SeikoClient
                     }
                 }
             }
-            catch (SeikoException ex) when (offline)
+            catch (SeikoException ex) when (offline && dryRun)
             {
                 throw OfflineCacheBasedFailure(ex);
             }
@@ -616,7 +616,7 @@ public sealed partial class SeikoClient
                 store = new Store(storePath);
                 OfflineMetadata.EnsureArtifacts(store, resolved);
             }
-            catch (SeikoException ex)
+            catch (SeikoException ex) when (dryRun || mode is SyncMode.Frozen or SyncMode.Locked)
             {
                 throw OfflineCacheBasedFailure(ex);
             }
@@ -1631,7 +1631,7 @@ public sealed partial class SeikoClient
                         bare
                     );
                 }
-                catch (SeikoException ex) when (offline)
+                catch (SeikoException ex) when (offline && dryRun)
                 {
                     throw OfflineCacheBasedFailure(ex);
                 }
@@ -1810,7 +1810,7 @@ public sealed partial class SeikoClient
                 )
             );
         }
-        catch (SeikoException ex) when (offline)
+        catch (SeikoException ex) when (offline && dryRun)
         {
             throw OfflineCacheBasedFailure(ex);
         }
@@ -3028,7 +3028,7 @@ public sealed partial class SeikoClient
             : null
             );
         }
-        catch (SeikoException ex) when (offline)
+        catch (SeikoException ex) when (offline && dryRun)
         {
             throw OfflineCacheBasedFailure(ex);
         }
@@ -3287,7 +3287,7 @@ public sealed partial class SeikoClient
                 )
                 : Sync(null);
         }
-        catch (SeikoException ex) when (offline)
+        catch (SeikoException ex) when (offline && dryRun)
         {
             throw OfflineCacheBasedFailure(ex);
         }
