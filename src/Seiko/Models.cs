@@ -82,8 +82,8 @@ public sealed class ExternalArchiveMember
 
 public sealed class SeiDependency
 {
-    public string Name { get; set; } = "";
-    public string? Version { get; set; }
+    public string Name { get; init; } = "";
+    public string? Version { get; init; }
 }
 
 public sealed class IndexRoot

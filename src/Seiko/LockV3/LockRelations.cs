@@ -118,17 +118,18 @@ public static class LockRelations
             byKey.TryAdd(key, new SeiDependency { Name = name, Version = range });
         }
 
-        return byKey
-            .OrderBy(pair => pair.Key.Name, StringComparer.Ordinal)
-            .ThenBy(pair => pair.Key.RangeKey, StringComparer.Ordinal)
-            .Select(pair => pair.Value)
-            .ToList();
+        return LockCollections.FreezeRange(
+            byKey
+                .OrderBy(pair => pair.Key.Name, StringComparer.Ordinal)
+                .ThenBy(pair => pair.Key.RangeKey, StringComparer.Ordinal)
+                .Select(pair => pair.Value)
+        );
     }
 
     public static IReadOnlyList<string> EncodeAll(
         IEnumerable<SeiDependency>? relations,
         string what
-    ) => Canonicalize(relations, what).Select(Encode).ToList();
+    ) => LockCollections.FreezeRange(Canonicalize(relations, what).Select(Encode));
 
     public static string Key(IEnumerable<SeiDependency>? relations, string what) =>
         string.Join("\n", EncodeAll(relations, what));
