@@ -141,13 +141,13 @@ public sealed partial class SeikoClient
         IReadOnlySet<string>? authorizedNames = null
     )
     {
-        // `add <path>` resolves from a local file, so a normal resolution is
-        // allowed offline when the caller says so; `OfflineMetadata.Verify`
-        // below still reports every dependency it cannot get from cache.
+        // A declaration-changing command resolves from local sources or
+        // origins; `OfflineMetadata.Verify` below still reports every
+        // dependency it cannot get from local metadata or cache.
         if (offline && mode == SyncMode.Normal && !dryRun && !originsOverrideAllowed)
         {
             throw new SeikoException(
-                "offline: sync needs --locked or --frozen; add/remove/update require a network update of cached metadata",
+                "offline: sync needs --locked or --frozen",
                 "source"
             );
         }
@@ -1391,10 +1391,6 @@ public sealed partial class SeikoClient
             throw new SeikoException("add requires at least one sei or --remove", "usage");
         }
 
-        // A local file needs no network; only the dependency graph might, and
-        // that path reports its own missing cache entries (ADR-0044).
-        RequireOnline(offline, dryRun, "add", additions);
-
         cancellationToken.ThrowIfCancellationRequested();
         using var rootLock = dryRun ? null : EnterRoot(storePath, root);
         RecoverUnlessPreview(root, dryRun);
@@ -2254,34 +2250,6 @@ public sealed partial class SeikoClient
                 .ToList();
     }
 
-    private static void RequireOnline(bool offline, bool dryRun, string command) =>
-        RequireOnline(offline, dryRun, command, null);
-
-    private static void RequireOnline(
-        bool offline,
-        bool dryRun,
-        string command,
-        IReadOnlyList<AddSpecification>? additions
-    )
-    {
-        if (!offline || dryRun)
-        {
-            return;
-        }
-
-        // `add <path>` is a local input; `add <name>` re-resolves from
-        // metadata, which offline cannot fetch (ADR-0044).
-        var needsNetwork =
-            additions is null || additions.Any(addition => addition.Name is not null);
-        if (needsNetwork)
-        {
-            throw new SeikoException(
-                $"offline: {command} needs network metadata; use --dry-run --offline to preview from the cache",
-                "source"
-            );
-        }
-    }
-
     // Mirrors the automatic-coverage discovery of the full no-deploy solve:
     // the old lock, the current declarations, origin selectors/manifests and
     // candidate metadata decide which concrete platforms the solve will
@@ -2822,8 +2790,6 @@ public sealed partial class SeikoClient
             throw new SeikoException("remove requires a sei name", "usage");
         }
 
-        RequireOnline(offline, dryRun, "remove");
-
         cancellationToken.ThrowIfCancellationRequested();
         var storePath = Path.GetFullPath(storeRoot ?? DefaultStorePath());
         using var rootLock = dryRun ? null : EnterRoot(storePath, root);
@@ -2914,10 +2880,13 @@ public sealed partial class SeikoClient
                         authorized: null
                     );
                 }
-                else if (ProjectionTargetsPlatform(existingLock!, rid))
+                else if (
+                    existingLock is not null
+                    && ProjectionTargetsPlatform(existingLock, rid)
+                )
                 {
                     EnsureRemoveKeepsSelections(
-                        existingLock!,
+                        existingLock,
                         resolved,
                         removedNames,
                         authorized: null
@@ -3017,7 +2986,8 @@ public sealed partial class SeikoClient
                         offline: offline,
                         resetPreserved: resetPreserved,
                         preloaded: preloaded,
-                        removedNames: removedNames
+                        removedNames: removedNames,
+                        originsOverrideAllowed: true
                     ),
                 purge
                     ? transaction =>
@@ -3080,8 +3050,6 @@ public sealed partial class SeikoClient
                 "usage"
             );
         }
-
-        RequireOnline(offline, dryRun, "update");
 
         cancellationToken.ThrowIfCancellationRequested();
         var storePath = Path.GetFullPath(storeRoot ?? DefaultStorePath());
@@ -3220,7 +3188,8 @@ public sealed partial class SeikoClient
                     force: force,
                     offline: offline,
                     resetPreserved: resetPreserved,
-                    preloaded: preloaded
+                    preloaded: preloaded,
+                    originsOverrideAllowed: true
                 );
 
             if (dryRun)

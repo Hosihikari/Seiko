@@ -1,0 +1,653 @@
+using System.Text.Json.Nodes;
+using Seiko.McpServer;
+using Xunit;
+using V3 = Seiko.LockV3;
+using static Seiko.Tests.TestMcp;
+
+namespace Seiko.Tests;
+
+public sealed class OfflineDependencyWriteTests
+{
+    private static string LockPath(Fixture fixture) => Path.Combine(fixture.Root, "seiko.lock");
+
+    private static V3.SeikoLock ReadLock(Fixture fixture) => V3.LockFile.Read(LockPath(fixture))!;
+
+    private static void AddHello(Fixture fixture)
+    {
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files = { ["hello.txt"] = "hello 1" },
+                    },
+                ],
+            }
+        );
+    }
+
+    private static void AddUpdateHello(Fixture fixture)
+    {
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files = { ["hello.txt"] = "one" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files = { ["hello.txt"] = "two" },
+                    },
+                ],
+            }
+        );
+    }
+
+    private static string LockedString(Fixture fixture, string name) =>
+        ReadLock(fixture).Slice("win-x64").Find(name)?.Version ?? "";
+
+    [Fact]
+    public void OfflineAdd_LocalSourceName_WritesLockAndDeploys()
+    {
+        using var fixture = new Fixture();
+        AddHello(fixture);
+        fixture.WriteConfig("win-x64");
+        var client = new SeikoClient();
+
+        var result = client.Add(
+            fixture.Root,
+            "hello",
+            storeRoot: fixture.StoreDirectory,
+            offline: true
+        );
+
+        Assert.Equal(1, result.SeiInstalled);
+        Assert.Equal(1, result.FilesDeployed);
+        Assert.Equal(
+            "hello 1",
+            File.ReadAllText(Path.Combine(fixture.Root, "hello.txt"))
+        );
+        Assert.Equal("1.0.0", LockedString(fixture, "hello"));
+        var spec = Assert.Single(ConfigLoader.Load(fixture.Root).Sei);
+        Assert.Equal("hello", spec.Name);
+        Assert.NotNull(spec.Version);
+        Assert.StartsWith("[1.0.0", spec.Version);
+    }
+
+    [Fact]
+    public void OfflineAdd_LocalSourceName_NoSyncWritesLockWithoutDeploy()
+    {
+        using var fixture = new Fixture();
+        AddHello(fixture);
+        fixture.WriteConfig("win-x64");
+        var client = new SeikoClient();
+
+        var result = client.Add(
+            fixture.Root,
+            "hello",
+            storeRoot: fixture.StoreDirectory,
+            offline: true,
+            noSync: true
+        );
+
+        Assert.Equal(0, result.FilesDeployed);
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "hello.txt")));
+        Assert.Equal("1.0.0", LockedString(fixture, "hello"));
+        Assert.Contains(ConfigLoader.Load(fixture.Root).Sei, spec => spec.Name == "hello");
+    }
+
+    [Fact]
+    public void OfflineRemove_LocalSource_UpdatesLockAndDeployment()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["a.txt"] = "a" } }],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["b.txt"] = "b" } }],
+            }
+        );
+        fixture.WriteConfig(
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        var result = client.Remove(
+            fixture.Root,
+            "a",
+            storeRoot: fixture.StoreDirectory,
+            offline: true
+        );
+
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "a.txt")));
+        Assert.Equal(
+            "b",
+            File.ReadAllText(Path.Combine(fixture.Root, "b.txt"))
+        );
+        var lockAfter = ReadLock(fixture);
+        Assert.Null(lockAfter.Slice("win-x64").Find("a"));
+        Assert.Equal("1.0.0", lockAfter.Slice("win-x64").Find("b")!.Version);
+        var spec = Assert.Single(ConfigLoader.Load(fixture.Root).Sei);
+        Assert.Equal("b", spec.Name);
+        Assert.Equal("b", result.Lock!.Sei.Single().Name);
+    }
+
+    [Fact]
+    public void OfflineRemove_LocalSourceWithoutExistingLock_WritesLockAndDeploys()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["a.txt"] = "a" } }],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["b.txt"] = "b" } }],
+            }
+        );
+        fixture.WriteConfig(
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        Assert.False(File.Exists(LockPath(fixture)));
+
+        client.Remove(
+            fixture.Root,
+            "a",
+            storeRoot: fixture.StoreDirectory,
+            offline: true
+        );
+
+        Assert.Equal("b", Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Name);
+        Assert.Equal("1.0.0", LockedString(fixture, "b"));
+        Assert.Equal("b", File.ReadAllText(Path.Combine(fixture.Root, "b.txt")));
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "a.txt")));
+    }
+
+    [Fact]
+    public void OfflineRemove_LocalSource_NoSyncUpdatesLockOnly()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["a.txt"] = "a" } }],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["b.txt"] = "b" } }],
+            }
+        );
+        fixture.WriteConfig(
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        var result = client.Remove(
+            fixture.Root,
+            "a",
+            storeRoot: fixture.StoreDirectory,
+            offline: true,
+            noSync: true
+        );
+
+        Assert.Equal(0, result.FilesDeployed);
+        Assert.True(File.Exists(Path.Combine(fixture.Root, "a.txt")));
+        Assert.Null(ReadLock(fixture).Slice("win-x64").Find("a"));
+        Assert.Equal("1.0.0", LockedString(fixture, "b"));
+        Assert.Equal("b", Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Name);
+    }
+
+    [Fact]
+    public void OfflineUpdateLatest_LocalSource_UpdatesLockAndDeployment()
+    {
+        using var fixture = new Fixture();
+        AddUpdateHello(fixture);
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        Assert.Equal("one", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+
+        var result = client.Update(
+            fixture.Root,
+            "hello",
+            latest: true,
+            storeRoot: fixture.StoreDirectory,
+            offline: true
+        );
+
+        Assert.Equal("two", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+        Assert.Equal("2.0.0", LockedString(fixture, "hello"));
+        Assert.Equal(
+            "[2.0.0]",
+            Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version
+        );
+        Assert.Equal("2.0.0", result.Lock!.Sei.Single().Version);
+    }
+
+    [Fact]
+    public void OfflineUpdateLatest_LocalSource_NoSyncUpdatesLockOnly()
+    {
+        using var fixture = new Fixture();
+        AddUpdateHello(fixture);
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+
+        var result = client.Update(
+            fixture.Root,
+            "hello",
+            latest: true,
+            storeRoot: fixture.StoreDirectory,
+            offline: true,
+            noSync: true
+        );
+
+        Assert.Equal(0, result.FilesDeployed);
+        Assert.Equal("one", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+        Assert.Equal("2.0.0", LockedString(fixture, "hello"));
+        Assert.Equal(
+            "[2.0.0]",
+            Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version
+        );
+    }
+
+    [Fact]
+    public void OfflineUpdateWithinRange_LocalSource_UpdatesLockAndDeployment()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "one" } }],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "two" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0,2.0.0]"));
+
+        client.Update(
+            fixture.Root,
+            "hello",
+            storeRoot: fixture.StoreDirectory,
+            offline: true
+        );
+
+        Assert.Equal("2.0.0", LockedString(fixture, "hello"));
+        Assert.Equal("two", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+    }
+
+    [Fact]
+    public void OfflineRemove_LocalOriginWithRemoteConfigured_SucceedsWhenRemoteUnused()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.WriteHttpConfig(server.BaseUrl, "win-x64");
+        var origin = fixture.WriteOrigin("demo", "1.0.0", "demo.txt", "demo");
+        var client = new SeikoClient();
+        client.Add(fixture.Root, fixture.Rel(origin), storeRoot: fixture.StoreDirectory);
+        Assert.Equal("demo", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+        var requestsBefore = server.Requests.Count;
+
+        client.Remove(
+            fixture.Root,
+            "demo",
+            storeRoot: fixture.StoreDirectory,
+            offline: true
+        );
+
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "demo.txt")));
+        Assert.Empty(ConfigLoader.Load(fixture.Root).Sei);
+        Assert.Empty(ConfigLoader.Load(fixture.Root).Origin);
+        Assert.Null(ReadLock(fixture).Slice("win-x64").Find("demo"));
+        Assert.Equal(requestsBefore, server.Requests.Count);
+    }
+
+    [Fact]
+    public void OfflineAdd_LocalSourceWithRemoteConfigured_RejectsWhenCrossSourceNeedsRemote()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["demo.txt"] = "demo" } }],
+            }
+        );
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("demo", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var indexPath = Path.Combine(fixture.SourceDirectory, "index.json").Replace('\\', '/');
+        fixture.WriteSourcesConfig(
+            [
+                Fixture.SourceBlock("local", indexPath),
+                Fixture.SourceBlock("http", server.BaseUrl.TrimEnd('/') + "/index.json"),
+            ],
+            "win-x64",
+            new SpecFixture("demo", "[1.0.0]")
+        );
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var beforeConfig = File.ReadAllBytes(configPath);
+        var beforeLock = File.ReadAllBytes(LockPath(fixture));
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Add(
+                fixture.Root,
+                "demo",
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("cannot use remote metadata", error.Message);
+        Assert.Contains("source 'http'", error.Message);
+        Assert.Equal(beforeConfig, File.ReadAllBytes(configPath));
+        Assert.Equal(beforeLock, File.ReadAllBytes(LockPath(fixture)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OfflineAdd_RemoteCachedMetadata_StillRejected(bool noSync)
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        AddHello(fixture);
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("hello", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var beforeConfig = File.ReadAllBytes(configPath);
+        var beforeLock = File.ReadAllBytes(LockPath(fixture));
+        var requestsBefore = server.Requests.Count;
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Add(
+                fixture.Root,
+                "hello",
+                storeRoot: fixture.StoreDirectory,
+                offline: true,
+                noSync: noSync
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("cannot use remote metadata", error.Message);
+        Assert.Contains("source 'http'", error.Message);
+        Assert.Equal(beforeConfig, File.ReadAllBytes(configPath));
+        Assert.Equal(beforeLock, File.ReadAllBytes(LockPath(fixture)));
+        Assert.Equal(requestsBefore, server.Requests.Count);
+    }
+
+    [Fact]
+    public void OfflineRemove_RemoteCachedMetadata_StillRejected()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        foreach (var name in new[] { "a", "b" })
+        {
+            fixture.AddSei(
+                name,
+                new VersionFixture
+                {
+                    Version = "1.0.0",
+                    Artifacts =
+                    [
+                        new ArtifactFixture { Files = { [name + ".txt"] = name } },
+                    ],
+                }
+            );
+        }
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var beforeConfig = File.ReadAllBytes(configPath);
+        var beforeLock = File.ReadAllBytes(LockPath(fixture));
+        var requestsBefore = server.Requests.Count;
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Remove(
+                fixture.Root,
+                "a",
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("cannot use remote metadata", error.Message);
+        Assert.Contains("source 'http'", error.Message);
+        Assert.Equal(beforeConfig, File.ReadAllBytes(configPath));
+        Assert.Equal(beforeLock, File.ReadAllBytes(LockPath(fixture)));
+        Assert.True(File.Exists(Path.Combine(fixture.Root, "a.txt")));
+        Assert.Equal(requestsBefore, server.Requests.Count);
+    }
+
+    [Fact]
+    public void OfflineUpdateLatest_RemoteCachedMetadata_StillRejected()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        AddUpdateHello(fixture);
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("hello", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var beforeConfig = File.ReadAllBytes(configPath);
+        var beforeLock = File.ReadAllBytes(LockPath(fixture));
+        var requestsBefore = server.Requests.Count;
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(
+                fixture.Root,
+                "hello",
+                latest: true,
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("cannot use remote metadata", error.Message);
+        Assert.Contains("source 'http'", error.Message);
+        Assert.Equal(beforeConfig, File.ReadAllBytes(configPath));
+        Assert.Equal(beforeLock, File.ReadAllBytes(LockPath(fixture)));
+        Assert.Equal("one", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+        Assert.Equal(requestsBefore, server.Requests.Count);
+    }
+
+    [Fact]
+    public void OfflineAdd_LocalSourceMissingArtifact_DeployFails()
+    {
+        using var fixture = new Fixture();
+        AddHello(fixture);
+        fixture.WriteConfig("win-x64");
+        File.Delete(
+            Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts")).Single()
+        );
+        var client = new SeikoClient();
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Add(
+                fixture.Root,
+                "hello",
+                storeRoot: fixture.StoreDirectory,
+                offline: true
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("artifact", error.Message);
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "hello.txt")));
+        Assert.Empty(ConfigLoader.Load(fixture.Root).Sei);
+        Assert.False(File.Exists(LockPath(fixture)));
+    }
+
+    [Fact]
+    public void OfflineAdd_LocalSourceMissingArtifact_NoSyncStillSucceeds()
+    {
+        using var fixture = new Fixture();
+        AddHello(fixture);
+        fixture.WriteConfig("win-x64");
+        File.Delete(
+            Directory.GetFiles(Path.Combine(fixture.SourceDirectory, "artifacts")).Single()
+        );
+        var client = new SeikoClient();
+
+        var result = client.Add(
+            fixture.Root,
+            "hello",
+            storeRoot: fixture.StoreDirectory,
+            offline: true,
+            noSync: true
+        );
+
+        Assert.Equal(0, result.FilesDeployed);
+        Assert.Equal("1.0.0", LockedString(fixture, "hello"));
+        Assert.Contains(ConfigLoader.Load(fixture.Root).Sei, spec => spec.Name == "hello");
+    }
+
+    [Fact]
+    public void OfflineDependencyWrites_WorkThroughCliAndMcp()
+    {
+        using var fixture = new Fixture();
+        AddHello(fixture);
+        fixture.WriteConfig("win-x64");
+
+        var (stdout, stderr, exitCode) = Cli.Run([
+            "add",
+            "hello",
+            "--offline",
+            "--root",
+            fixture.Root,
+            "--store",
+            fixture.StoreDirectory,
+            "--json",
+            "--quiet",
+        ]);
+
+        Assert.True(
+            exitCode == 0,
+            $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}"
+        );
+        Assert.DoesNotContain("sk:", stderr);
+        Assert.Equal(
+            "hello 1",
+            File.ReadAllText(Path.Combine(fixture.Root, "hello.txt"))
+        );
+        Assert.Equal("1.0.0", LockedString(fixture, "hello"));
+
+        using var mcpFixture = new Fixture();
+        AddHello(mcpFixture);
+        mcpFixture.WriteConfig("win-x64");
+        var server = new SeikoMcpServer(mcpFixture.Root, allowMutations: true);
+        var addResult = CallTool(
+            server,
+            "add",
+            new JsonObject
+            {
+                ["root"] = mcpFixture.Root,
+                ["store"] = mcpFixture.StoreDirectory,
+                ["spec"] = "hello",
+                ["offline"] = true,
+            }
+        );
+        Assert.False(addResult["isError"]!.GetValue<bool>(), ToolText(addResult));
+        Assert.Equal("1.0.0", LockedString(mcpFixture, "hello"));
+        Assert.Equal(
+            "hello 1",
+            File.ReadAllText(Path.Combine(mcpFixture.Root, "hello.txt"))
+        );
+
+        var removeResult = CallTool(
+            server,
+            "remove",
+            new JsonObject
+            {
+                ["root"] = mcpFixture.Root,
+                ["store"] = mcpFixture.StoreDirectory,
+                ["name"] = "hello",
+                ["offline"] = true,
+            }
+        );
+        Assert.False(removeResult["isError"]!.GetValue<bool>(), ToolText(removeResult));
+        Assert.Empty(ConfigLoader.Load(mcpFixture.Root).Sei);
+        Assert.Null(ReadLock(mcpFixture).Slice("win-x64").Find("hello"));
+        Assert.False(File.Exists(Path.Combine(mcpFixture.Root, "hello.txt")));
+    }
+}

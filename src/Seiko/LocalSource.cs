@@ -92,6 +92,14 @@ public sealed class LocalSource : ISeiSource
         var destination = Path.Combine(directory, "artifact");
         var statePath = Path.Combine(directory, "meta.json");
         var sourceInfo = new FileInfo(sourcePath);
+        if (!sourceInfo.Exists)
+        {
+            throw new SeikoException(
+                $"{name}: local artifact not found: {sourcePath}",
+                "source"
+            );
+        }
+
         var size = sourceInfo.Length;
         if (size > ArchiveLimits.MaxTotalBytes)
         {
