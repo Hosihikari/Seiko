@@ -97,25 +97,32 @@ public sealed partial class SeikoClient
             forbidRemoteMetadata,
             preloaded
         );
-        var resolution = ResolveAllPlatforms(
-            sources,
-            config.Sei,
-            allowPrerelease,
-            updateNames,
-            latestInstallable,
-            allowCritical,
-            existingV3,
-            existingV3?.Target?.Rids,
-            false
-        );
-        EnsureRemoveKeepsSelections(existingV3, resolution, removedNames, authorizedNames);
-        EnsureOriginDigestsUnchanged(existingV3, root, resolution);
-        if (existingV3 is not null)
+        try
         {
-            LockDiff.EnsureNoCoverageLoss(existingV3, resolution.Lock, resolution);
-        }
+            var resolution = ResolveAllPlatforms(
+                sources,
+                config.Sei,
+                allowPrerelease,
+                updateNames,
+                latestInstallable,
+                allowCritical,
+                existingV3,
+                existingV3?.Target?.Rids,
+                false
+            );
+            EnsureRemoveKeepsSelections(existingV3, resolution, removedNames, authorizedNames);
+            EnsureOriginDigestsUnchanged(existingV3, root, resolution);
+            if (existingV3 is not null)
+            {
+                LockDiff.EnsureNoCoverageLoss(existingV3, resolution.Lock, resolution);
+            }
 
-        return new NoDeploySolve(rid, existingV3, resolution);
+            return new NoDeploySolve(rid, existingV3, resolution);
+        }
+        catch (SeikoException ex) when (offline)
+        {
+            throw OfflineCacheBasedFailure(ex);
+        }
     }
 
     private sealed record NoDeploySolve(
