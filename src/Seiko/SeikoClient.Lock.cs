@@ -116,31 +116,70 @@ public sealed partial class SeikoClient
                     tolerateSourceFailures: true,
                     existingLock: existing
                 );
-                var precheckRids =
-                    explicitRids is { Count: > 0 }
-                        ? explicitRids
-                            .Select(candidate =>
-                                V3.LockText.NormalizeConcreteRid(candidate, "target.rids")
-                            )
-                            .Distinct(StringComparer.Ordinal)
-                            .ToList()
-                        : new List<string> { TargetRid(config) };
-                VerifyOfflinePreCheck(
+                var existingV3 = regenerate ? null : existing;
+                var configuredSources = ConfiguredSources(offlineScope);
+                IReadOnlyList<string> precheckRids;
+                SortedSet<string>? discoveryMissing = null;
+                SeikoException? discoveryFailure = null;
+                var autoCoverage = explicitRids is not { Count: > 0 };
+                if (autoCoverage)
+                {
+                    // Automatic coverage prechecks the same discovered platforms
+                    // as the full solve, including Other and discovery gaps. The
+                    // configured device platform is not privileged: the full
+                    // solve decides whether any covered platform has a solution.
+                    (
+                        precheckRids,
+                        discoveryMissing,
+                        discoveryFailure
+                    ) = AutoPrecheckRids(
                         config,
                         storePath,
                         root,
-                        precheckRids,
-                        existingLock: null,
-                        existingV3: regenerate ? null : existing,
-                        allowPrerelease: allowPrerelease,
-                        allowCritical: allowCritical,
-                        latestInstallable: false,
+                        existingV3,
+                        allowPrerelease,
+                        allowCritical,
                         offlineScope.Operation!,
-                        ConfiguredSources(offlineScope),
-                        offlineScope.SourceFailures,
-                        discoveryFailure: null
-                    )
-                    .ThrowIfAny();
+                        configuredSources
+                    );
+                }
+                else
+                {
+                    precheckRids = explicitRids!
+                        .Select(candidate =>
+                            V3.LockText.NormalizeConcreteRid(candidate, "target.rids")
+                        )
+                        .Distinct(StringComparer.Ordinal)
+                        .ToList();
+                }
+
+                var precheck = VerifyOfflinePreCheck(
+                    config,
+                    storePath,
+                    root,
+                    precheckRids,
+                    existingLock: null,
+                    existingV3: existingV3,
+                    allowPrerelease: allowPrerelease,
+                    allowCritical: allowCritical,
+                    latestInstallable: false,
+                    offlineScope.Operation!,
+                    configuredSources,
+                    offlineScope.SourceFailures,
+                    discoveryFailure: discoveryFailure
+                );
+                if (discoveryMissing is not null)
+                {
+                    precheck.Missing.UnionWith(discoveryMissing);
+                }
+                if (autoCoverage && precheck.Failure is { IsUnsolvable: true })
+                {
+                    // An ordinary unsolvable platform is not a failure for
+                    // automatic coverage; real source, budget, checksum and gap
+                    // failures still stop before the full solve.
+                    precheck = precheck with { Failure = null };
+                }
+                precheck.ThrowIfAny();
             }
 
             using var sources = LockSourceSet.Open(
