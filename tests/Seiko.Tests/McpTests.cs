@@ -819,6 +819,54 @@ public sealed class McpTests
     }
 
     [Fact]
+    public void ReadOnlyStore_IsNotRestrictedByAllowlist()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var server = new SeikoMcpServer(
+            fixture.Root,
+            allowMutations: false,
+            allowedRoots: [fixture.Root],
+            allowedStores: [fixture.SourceDirectory],
+            defaultStore: fixture.StoreDirectory
+        );
+
+        var explicitStore = CallTool(
+            server,
+            "generation_list",
+            new JsonObject { ["root"] = fixture.Root, ["store"] = fixture.StoreDirectory }
+        );
+        Assert.False(explicitStore["isError"]!.GetValue<bool>(), ToolText(explicitStore));
+
+        var defaultStore = CallTool(
+            server,
+            "generation_list",
+            new JsonObject { ["root"] = fixture.Root }
+        );
+        Assert.False(defaultStore["isError"]!.GetValue<bool>(), ToolText(defaultStore));
+    }
+
+    [Fact]
+    public void ReadOnlyDoctorAndCheckAreNotRestrictedByAllowlist()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var server = new SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            allowedRoots: [fixture.SourceDirectory],
+            allowedStores: [fixture.SourceDirectory],
+            defaultStore: fixture.StoreDirectory
+        );
+
+        foreach (var tool in new[] { "doctor", "check" })
+        {
+            var result = CallTool(server, tool, new JsonObject { ["root"] = fixture.Root });
+            Assert.False(result["isError"]!.GetValue<bool>(), ToolText(result));
+        }
+    }
+
+    [Fact]
     public void MutationStore_OutsideAllowlistIsRejected()
     {
         var allowed = NewDirectory();
