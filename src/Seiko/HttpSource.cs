@@ -132,6 +132,57 @@ public sealed class HttpSource : ISeiSource, IDisposable
 
     public SeiIndex? GetSei(string name) => GetSeiAsync(name).GetAwaiter().GetResult();
 
+    // Probe read shared with an operation's SharedMetadataSource: an uncached
+    // offline name is reported as unknown without caching a null answer, so a
+    // later formal read still throws the source's own missing-cache failure.
+    internal LockV3.OfflineProbeRead ReadForOfflineProbe(string name)
+    {
+        if (!SeiName.IsValid(name))
+        {
+            throw new SeikoException($"source '{Id}': invalid sei name '{name}'", "source");
+        }
+
+        if (_cache.TryGetValue(name, out var cached))
+        {
+            if (cached is not null)
+            {
+                return new LockV3.OfflineProbeRead(cached, false);
+            }
+
+            return new LockV3.OfflineProbeRead(
+                null,
+                _offline && _unknown.Contains(name)
+            );
+        }
+
+        if (!_offline)
+        {
+            return new LockV3.OfflineProbeRead(GetSeiAsync(name).GetAwaiter().GetResult(), false);
+        }
+
+        var uri = new Uri(_baseUri, $"sei/{name}.json");
+        var cachePath = _metadataRoot is null
+            ? null
+            : MetadataCache.PathFor(_metadataRoot, uri.AbsoluteUri);
+        if (cachePath is not null && MetadataCache.IsMissing(cachePath))
+        {
+            _cache[name] = null;
+            return new LockV3.OfflineProbeRead(null, false);
+        }
+
+        var stored = ReadCachedSei(cachePath, name);
+        if (stored is null)
+        {
+            _unknown.Add(name);
+            var unreadable = cachePath is not null && File.Exists(cachePath);
+            return new LockV3.OfflineProbeRead(null, true, unreadable);
+        }
+
+        ValidateSei(stored, name);
+        _cache[name] = stored;
+        return new LockV3.OfflineProbeRead(stored, false);
+    }
+
     private async Task<SeiIndex?> GetSeiAsync(string name)
     {
         if (!SeiName.IsValid(name))
@@ -141,6 +192,14 @@ public sealed class HttpSource : ISeiSource, IDisposable
 
         if (_cache.TryGetValue(name, out var cached))
         {
+            if (cached is null && _offline && !OfflineProbe && _unknown.Contains(name))
+            {
+                throw new SeikoException(
+                    $"offline: metadata for {name} is not cached (source '{Id}')",
+                    "source"
+                );
+            }
+
             return cached;
         }
 

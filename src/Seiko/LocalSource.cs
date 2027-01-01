@@ -9,6 +9,10 @@ public sealed class LocalSource : ISeiSource
     public IndexRoot Index { get; }
     private SeiCatalog? _catalog;
 
+    // Lets a test count real local metadata file reads across an operation's
+    // precheck and formal phases.
+    internal static AsyncLocal<Action<string>?> ReadForTests { get; } = new();
+
     public LocalSource(SourceConfig config, string root)
     {
         Config = config;
@@ -50,6 +54,7 @@ public sealed class LocalSource : ISeiSource
             return null;
         }
 
+        ReadForTests.Value?.Invoke(name);
         if (!IndexDocument.TryParseSei(File.ReadAllBytes(path), out var sei, out var problem))
         {
             throw new SeikoException(

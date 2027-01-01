@@ -101,8 +101,48 @@ public sealed partial class SeikoClient
         };
 
         MultiPlatformResolution resolution;
+        SourceScope? offlineScope = null;
         try
         {
+            if (offline)
+            {
+                offlineScope = BuildOperationScope(
+                    config,
+                    root,
+                    proxy,
+                    session,
+                    storePath,
+                    offline: true,
+                    tolerateSourceFailures: true,
+                    existingLock: existing
+                );
+                var precheckRids =
+                    explicitRids is { Count: > 0 }
+                        ? explicitRids
+                            .Select(candidate =>
+                                V3.LockText.NormalizeConcreteRid(candidate, "target.rids")
+                            )
+                            .Distinct(StringComparer.Ordinal)
+                            .ToList()
+                        : new List<string> { TargetRid(config) };
+                VerifyOfflinePreCheck(
+                        config,
+                        storePath,
+                        root,
+                        precheckRids,
+                        existingLock: null,
+                        existingV3: regenerate ? null : existing,
+                        allowPrerelease: allowPrerelease,
+                        allowCritical: allowCritical,
+                        latestInstallable: false,
+                        offlineScope.Operation!,
+                        ConfiguredSources(offlineScope),
+                        offlineScope.SourceFailures,
+                        discoveryFailure: null
+                    )
+                    .ThrowIfAny();
+            }
+
             using var sources = LockSourceSet.Open(
                 config,
                 root,
@@ -110,7 +150,8 @@ public sealed partial class SeikoClient
                 session,
                 storePath,
                 offline,
-                offline && !check && !dryRun
+                offline && !check && !dryRun,
+                offlineScope
             );
             resolution = ResolveAllPlatforms(
                 sources,
@@ -131,6 +172,10 @@ public sealed partial class SeikoClient
         catch (SeikoException ex) when (offline)
         {
             throw OfflineCacheBasedFailure(ex);
+        }
+        finally
+        {
+            offlineScope?.Dispose();
         }
 
         var newLock = resolution.Lock;

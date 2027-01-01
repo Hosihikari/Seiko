@@ -7675,11 +7675,11 @@ public sealed class OriginTests
             created.Value = null;
         }
 
-        // One cache for the shared precheck and one for the full solve; each
-        // reads the snapshot and fresh manifest once despite two target RIDs.
-        Assert.Equal(2, caches.Count);
-        Assert.All(caches, cache => Assert.Equal(2, cache.DigestReads));
-        Assert.All(caches, cache => Assert.Equal(2, cache.ManifestReads));
+        // One operation cache serves the precheck and the full solve; it reads
+        // the snapshot and fresh manifest once despite two target RIDs.
+        Assert.Single(caches);
+        Assert.Equal(2, caches[0].DigestReads);
+        Assert.Equal(2, caches[0].ManifestReads);
     }
 
     [Fact]
@@ -7747,12 +7747,11 @@ public sealed class OriginTests
             created.Value = null;
         }
 
-        // Discovery and the Other probe share the precheck cache: the snapshot
-        // is hashed once there (plus once for the full solve), rather than a
-        // separate cache for discovery plus one per platform.
-        Assert.Equal(2, caches.Count);
-        Assert.All(caches, cache => Assert.Equal(2, cache.DigestReads));
-        Assert.All(caches, cache => Assert.Equal(2, cache.ManifestReads));
+        // Discovery, the Other probe and the full solve share one cache: the
+        // snapshot is hashed once and each manifest read once in total.
+        Assert.Single(caches);
+        Assert.Equal(2, caches[0].DigestReads);
+        Assert.Equal(2, caches[0].ManifestReads);
     }
 
     [Fact]
