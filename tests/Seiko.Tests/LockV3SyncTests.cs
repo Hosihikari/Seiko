@@ -531,6 +531,115 @@ public sealed class LockV3SyncTests
     }
 
     [Fact]
+    public void Sync_UnsupportedCurrentPlatformFailsWithoutWritingLockOrDeploying()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["demo.txt"] = "win1" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("linux-x64", new SpecFixture("demo"));
+        var client = new SeikoClient();
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Sync(fixture.Root, fixture.StoreDirectory)
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains("linux-x64", error.Message);
+        Assert.Contains("no solution", error.Message);
+        Assert.False(File.Exists(LockPath(fixture)));
+        Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "state.json")));
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "demo.txt")));
+    }
+
+    [Fact]
+    public void Sync_UnsupportedCurrentPlatformInLockFailsForEveryDeployMode()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["demo.txt"] = "win1" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("linux-x64", new SpecFixture("demo"));
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var lockPath = LockPath(fixture);
+        var before = File.ReadAllBytes(lockPath);
+        Assert.False(ReadLock(fixture).Slice("linux-x64").Supported);
+
+        foreach (var mode in new[] { SyncMode.Normal, SyncMode.Locked, SyncMode.Frozen })
+        {
+            var error = Assert.Throws<SeikoException>(() =>
+                client.Sync(fixture.Root, fixture.StoreDirectory, mode: mode)
+            );
+
+            Assert.Equal("resolve", error.Code);
+            Assert.Contains("linux-x64", error.Message);
+            Assert.Contains("no solution", error.Message);
+            Assert.Equal(before, File.ReadAllBytes(lockPath));
+            Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "state.json")));
+            Assert.False(File.Exists(Path.Combine(fixture.Root, "demo.txt")));
+        }
+    }
+
+    [Fact]
+    public void Add_DefaultDeployRejectsUnsupportedCurrentPlatformAndRollsBack()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("linux-x64");
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var configBefore = File.ReadAllBytes(configPath);
+        var fresh = fixture.WriteOrigin(
+            "fresh",
+            "1.0.0",
+            "fresh.txt",
+            "fresh",
+            rid: "win-x64",
+            fileName: "fresh-win.sei"
+        );
+        var client = new SeikoClient();
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Add(
+                fixture.Root,
+                fixture.Rel(fresh),
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains("linux-x64", error.Message);
+        Assert.Contains("no solution", error.Message);
+        Assert.Equal(configBefore, File.ReadAllBytes(configPath));
+        Assert.False(File.Exists(LockPath(fixture)));
+        Assert.False(File.Exists(Path.Combine(fixture.Root, ".seiko", "state.json")));
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "fresh.txt")));
+    }
+
+    [Fact]
     public void Sync_CurrentPlatformOriginallyUnsupportedCanBecomeSupported()
     {
         using var fixture = new Fixture();
@@ -551,10 +660,8 @@ public sealed class LockV3SyncTests
         );
         fixture.WriteConfig("win-x64", new SpecFixture("demo"));
         var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
 
-        var first = client.Sync(fixture.Root, fixture.StoreDirectory);
-
-        Assert.Equal(0, first.SeiInstalled);
         var initial = ReadLock(fixture);
         Assert.False(initial.Slice("win-x64").Supported);
         Assert.True(initial.Slice("linux-x64").Supported);

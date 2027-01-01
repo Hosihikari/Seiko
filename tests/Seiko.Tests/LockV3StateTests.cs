@@ -465,8 +465,17 @@ public sealed class LockV3StateTests
         );
         fixture.WriteConfig("win-x64", new SpecFixture("demo", "[1.0.0]"));
         var client = new SeikoClient();
-
-        client.Sync(fixture.Root, fixture.StoreDirectory);
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var initial = ReadLockV3(fixture);
+        Assert.False(initial.Slice("win-x64").Supported);
+        Deployer.Deploy(
+            fixture.Root,
+            [],
+            Path.Combine(fixture.Root, ".seiko"),
+            LockV3Projection.ToLegacy(initial, "win-x64"),
+            lockV3: initial,
+            deployedRid: "win-x64"
+        );
         Assert.Equal("win-x64", ReadState(fixture).Rid);
         Assert.Empty(ReadState(fixture).Files);
         Assert.False(File.Exists(Path.Combine(fixture.Root, "demo.txt")));
