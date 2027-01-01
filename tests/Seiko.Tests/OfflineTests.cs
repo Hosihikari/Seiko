@@ -156,22 +156,25 @@ public sealed class OfflineTests
     }
 
     [Fact]
-    public void Add_OfflineIsRejectedWithoutDryRun()
+    public void Add_OfflineUsesPureLocalSourceWithoutDryRun()
     {
         using var fixture = new Fixture();
         Seed(fixture);
 
-        var error = Assert.Throws<SeikoException>(() =>
-            new SeikoClient().Add(
-                fixture.Root,
-                "hello",
-                storeRoot: fixture.StoreDirectory,
-                offline: true
-            )
+        var result = new SeikoClient().Add(
+            fixture.Root,
+            "hello",
+            storeRoot: fixture.StoreDirectory,
+            offline: true
         );
 
-        Assert.Equal("source", error.Code);
+        Assert.Equal(1, result.SeiInstalled);
+        Assert.Equal(
+            "hello",
+            File.ReadAllText(Path.Combine(fixture.Root, "hello.txt"))
+        );
         Assert.Single(ConfigLoader.Load(fixture.Root).Sei);
+        Assert.NotNull(Seiko.LockV3.LockFile.Read(Path.Combine(fixture.Root, "seiko.lock")));
     }
 
     [Fact]
