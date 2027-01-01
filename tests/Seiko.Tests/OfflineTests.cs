@@ -1,4 +1,7 @@
+using System.Text.Json.Nodes;
+using Seiko.McpServer;
 using Xunit;
+using static Seiko.Tests.TestMcp;
 
 namespace Seiko.Tests;
 
@@ -567,6 +570,297 @@ public sealed class OfflineTests
         Assert.Contains("sei/a.json from source 'http'", error.Message);
         Assert.Contains("sei/b.json from source 'http'", error.Message);
         Assert.Contains(SeikoClient.OfflineCacheWarning, error.Message);
+    }
+
+    private static void AddWinOnlyDemo(Fixture fixture)
+    {
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["demo.txt"] = "win" },
+                    },
+                ],
+            }
+        );
+    }
+
+    [Fact]
+    public void LockOffline_AutoCoverage_AllowsDevicePlatformWithoutSolution()
+    {
+        using var fixture = new Fixture();
+        AddWinOnlyDemo(fixture);
+        fixture.WriteConfig("linux-x64", new SpecFixture("demo", "[1.0.0]"));
+        var client = new SeikoClient();
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+
+        var preview = client.Lock(
+            fixture.Root,
+            fixture.StoreDirectory,
+            dryRun: true,
+            offline: true
+        );
+
+        Assert.True(preview.Changed);
+        Assert.False(preview.Written);
+        Assert.True(preview.OfflineCacheBased);
+        Assert.Contains(SeikoClient.OfflineCacheWarning, preview.Warnings);
+        Assert.Contains(
+            preview.LockChanges,
+            change =>
+                change.Action == "add"
+                && change.Name == "demo"
+                && change.Platform == "win-x64"
+        );
+        Assert.False(File.Exists(lockPath));
+
+        var written = client.Lock(fixture.Root, fixture.StoreDirectory, offline: true);
+
+        Assert.True(written.Written);
+        Assert.False(written.OfflineCacheBased);
+        Assert.DoesNotContain(SeikoClient.OfflineCacheWarning, written.Warnings);
+        var locked = Seiko.LockV3.LockFile.Read(lockPath)!;
+        Assert.Null(locked.Target);
+        Assert.NotNull(locked.Coverage);
+        Assert.Equal(["win-x64"], locked.Coverage!.Supported);
+        Assert.False(locked.Coverage.Other);
+        Assert.True(locked.Slice("win-x64").Supported);
+        Assert.Equal("1.0.0", locked.Slice("win-x64").Find("demo")!.Version);
+        var before = File.ReadAllBytes(lockPath);
+
+        var check = client.Lock(
+            fixture.Root,
+            fixture.StoreDirectory,
+            check: true,
+            offline: true
+        );
+
+        Assert.False(check.Written);
+        Assert.False(check.Changed);
+        Assert.True(check.OfflineCacheBased);
+        Assert.Contains(SeikoClient.OfflineCacheWarning, check.Warnings);
+        Assert.Equal(before, File.ReadAllBytes(lockPath));
+    }
+
+    [Fact]
+    public void LockOffline_AutoCoverage_UniversalAndRegenerateAllowDeviceWithoutSolution()
+    {
+        using var universal = new Fixture();
+        AddWinOnlyDemo(universal);
+        universal.WriteConfig("linux-x64", new SpecFixture("demo", "[1.0.0]"));
+        var client = new SeikoClient();
+        var lockPath = Path.Combine(universal.Root, "seiko.lock");
+
+        var result = client.Lock(
+            universal.Root,
+            universal.StoreDirectory,
+            universal: true,
+            offline: true
+        );
+
+        Assert.True(result.Written);
+        var locked = Seiko.LockV3.LockFile.Read(lockPath)!;
+        Assert.Null(locked.Target);
+        Assert.Equal(["win-x64"], locked.Coverage!.Supported);
+
+        using var regenerate = new Fixture();
+        AddWinOnlyDemo(regenerate);
+        regenerate.WriteConfig("linux-x64", new SpecFixture("demo", "[1.0.0]"));
+        var regenerateLockPath = Path.Combine(regenerate.Root, "seiko.lock");
+
+        var rebuilt = client.Lock(
+            regenerate.Root,
+            regenerate.StoreDirectory,
+            regenerate: true,
+            offline: true
+        );
+
+        Assert.True(rebuilt.Written);
+        var regenerated = Seiko.LockV3.LockFile.Read(regenerateLockPath)!;
+        Assert.Null(regenerated.Target);
+        Assert.Equal(["win-x64"], regenerated.Coverage!.Supported);
+    }
+
+    [Fact]
+    public void LockOffline_AutoCoverage_DeviceUnsolvable_SucceedsInCliAndMcp()
+    {
+        using var fixture = new Fixture();
+        AddWinOnlyDemo(fixture);
+        fixture.WriteConfig("linux-x64", new SpecFixture("demo", "[1.0.0]"));
+
+        var (stdout, stderr, exitCode) = Cli.Run([
+            "lock",
+            "--offline",
+            "--root",
+            fixture.Root,
+            "--store",
+            fixture.StoreDirectory,
+            "--json",
+            "--quiet",
+        ]);
+
+        Assert.True(
+            exitCode == 0,
+            $"exit {exitCode}\nstderr:\n{stderr}\nstdout:\n{stdout}"
+        );
+        Assert.DoesNotContain("sk:", stderr);
+        var data = JsonNode.Parse(stdout)!["data"]!;
+        Assert.True(data["written"]!.GetValue<bool>());
+        Assert.False(data["offlineCacheBased"]!.GetValue<bool>());
+        Assert.True(File.Exists(Path.Combine(fixture.Root, "seiko.lock")));
+
+        using var mcpFixture = new Fixture();
+        AddWinOnlyDemo(mcpFixture);
+        mcpFixture.WriteConfig("linux-x64", new SpecFixture("demo", "[1.0.0]"));
+        var server = new SeikoMcpServer(mcpFixture.Root, allowMutations: true);
+
+        var result = CallTool(
+            server,
+            "lock",
+            new JsonObject
+            {
+                ["root"] = mcpFixture.Root,
+                ["store"] = mcpFixture.StoreDirectory,
+                ["write"] = true,
+                ["offline"] = true,
+            }
+        );
+
+        Assert.False(result["isError"]!.GetValue<bool>(), ToolText(result));
+        var written = JsonNode.Parse(ToolText(result))!.AsObject();
+        Assert.True(written["written"]!.GetValue<bool>());
+        Assert.False(written["offlineCacheBased"]!.GetValue<bool>());
+        Assert.True(File.Exists(Path.Combine(mcpFixture.Root, "seiko.lock")));
+    }
+
+    [Fact]
+    public void LockOffline_AutoCoverage_StillFailsWhenNoPlatformHasSolutionOrExplicitTargetUnsolvable()
+    {
+        using var fixture = new Fixture();
+        AddWinOnlyDemo(fixture);
+        fixture.WriteConfig("linux-x64", new SpecFixture("demo", "[2.0.0]"));
+        var client = new SeikoClient();
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+
+        var noSolution = Assert.Throws<SeikoException>(() =>
+            client.Lock(fixture.Root, fixture.StoreDirectory, offline: true)
+        );
+
+        Assert.Equal("resolve", noSolution.Code);
+        Assert.Contains("no platform has a valid solution", noSolution.Message);
+        Assert.DoesNotContain(SeikoClient.OfflineCacheWarning, noSolution.Message);
+        Assert.False(File.Exists(lockPath));
+
+        using var explicitFixture = new Fixture();
+        AddWinOnlyDemo(explicitFixture);
+        explicitFixture.WriteConfig("linux-x64", new SpecFixture("demo", "[1.0.0]"));
+
+        var explicitError = Assert.Throws<SeikoException>(() =>
+            client.Lock(
+                explicitFixture.Root,
+                explicitFixture.StoreDirectory,
+                rids: ["linux-x64"],
+                offline: true
+            )
+        );
+
+        Assert.Equal("resolve", explicitError.Code);
+        Assert.True(explicitError.IsUnsolvable);
+        Assert.Contains("linux-x64", explicitError.Message);
+        Assert.DoesNotContain(SeikoClient.OfflineCacheWarning, explicitError.Message);
+        Assert.False(File.Exists(Path.Combine(explicitFixture.Root, "seiko.lock")));
+    }
+
+    [Fact]
+    public void LockCheckOffline_AutoCoverage_ReportsAllDiscoveredPlatformCacheGaps()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        foreach (var name in new[] { "linux-a", "linux-b" })
+        {
+            fixture.AddSei(
+                name,
+                new VersionFixture
+                {
+                    Version = "1.0.0",
+                    Artifacts =
+                    [
+                        new ArtifactFixture { Files = { [name + ".txt"] = name } },
+                    ],
+                }
+            );
+        }
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["demo.txt"] = "win" },
+                    },
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["demo.txt"] = "linux" },
+                        Dependencies =
+                        [
+                            new DepFixture("linux-a", "[1.0.0]"),
+                            new DepFixture("linux-b", "[1.0.0]"),
+                        ],
+                    },
+                ],
+            }
+        );
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("demo", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory);
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var locked = Seiko.LockV3.LockFile.Read(lockPath)!;
+        Assert.Null(locked.Target);
+        Assert.Equal(["linux-x64", "win-x64"], locked.Coverage!.Supported);
+        Assert.False(locked.Coverage.Other);
+        var before = File.ReadAllBytes(lockPath);
+        foreach (var name in new[] { "linux-a", "linux-b" })
+        {
+            File.Delete(
+                MetadataCache.PathFor(
+                    fixture.StoreDirectory,
+                    server.BaseUrl.TrimEnd('/') + $"/sei/{name}.json"
+                )
+            );
+        }
+        var requestsBefore = server.Requests.Count;
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Lock(
+                fixture.Root,
+                fixture.StoreDirectory,
+                check: true,
+                offline: true
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("validation incomplete", error.Message);
+        Assert.Contains("sei/linux-a.json from source 'http'", error.Message);
+        Assert.Contains("sei/linux-b.json from source 'http'", error.Message);
+        Assert.Contains(SeikoClient.OfflineCacheWarning, error.Message);
+        Assert.Equal(requestsBefore, server.Requests.Count);
+        Assert.Equal(before, File.ReadAllBytes(lockPath));
     }
 
     [Theory]
