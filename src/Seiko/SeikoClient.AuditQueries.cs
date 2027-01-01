@@ -33,7 +33,11 @@ public sealed partial class SeikoClient
         {
             var platform = snapshot.Rid ?? TargetRid(config);
             context = PlatformViews.SingleContext(lockFile, platform, snapshot.Rid);
-            if (!snapshot.Available)
+            if (
+                !snapshot.Available
+                || snapshot.Rid is null
+                || snapshot.Slice is not { Supported: true }
+            )
             {
                 diagnostics.Add(
                     new QueryDiagnostic(
@@ -42,7 +46,7 @@ public sealed partial class SeikoClient
                     )
                 );
             }
-            else if (snapshot.Rid is not null && snapshot.Slice is { Supported: true })
+            else
             {
                 foreach (var package in snapshot.Packages)
                 {
