@@ -535,4 +535,130 @@ public sealed class OfflineValidationFailureTests
         Assert.Contains(SeikoClient.OfflineCacheWarning, error.Message);
         Assert.Equal(requestsBefore, server.Requests.Count);
     }
+
+    [Fact]
+    public void LockWriteOffline_LocalUnsolvableTarget_DoesNotClaimCacheSource()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["hello.txt"] = "one" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("hello"));
+        var client = new SeikoClient();
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Lock(
+                fixture.Root,
+                fixture.StoreDirectory,
+                rids: ["linux-x64"],
+                offline: true
+            )
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.True(error.IsUnsolvable);
+        Assert.Contains("linux-x64", error.Message);
+        Assert.DoesNotContain(SeikoClient.OfflineCacheWarning, error.Message);
+        Assert.False(File.Exists(LockPath(fixture)));
+
+        var (jsonOut, jsonErr, jsonExit) = Cli.Run([
+            "lock",
+            "--offline",
+            "--rid",
+            "linux-x64",
+            "--root",
+            fixture.Root,
+            "--store",
+            fixture.StoreDirectory,
+            "--json",
+            "--quiet",
+        ]);
+        Assert.True(jsonExit == 1, $"exit {jsonExit}\nstderr:\n{jsonErr}\nstdout:\n{jsonOut}");
+        Assert.True(string.IsNullOrEmpty(jsonErr), $"stderr:\n{jsonErr}");
+        var jsonError = JsonNode.Parse(jsonOut)!["error"]!.AsObject();
+        Assert.Equal("resolve", jsonError["code"]!.GetValue<string>());
+        Assert.Contains("linux-x64", jsonError["message"]!.GetValue<string>());
+        Assert.DoesNotContain(
+            SeikoClient.OfflineCacheWarning,
+            jsonError["message"]!.GetValue<string>()
+        );
+
+        var mcp = new SeikoMcpServer(fixture.Root, allowMutations: true);
+        var toolResult = CallTool(
+            mcp,
+            "lock",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["store"] = fixture.StoreDirectory,
+                ["rids"] = new JsonArray("linux-x64"),
+                ["offline"] = true,
+            }
+        );
+        Assert.True(toolResult["isError"]!.GetValue<bool>());
+        Assert.Contains("linux-x64", ToolText(toolResult));
+        Assert.DoesNotContain(SeikoClient.OfflineCacheWarning, ToolText(toolResult));
+
+        var written = client.Lock(
+            fixture.Root,
+            fixture.StoreDirectory,
+            rids: ["win-x64"],
+            offline: true
+        );
+        Assert.True(written.Written);
+        Assert.DoesNotContain(SeikoClient.OfflineCacheWarning, written.Warnings);
+        Assert.False(written.OfflineCacheBased);
+    }
+
+    [Fact]
+    public void AddWriteOffline_LocalFailure_DoesNotClaimCacheSourceUnlikePreview()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteConfig("win-x64");
+        var fresh = fixture.WriteOrigin(
+            "fresh",
+            "1.0.0",
+            "fresh.txt",
+            "fresh",
+            rid: "win-x64",
+            dependencies: [("missing", "[1.0.0]")]
+        );
+        var client = new SeikoClient();
+
+        var writeError = Assert.Throws<SeikoException>(() =>
+            client.Add(
+                fixture.Root,
+                fixture.Rel(fresh),
+                storeRoot: fixture.StoreDirectory,
+                offline: true,
+                noSync: true
+            )
+        );
+        Assert.DoesNotContain(SeikoClient.OfflineCacheWarning, writeError.Message);
+
+        var previewError = Assert.Throws<SeikoException>(() =>
+            client.Add(
+                fixture.Root,
+                fixture.Rel(fresh),
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: true
+            )
+        );
+        Assert.Contains(SeikoClient.OfflineCacheWarning, previewError.Message);
+        Assert.False(File.Exists(LockPath(fixture)));
+    }
 }

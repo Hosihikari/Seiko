@@ -119,7 +119,7 @@ public sealed partial class SeikoClient
 
             return new NoDeploySolve(rid, existingV3, resolution);
         }
-        catch (SeikoException ex) when (offline)
+        catch (SeikoException ex) when (offline && !forbidRemoteMetadata)
         {
             throw OfflineCacheBasedFailure(ex);
         }

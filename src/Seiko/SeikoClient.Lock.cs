@@ -169,7 +169,7 @@ public sealed partial class SeikoClient
         {
             throw OfflineIncomplete(ex);
         }
-        catch (SeikoException ex) when (offline)
+        catch (SeikoException ex) when (offline && preview)
         {
             throw OfflineCacheBasedFailure(ex);
         }
@@ -231,11 +231,11 @@ public sealed partial class SeikoClient
                         PlatformViews.ReadInstalledSnapshot(root).Rid
                     ),
                     Warnings = warnings,
-                    OfflineCacheBased = offline,
+                    OfflineCacheBased = offline && preview,
                 };
             }
         }
-        catch (SeikoException ex) when (offline)
+        catch (SeikoException ex) when (offline && preview)
         {
             throw OfflineCacheBasedFailure(ex);
         }
@@ -265,7 +265,7 @@ public sealed partial class SeikoClient
                 LockChanges = lockChanges,
                 Platform = platform,
                 Warnings = warnings,
-                OfflineCacheBased = offline,
+                OfflineCacheBased = offline && preview,
             };
         }
 
@@ -279,7 +279,7 @@ public sealed partial class SeikoClient
             LockChanges = lockChanges,
             Platform = platform,
             Warnings = warnings,
-            OfflineCacheBased = offline,
+            OfflineCacheBased = offline && preview,
         };
     }
 
