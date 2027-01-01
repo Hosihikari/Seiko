@@ -2426,7 +2426,8 @@ public sealed partial class SeikoClient
         IReadOnlyList<ISeiSource> configuredSources,
         SeikoException? discoveryFailure,
         IReadOnlySet<string>? updateNames = null,
-        bool annotateUnsolvable = false
+        bool annotateUnsolvable = false,
+        List<(string Rid, SeikoException Failure)>? unsolvableFailures = null
     )
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
@@ -2462,11 +2463,15 @@ public sealed partial class SeikoClient
             incomplete |= result.Incomplete;
             if (result.Failure is not null)
             {
-                failures.Add(
+                var failure =
                     annotateUnsolvable && result.Failure.IsUnsolvable
                         ? WithBlockingPlatform(result.Failure, rid, existingV3)
-                        : result.Failure
-                );
+                        : result.Failure;
+                failures.Add(failure);
+                if (annotateUnsolvable && result.Failure.IsUnsolvable)
+                {
+                    unsolvableFailures?.Add((rid, failure));
+                }
             }
         }
 
@@ -2529,6 +2534,7 @@ public sealed partial class SeikoClient
             }
         }
 
+        var unsolvableFailures = new List<(string Rid, SeikoException Failure)>();
         var precheck = VerifyOfflinePreCheck(
             config,
             storePath,
@@ -2543,7 +2549,8 @@ public sealed partial class SeikoClient
             configuredSources,
             discoveryFailure,
             updateNames,
-            annotateUnsolvable: deferUnsolvableToSolve
+            annotateUnsolvable: deferUnsolvableToSolve,
+            unsolvableFailures: unsolvableFailures
         );
         if (discoveryMissing is not null)
         {
@@ -2609,17 +2616,26 @@ public sealed partial class SeikoClient
             }
         }
 
-        if (noSync && precheck.Failure is { IsUnsolvable: true })
+        var unsolvable = precheck.Failure is { IsUnsolvable: true };
+        if (noSync && unsolvable)
         {
-            // A no-deploy run solves the lock's target scope and does not
-            // require the configured device platform to have a solution, so
-            // let the full solve decide after every covered platform is tried.
-            precheck = precheck with { Failure = null };
+            // A no-deploy run does not require an unprotected device platform
+            // to have a solution, so let the full solve decide. When gaps are
+            // already known, though, keep every protected platform that is
+            // known unsolvable so its blocking reason rides with the gaps.
+            IReadOnlyList<SeikoException> retained =
+                deferUnsolvableToSolve && precheck.Missing.Count > 0
+                    ? unsolvableFailures
+                        .Where(item => IsProtectedPlatform(item.Rid, existingV3))
+                        .Select(item => item.Failure)
+                        .ToList()
+                    : [];
+            precheck = precheck with { Failure = CombinePrecheckFailures(retained) };
         }
         else if (
             deferUnsolvableToSolve
             && precheck.Missing.Count == 0
-            && precheck.Failure is { IsUnsolvable: true }
+            && unsolvable
         )
         {
             // Latest preselection can make the proposed declaration normally
@@ -2717,6 +2733,39 @@ public sealed partial class SeikoClient
             HintKey = failure.HintKey,
             IsUnsolvable = true,
         };
+    }
+
+    // Platforms the old lock promised a solution for. Explicit targets protect
+    // every RID they name; automatic coverage protects supported RIDs and
+    // Other when it was supported; omitted coverage protects the universal
+    // shared solution.
+    private static bool IsProtectedPlatform(string rid, V3.SeikoLock? existingV3)
+    {
+        if (existingV3 is null)
+        {
+            return false;
+        }
+
+        if (existingV3.Target is { Rids.Count: > 0 } explicitTarget)
+        {
+            return explicitTarget.Rids.Any(candidate =>
+                V3.LockText.RidEquivalent(candidate, rid)
+            );
+        }
+
+        if (existingV3.Coverage is not { } coverage)
+        {
+            return true;
+        }
+
+        if (RidIdentity.IsWildcard(rid))
+        {
+            return coverage.Other;
+        }
+
+        return coverage.Supported.Any(candidate =>
+            string.Equals(candidate, rid, StringComparison.OrdinalIgnoreCase)
+        );
     }
 
     // The old slice is a per-platform preference, exactly as the full solve's
