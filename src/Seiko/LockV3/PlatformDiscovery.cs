@@ -28,6 +28,7 @@ internal static class PlatformDiscovery
         var requirements = new Queue<(string Name, VersionRange Range)>();
         var seenRequirements = new HashSet<string>(StringComparer.Ordinal);
         var expandedVersions = new HashSet<string>(StringComparer.Ordinal);
+        var directRanges = new Dictionary<string, VersionRange>(StringComparer.Ordinal);
         var rids = new SortedSet<string>(StringComparer.Ordinal);
 
         void AddRid(string? value)
@@ -61,6 +62,10 @@ internal static class PlatformDiscovery
         foreach (var spec in specs)
         {
             AddRequirement(spec.Name, spec.Version);
+            if (SeiName.IsValid(spec.Name) && !originNames.Contains(spec.Name))
+            {
+                directRanges[spec.Name] = ParseRange(spec.Version, spec.Name);
+            }
         }
 
         if (!regenerate && existingLock is not null)
@@ -116,8 +121,21 @@ internal static class PlatformDiscovery
                 continue;
             }
 
+            // A direct declaration holds on every branch, so later wider
+            // transitive requirements cannot re-admit versions it excludes.
+            // Transitive requirements remain per branching requirement; ranges
+            // from mutually exclusive branches are not intersected.
+            VersionRange? directRange =
+                directRanges.TryGetValue(requirement.Name, out var declared)
+                    ? declared
+                    : null;
             var rangeAllowsPrerelease =
-                allowPrerelease || Resolver.RangeAllowsPrerelease(requirement.Range);
+                allowPrerelease
+                || Resolver.RangeAllowsPrerelease(requirement.Range)
+                || (
+                    directRange is not null
+                    && Resolver.RangeAllowsPrerelease(directRange)
+                );
             var locked = lockedVersions.TryGetValue(requirement.Name, out var versions)
                 ? versions
                 : null;
@@ -135,7 +153,10 @@ internal static class PlatformDiscovery
                 }
                 else
                 {
-                    if (!requirement.Range.Satisfies(version))
+                    if (
+                        !requirement.Range.Satisfies(version)
+                        || (directRange is not null && !directRange.Satisfies(version))
+                    )
                     {
                         continue;
                     }

@@ -916,6 +916,83 @@ public sealed class LockV3MultiPlatformTests
         Assert.Equal("1.0.0", result.Lock.Sei.Single(item => item.Name == "lib").Version);
     }
 
+    [Theory]
+    [InlineData("[2.0.0]")]
+    [InlineData("[1.5.0,3.0.0)")]
+    public void Discovery_KeepsDirectConstraintWhenTransitiveRequirementIsWider(
+        string declaration
+    )
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "alpha",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Dependencies = [new DepFixture("ghost", "[1.0.0]")],
+                Artifacts = [Art("linux-arm64", "old")],
+            },
+            Version("2.0.0", Art(content: "current"))
+        );
+        fixture.AddSei(
+            "beta",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Dependencies = [new DepFixture("alpha", "*")],
+                Artifacts = [Art(content: "beta")],
+            }
+        );
+        fixture.AddSei("ghost", Version("1.0.0", Art("osx-arm64", "ghost")));
+        fixture.WriteConfig(
+            "win-x64",
+            new SpecFixture("alpha", declaration),
+            new SpecFixture("beta", "[1.0.0]")
+        );
+        var budget = new ResolutionBudget(maxMetadataReads: 2);
+
+        var result = Resolve(fixture, budget: budget);
+
+        Assert.Null(result.Find("osx-arm64"));
+        Assert.Equal(2, budget.MetadataReads);
+        Assert.Equal("2.0.0", result.Lock.Sei.Single(item => item.Name == "alpha").Version);
+        Assert.Equal("1.0.0", result.Lock.Sei.Single(item => item.Name == "beta").Version);
+    }
+
+    [Fact]
+    public void Discovery_DoesNotIntersectRequirementsOfAlternativeBranches()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "root",
+            Version(
+                "1.0.0",
+                Art(
+                    content: "root1",
+                    dependencies: [new DepFixture("shared", "[1.0.0]")]
+                )
+            ),
+            Version(
+                "2.0.0",
+                Art(
+                    content: "root2",
+                    dependencies: [new DepFixture("shared", "[2.0.0]")]
+                )
+            )
+        );
+        fixture.AddSei(
+            "shared",
+            Version("1.0.0", Art("linux-arm64", "shared1")),
+            Version("2.0.0", Art("osx-arm64", "shared2"))
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("root"));
+
+        var result = Resolve(fixture);
+
+        Assert.NotNull(result.Find("linux-arm64"));
+        Assert.NotNull(result.Find("osx-arm64"));
+    }
+
     [Fact]
     public void Discovery_FollowsDependenciesOfUnselectedCandidateVersions()
     {
