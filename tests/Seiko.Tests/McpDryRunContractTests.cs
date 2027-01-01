@@ -26,6 +26,7 @@ public sealed class McpDryRunContractTests
             "sync",
             "rollback",
             "init",
+            "lock",
         ];
 
         foreach (var name in mutationTools)
