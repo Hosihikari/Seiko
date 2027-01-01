@@ -644,7 +644,7 @@ public sealed class SeikoMcpServer
 
     private string List(JsonObject arguments)
     {
-        var root = Root(arguments, required: false);
+        var root = Root(arguments, required: false, enforceAllowlist: false);
         var installed = Bool(arguments, "installed");
         var locked = Bool(arguments, "locked");
         if (Bool(arguments, "allPlatforms"))
@@ -667,7 +667,7 @@ public sealed class SeikoMcpServer
     private string Search(JsonObject arguments)
     {
         var term = RequiredString(arguments, "term");
-        var root = Root(arguments, required: false);
+        var root = Root(arguments, required: false, enforceAllowlist: false);
         var results = new JsonArray();
         foreach (
             var result in _client.Search(
@@ -675,7 +675,7 @@ public sealed class SeikoMcpServer
                 term,
                 OptionalString(arguments, "proxy"),
                 Bool(arguments, "offline"),
-                StorePath(arguments),
+                StorePath(arguments, enforceAllowlist: false),
                 OptionalString(arguments, "tag"),
                 OptionalString(arguments, "license"),
                 arguments["limit"] is JsonValue limit && limit.TryGetValue<int>(out var max)
@@ -716,13 +716,13 @@ public sealed class SeikoMcpServer
     private string Info(JsonObject arguments)
     {
         var name = RequiredString(arguments, "name");
-        var root = Root(arguments, required: false);
+        var root = Root(arguments, required: false, enforceAllowlist: false);
         var info = _client.Info(
             root,
             name,
             OptionalString(arguments, "proxy"),
             Bool(arguments, "offline"),
-            StorePath(arguments)
+            StorePath(arguments, enforceAllowlist: false)
         );
         var versions = new JsonArray();
         foreach (var version in info.Versions)
@@ -786,20 +786,21 @@ public sealed class SeikoMcpServer
     {
         if (!LockActionRequested(arguments))
         {
-            var root = Root(arguments, required: false);
+            var root = Root(arguments, required: false, enforceAllowlist: false);
             var lockFile = SeikoClient.ReadLockV3(root);
             return lockFile is null
                 ? "null"
                 : Seiko.LockV3.LockFile.Serialize(lockFile);
         }
 
+        var check = Bool(arguments, "check");
         var result = _client.Lock(
-            Root(arguments, required: true),
-            StorePath(arguments),
+            Root(arguments, required: true, enforceAllowlist: !check),
+            StorePath(arguments, enforceAllowlist: !check),
             StringArray(arguments, "rids"),
             Bool(arguments, "universal"),
             Bool(arguments, "regenerate"),
-            Bool(arguments, "check"),
+            check,
             Bool(arguments, "dryRun"),
             Bool(arguments, "pre"),
             Int(arguments, "jobs") ?? DownloadSession.DefaultJobs,
@@ -864,11 +865,11 @@ public sealed class SeikoMcpServer
         );
 
     private string SourceList(JsonObject arguments) =>
-        SourcesJson(_client.ListSources(Root(arguments, required: false)));
+        SourcesJson(_client.ListSources(Root(arguments, required: false, enforceAllowlist: false)));
 
     private string SourceStatus(JsonObject arguments)
     {
-        var root = Root(arguments, required: false);
+        var root = Root(arguments, required: false, enforceAllowlist: false);
         var array = new JsonArray();
         foreach (
             var status in _client.SourceStatus(
@@ -876,7 +877,7 @@ public sealed class SeikoMcpServer
                 OptionalString(arguments, "id"),
                 OptionalString(arguments, "proxy"),
                 Bool(arguments, "offline"),
-                StorePath(arguments)
+                StorePath(arguments, enforceAllowlist: false)
             )
         )
         {
@@ -972,7 +973,7 @@ public sealed class SeikoMcpServer
 
     private string SourceAdd(JsonObject arguments, ExecutionMode mode)
     {
-        var root = Root(arguments, required: true);
+        var root = Root(arguments, required: true, enforceAllowlist: true);
         var id = RequiredString(arguments, "id");
         var index = RequiredString(arguments, "index");
         var dryRun = mode == ExecutionMode.Preview;
@@ -989,7 +990,7 @@ public sealed class SeikoMcpServer
 
     private string SourceRemove(JsonObject arguments, ExecutionMode mode)
     {
-        var root = Root(arguments, required: true);
+        var root = Root(arguments, required: true, enforceAllowlist: true);
         var id = RequiredString(arguments, "id");
         var dryRun = mode == ExecutionMode.Preview;
         return SourcesJson(_client.SourceRemove(root, id, dryRun));
@@ -997,14 +998,14 @@ public sealed class SeikoMcpServer
 
     private string ConfigGet(JsonObject arguments)
     {
-        var root = Root(arguments, required: false);
+        var root = Root(arguments, required: false, enforceAllowlist: false);
         var key = RequiredString(arguments, "key");
         return new JsonObject { ["rid"] = _client.ConfigGet(root, key) }.ToJsonString();
     }
 
     private string ConfigSet(JsonObject arguments, ExecutionMode mode)
     {
-        var root = Root(arguments, required: true);
+        var root = Root(arguments, required: true, enforceAllowlist: true);
         var key = RequiredString(arguments, "key");
         var value = OptionalString(arguments, "value");
         var dryRun = mode == ExecutionMode.Preview;
@@ -1047,9 +1048,9 @@ public sealed class SeikoMcpServer
 
     private string CacheClean(JsonObject arguments, ExecutionMode mode)
     {
-        var root = Root(arguments, required: true);
+        var root = Root(arguments, required: true, enforceAllowlist: true);
         var dryRun = mode == ExecutionMode.Preview;
-        var result = _client.CacheClean(root, StorePath(arguments), dryRun);
+        var result = _client.CacheClean(root, StorePath(arguments, enforceAllowlist: true), dryRun);
         return new JsonObject
         {
             ["removed"] = result.Removed,
@@ -1060,7 +1061,7 @@ public sealed class SeikoMcpServer
     private string Why(JsonObject arguments)
     {
         var name = RequiredString(arguments, "name");
-        var root = Root(arguments, required: false);
+        var root = Root(arguments, required: false, enforceAllowlist: false);
         var rid = OptionalString(arguments, "rid");
         var allPlatforms = Bool(arguments, "allPlatforms");
         if (rid is not null && allPlatforms)
@@ -1078,7 +1079,7 @@ public sealed class SeikoMcpServer
 
     private string Tree(JsonObject arguments)
     {
-        var root = Root(arguments, required: false);
+        var root = Root(arguments, required: false, enforceAllowlist: false);
         var rid = OptionalString(arguments, "rid");
         var allPlatforms = Bool(arguments, "allPlatforms");
         if (rid is not null && allPlatforms)
@@ -1096,7 +1097,7 @@ public sealed class SeikoMcpServer
 
     private string Outdated(JsonObject arguments)
     {
-        var root = Root(arguments, required: false);
+        var root = Root(arguments, required: false, enforceAllowlist: false);
         var rid = OptionalString(arguments, "rid");
         var allPlatforms = Bool(arguments, "allPlatforms");
         if (rid is not null && allPlatforms)
@@ -1107,7 +1108,7 @@ public sealed class SeikoMcpServer
         var proxy = OptionalString(arguments, "proxy");
         var pre = Bool(arguments, "pre");
         var offline = Bool(arguments, "offline");
-        var store = StorePath(arguments);
+        var store = StorePath(arguments, enforceAllowlist: false);
         return allPlatforms
             ? Serialize(
                 _client.OutdatedAllPlatforms(root, proxy, pre, offline, store),
@@ -1133,14 +1134,14 @@ public sealed class SeikoMcpServer
             specs = [spec];
         }
 
-        var root = Root(arguments, required: true);
+        var root = Root(arguments, required: true, enforceAllowlist: true);
         var dryRun = mode == ExecutionMode.Preview;
         var diagnostics = Bool(arguments, "diagnostics");
         var result = _client.AddMany(
             root,
             specs,
             StringArray(arguments, "remove"),
-            StorePath(arguments),
+            StorePath(arguments, enforceAllowlist: true),
             Bool(arguments, "pre"),
             Int(arguments, "jobs") ?? DownloadSession.DefaultJobs,
             OptionalString(arguments, "proxy"),
@@ -1159,13 +1160,13 @@ public sealed class SeikoMcpServer
     private string Remove(JsonObject arguments, ExecutionMode mode)
     {
         var name = RequiredString(arguments, "name");
-        var root = Root(arguments, required: true);
+        var root = Root(arguments, required: true, enforceAllowlist: true);
         var dryRun = mode == ExecutionMode.Preview;
         var diagnostics = Bool(arguments, "diagnostics");
         var result = _client.Remove(
             root,
             name,
-            StorePath(arguments),
+            StorePath(arguments, enforceAllowlist: true),
             Bool(arguments, "pre"),
             Int(arguments, "jobs") ?? DownloadSession.DefaultJobs,
             OptionalString(arguments, "proxy"),
@@ -1183,14 +1184,14 @@ public sealed class SeikoMcpServer
 
     private string Update(JsonObject arguments, ExecutionMode mode)
     {
-        var root = Root(arguments, required: true);
+        var root = Root(arguments, required: true, enforceAllowlist: true);
         var dryRun = mode == ExecutionMode.Preview;
         var diagnostics = Bool(arguments, "diagnostics");
         var result = _client.Update(
             root,
             OptionalString(arguments, "name"),
             Bool(arguments, "latest"),
-            StorePath(arguments),
+            StorePath(arguments, enforceAllowlist: true),
             Bool(arguments, "pre"),
             Int(arguments, "jobs") ?? DownloadSession.DefaultJobs,
             OptionalString(arguments, "proxy"),
@@ -1325,7 +1326,7 @@ public sealed class SeikoMcpServer
 
     private string Sync(JsonObject arguments, ExecutionMode mode)
     {
-        var root = Root(arguments, required: true);
+        var root = Root(arguments, required: true, enforceAllowlist: true);
         var diagnostics = Bool(arguments, "diagnostics");
         var frozen = Bool(arguments, "frozen");
         var locked = Bool(arguments, "locked");
@@ -1341,7 +1342,7 @@ public sealed class SeikoMcpServer
         var dryRun = mode == ExecutionMode.Preview;
         var result = _client.Sync(
             root,
-            StorePath(arguments),
+            StorePath(arguments, enforceAllowlist: true),
             Bool(arguments, "pre"),
             syncMode,
             jobs: Int(arguments, "jobs") ?? DownloadSession.DefaultJobs,
@@ -1403,7 +1404,7 @@ public sealed class SeikoMcpServer
 
     private string Init(JsonObject arguments, ExecutionMode mode)
     {
-        var root = Root(arguments, required: true);
+        var root = Root(arguments, required: true, enforceAllowlist: true);
         var dryRun = mode == ExecutionMode.Preview;
         var path = InitTemplate.Write(root, dryRun);
         return new JsonObject { ["created"] = path }.ToJsonString();
@@ -1411,9 +1412,10 @@ public sealed class SeikoMcpServer
 
     private string RunDoctor(JsonObject arguments, ExecutionMode mode)
     {
-        var root = Root(arguments, required: true);
+        var enforceAllowlist = mode != ExecutionMode.ReadOnly;
+        var root = Root(arguments, required: true, enforceAllowlist: enforceAllowlist);
         var strict = Bool(arguments, "strict");
-        var result = new Doctor().Run(root, StorePath(arguments), mode);
+        var result = new Doctor().Run(root, StorePath(arguments, enforceAllowlist), mode);
         var findings = new JsonArray();
         foreach (var finding in result.Findings)
         {
@@ -1445,13 +1447,13 @@ public sealed class SeikoMcpServer
 
     private string Rollback(JsonObject arguments, ExecutionMode mode)
     {
-        var root = Root(arguments, required: true);
+        var root = Root(arguments, required: true, enforceAllowlist: true);
         if (mode == ExecutionMode.Preview)
         {
             var preview = _client.PreviewRollback(
                 root,
                 Int(arguments, "to"),
-                StorePath(arguments),
+                StorePath(arguments, enforceAllowlist: true),
                 Bool(arguments, "offline"),
                 Bool(arguments, "allowRidChange")
             );
@@ -1486,7 +1488,7 @@ public sealed class SeikoMcpServer
 
         var result = _client.Rollback(
             root,
-            StorePath(arguments),
+            StorePath(arguments, enforceAllowlist: true),
             Int(arguments, "to"),
             OptionalString(arguments, "proxy"),
             Bool(arguments, "offline"),
@@ -1516,9 +1518,14 @@ public sealed class SeikoMcpServer
 
     private string GenerationList(JsonObject arguments)
     {
-        var root = Root(arguments, required: false);
+        var root = Root(arguments, required: false, enforceAllowlist: false);
         var array = new JsonArray();
-        foreach (var generation in _client.Generations(root, StorePath(arguments)))
+        foreach (
+            var generation in _client.Generations(
+                root,
+                StorePath(arguments, enforceAllowlist: false)
+            )
+        )
         {
             array.Add(
                 (JsonNode)
@@ -1551,12 +1558,12 @@ public sealed class SeikoMcpServer
 
     private string Audit(JsonObject arguments)
     {
-        var root = Root(arguments, required: false);
+        var root = Root(arguments, required: false, enforceAllowlist: false);
         var result = _client.AuditQuery(
             root,
             OptionalString(arguments, "proxy"),
             Bool(arguments, "offline"),
-            StorePath(arguments),
+            StorePath(arguments, enforceAllowlist: false),
             Bool(arguments, "securityOnly"),
             OptionalString(arguments, "rid"),
             Bool(arguments, "installed")
@@ -1581,13 +1588,17 @@ public sealed class SeikoMcpServer
             ["required"] = new JsonArray(),
         };
 
-    private string Root(JsonObject arguments, bool required)
+    private string Root(JsonObject arguments, bool required, bool enforceAllowlist)
     {
         var root = OptionalString(arguments, "root");
         if (!string.IsNullOrWhiteSpace(root))
         {
             var full = SeikoClient.CanonicalizePath(root);
-            if (required && _allowedRoots.Count > 0 && !RootedPath.IsUnderAny(full, _allowedRoots))
+            if (
+                enforceAllowlist
+                && _allowedRoots.Count > 0
+                && !RootedPath.IsUnderAny(full, _allowedRoots)
+            )
             {
                 throw new SeikoException($"root '{full}' is outside --allowed-root", "usage");
             }
@@ -1603,11 +1614,11 @@ public sealed class SeikoMcpServer
         return _defaultRoot;
     }
 
-    private string StorePath(JsonObject arguments)
+    private string StorePath(JsonObject arguments, bool enforceAllowlist)
     {
         var store = OptionalString(arguments, "store");
         var full = SeikoClient.CanonicalizePath(store ?? _defaultStore);
-        if (_allowedRoots.Count == 0 && _allowedStores.Count == 0)
+        if (!enforceAllowlist || (_allowedRoots.Count == 0 && _allowedStores.Count == 0))
         {
             return full;
         }

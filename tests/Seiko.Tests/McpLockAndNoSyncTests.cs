@@ -18,6 +18,20 @@ public sealed class McpLockAndNoSyncTests
         return JsonNode.Parse(ToolText(result))!.AsObject();
     }
 
+    private static void AddLockedHello(Fixture fixture)
+    {
+        fixture.AddSei(
+            "hello",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["hello.txt"] = "hello" } }],
+            }
+        );
+        fixture.WriteConfig("win-x64");
+        new SeikoClient().Lock(fixture.Root, fixture.StoreDirectory);
+    }
+
     private static void AddTwoPlatformDemo(Fixture fixture)
     {
         fixture.AddSei(
@@ -263,6 +277,142 @@ public sealed class McpLockAndNoSyncTests
         );
         Assert.True(denied["isError"]!.GetValue<bool>());
         Assert.Contains("mutations are disabled", ToolText(denied));
+        Assert.Equal(lockBefore, File.ReadAllBytes(lockPath));
+    }
+
+    [Fact]
+    public void LockTool_CheckRootIsNotRestrictedByAllowlist()
+    {
+        using var fixture = new Fixture();
+        AddLockedHello(fixture);
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var lockBefore = File.ReadAllBytes(lockPath);
+        var server = new SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            allowedRoots: [fixture.SourceDirectory],
+            defaultStore: fixture.StoreDirectory
+        );
+
+        var raw = CallTool(server, "lock", new JsonObject { ["root"] = fixture.Root });
+        Assert.False(raw["isError"]!.GetValue<bool>(), ToolText(raw));
+
+        var check = CallOk(
+            server,
+            "lock",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["store"] = fixture.StoreDirectory,
+                ["check"] = true,
+            }
+        );
+        Assert.False(check["written"]!.GetValue<bool>());
+        Assert.False(check["changed"]!.GetValue<bool>());
+        Assert.Equal(lockBefore, File.ReadAllBytes(lockPath));
+
+        var missingRoot = CallTool(
+            server,
+            "lock",
+            new JsonObject
+            {
+                ["store"] = fixture.StoreDirectory,
+                ["check"] = true,
+            }
+        );
+        Assert.True(missingRoot["isError"]!.GetValue<bool>());
+        Assert.Contains("root is required", ToolText(missingRoot));
+
+        var dryRun = CallTool(
+            server,
+            "lock",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["store"] = fixture.StoreDirectory,
+                ["dryRun"] = true,
+            }
+        );
+        Assert.True(dryRun["isError"]!.GetValue<bool>());
+        Assert.Contains("outside --allowed-root", ToolText(dryRun));
+
+        var write = CallTool(
+            server,
+            "lock",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["store"] = fixture.StoreDirectory,
+                ["write"] = true,
+            }
+        );
+        Assert.True(write["isError"]!.GetValue<bool>());
+        Assert.Contains("outside --allowed-root", ToolText(write));
+        Assert.Equal(lockBefore, File.ReadAllBytes(lockPath));
+    }
+
+    [Fact]
+    public void LockTool_CheckStoreIsNotRestrictedByAllowlist()
+    {
+        using var fixture = new Fixture();
+        AddLockedHello(fixture);
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var lockBefore = File.ReadAllBytes(lockPath);
+        var server = new SeikoMcpServer(
+            fixture.Root,
+            allowMutations: true,
+            allowedRoots: [fixture.Root],
+            allowedStores: [fixture.SourceDirectory],
+            defaultStore: fixture.StoreDirectory
+        );
+
+        var explicitStore = CallOk(
+            server,
+            "lock",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["store"] = fixture.StoreDirectory,
+                ["check"] = true,
+            }
+        );
+        Assert.False(explicitStore["written"]!.GetValue<bool>());
+        Assert.False(explicitStore["changed"]!.GetValue<bool>());
+
+        var defaultStore = CallOk(
+            server,
+            "lock",
+            new JsonObject { ["root"] = fixture.Root, ["check"] = true }
+        );
+        Assert.False(defaultStore["written"]!.GetValue<bool>());
+        Assert.False(defaultStore["changed"]!.GetValue<bool>());
+        Assert.Equal(lockBefore, File.ReadAllBytes(lockPath));
+
+        var dryRun = CallTool(
+            server,
+            "lock",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["store"] = fixture.StoreDirectory,
+                ["dryRun"] = true,
+            }
+        );
+        Assert.True(dryRun["isError"]!.GetValue<bool>());
+        Assert.Contains("outside --allowed-store", ToolText(dryRun));
+
+        var write = CallTool(
+            server,
+            "lock",
+            new JsonObject
+            {
+                ["root"] = fixture.Root,
+                ["store"] = fixture.StoreDirectory,
+                ["write"] = true,
+            }
+        );
+        Assert.True(write["isError"]!.GetValue<bool>());
+        Assert.Contains("outside --allowed-store", ToolText(write));
         Assert.Equal(lockBefore, File.ReadAllBytes(lockPath));
     }
 
