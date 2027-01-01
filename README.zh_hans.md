@@ -149,7 +149,9 @@ Seiko 只管理安装根与共享内容寻址存储中的文件，不接管宿�
 ### 输出与诊断
 
 - `--json` 输出 `{schemaVersion, command, data}` 信封；错误也使用同一信封并带错误码。退出码 0 成功、1 领域错误、2 用法错误；带阻塞项的 dry-run 仍退出 0。
-- 单平台查询与预览带 `platform: {mode, rid, installedRid?}`、`packages` 与 `diagnostics`；全平台查询带 `platform: {mode}`、`targets: [{rid, packages}]` 与 `other: {packages}`。仅在存在实际部署平台时输出 `installedRid`。MCP 字段语义一致，原始 `lock` 工具返回完整 v3 文档。
+- 按平台范围输出的结果在单平台下带 `platform: {mode, rid, installedRid?}`，在聚合或全平台输出下带 `platform: {mode}`。仅在存在实际部署平台时输出 `installedRid`。
+- `list`、`outdated`、`tree` 返回 `packages` 与 `diagnostics`；使用 `--all-platforms` 时包数组改为 `targets: [{rid, packages}]` 与 `other: {packages}`，其中 `tree` 条目是带 `children` 的嵌套节点。`why` 返回 `chains` 而非 `packages`（`--all-platforms` 时为 `targets: [{rid, chains}]` 与 `other: {chains}`）；`audit` 返回 `findings` 与 `unknown`（每项列出受影响的 `platforms`）及 `diagnostics`。`info` 与 `search` 返回包元数据，不带平台上下文。
+- dry-run 预览（`sync`、`add`、`remove`、`update` 加 `--dry-run`）返回 `platform`、`lockChanges`、`deploymentChanges`、`blocked`、`warnings` 与外部字段，仅在请求时返回 `diagnostics`，且不含 `packages`；`lock` 操作返回 `written`、`changed`、`lockChanges`、`deploymentChanges`、`platform`、`warnings` 与 `offlineCacheBased`；`rollback --dry-run` 返回 `platform`、`lockChanges`、`deploymentChanges` 以及回滚配置/文件列表。已完成的 `sync`/`add`/`remove`/`update` 结果带 `platform`、`packages` 与按需的 `diagnostics`。MCP 工具直接返回相同的结果字段（不带 CLI 信封），原始 `lock` 工具返回完整 v3 文档。
 - `sk doctor`/`sk check` 的 finding 级别：锁/代际/受管理文件损坏为 error；声明不满足、当前操作平台未覆盖、实际部署与操作 RID 不一致为 warning；锁已更新未部署、已生成锁但从未部署为 info。默认不联网、不重新求解。
 - `-v/--verbose` 输出调试日志与展开堆栈；`-q/--quiet` 静默进度与日志输出。进度条只在交互式 stdout 显示。
 
