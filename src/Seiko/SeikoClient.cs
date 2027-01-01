@@ -1624,10 +1624,21 @@ public sealed partial class SeikoClient
             )
             {
                 // The scope owns the session from here, so a failing source
-                // constructor still disposes everything already built.
+                // constructor still disposes everything already built. The
+                // operation is initialized once for pre-pass and sync alike.
+                var operation = new V3.ResolutionOperation();
                 preloaded = new SourceScope(
-                    LoadSources(config, root, proxy, preSession, storePath, offline),
-                    preSession
+                    LoadSources(
+                        config,
+                        root,
+                        proxy,
+                        preSession,
+                        storePath,
+                        offline,
+                        operation: operation
+                    ),
+                    preSession,
+                    operation
                 );
             }
 
@@ -1638,7 +1649,10 @@ public sealed partial class SeikoClient
                 EnsureUnambiguousPaths(
                     bare,
                     config,
-                    preloaded!.Sources.Where(source => !SourceInterop.IsOrigin(source)).ToList(),
+                    preloaded!
+                        .Operation!.WrapAll(
+                            preloaded.Sources.Where(source => !SourceInterop.IsOrigin(source))
+                        ),
                     root,
                     storePath
                 );
@@ -1655,6 +1669,7 @@ public sealed partial class SeikoClient
                 var rid = TargetRid(config);
                 var resolved = ResolveDependencyPrePass(
                     preloaded.Sources,
+                    preloaded.Operation!,
                     config,
                     root,
                     storePath,
@@ -1768,7 +1783,8 @@ public sealed partial class SeikoClient
                             offline,
                             transaction,
                             removedNames: removedNames,
-                            authorizedNames: addNames
+                            authorizedNames: addNames,
+                            preloaded: preloaded
                         )
                 );
             }
@@ -2089,6 +2105,7 @@ public sealed partial class SeikoClient
     // back after the single-platform attempt.
     private static IReadOnlyList<ResolvedSei> ResolveDependencyPrePass(
         IReadOnlyList<ISeiSource> sources,
+        V3.ResolutionOperation operation,
         SeikoConfig config,
         string root,
         string storePath,
@@ -2109,6 +2126,7 @@ public sealed partial class SeikoClient
         {
             prePass = ResolvePrePassAcrossPlatforms(
                 sources,
+                operation,
                 config,
                 root,
                 storePath,
@@ -2121,14 +2139,18 @@ public sealed partial class SeikoClient
 
         try
         {
+            var target = RidIdentity.IsWildcard(rid)
+                ? V3.ResolutionTarget.Other
+                : V3.ResolutionTarget.Concrete(rid);
             return new Resolver(
-                sources,
+                operation.WrapAll(sources),
                 existingLock,
-                rid,
+                target,
                 allowPrerelease,
                 updateNames: null,
                 latestInstallable,
-                allowCritical
+                allowCritical,
+                globalBudget: operation.Budget
             ).Resolve(config.Sei);
         }
         catch (SeikoException ex) when (ex.Code == "resolve")
@@ -2139,6 +2161,7 @@ public sealed partial class SeikoClient
             // default ranges and checks an authorized removal.
             prePass = ResolvePrePassAcrossPlatforms(
                 sources,
+                operation,
                 config,
                 root,
                 storePath,
@@ -2157,6 +2180,7 @@ public sealed partial class SeikoClient
     // failing before the real full-platform solve runs.
     private static PrePassResolution ResolvePrePassAcrossPlatforms(
         IReadOnlyList<ISeiSource> sources,
+        V3.ResolutionOperation operation,
         SeikoConfig config,
         string root,
         string storePath,
@@ -2182,7 +2206,8 @@ public sealed partial class SeikoClient
             baseSources,
             config.Origin,
             root,
-            storePath
+            storePath,
+            operation
         );
         var full = resolver.Resolve(
             config.Sei,
@@ -2745,9 +2770,19 @@ public sealed partial class SeikoClient
         {
             if (existingLock is not null)
             {
+                var operation = new V3.ResolutionOperation();
                 preloaded = new SourceScope(
-                    LoadSources(config, root, proxy, preSession, storePath, offline),
-                    preSession
+                    LoadSources(
+                        config,
+                        root,
+                        proxy,
+                        preSession,
+                        storePath,
+                        offline,
+                        operation: operation
+                    ),
+                    preSession,
+                    operation
                 );
             }
 
@@ -2756,6 +2791,7 @@ public sealed partial class SeikoClient
                 var rid = TargetRid(config);
                 var resolved = ResolveDependencyPrePass(
                     preloaded.Sources,
+                    preloaded.Operation!,
                     config,
                     root,
                     storePath,
@@ -2843,7 +2879,8 @@ public sealed partial class SeikoClient
                             allowCritical,
                             offline,
                             transaction,
-                            removedNames: removedNames
+                            removedNames: removedNames,
+                            preloaded: preloaded
                         ),
                     purge
                         ? transaction =>
@@ -2973,11 +3010,21 @@ public sealed partial class SeikoClient
             if (writeConfig || (dryRun && targets.Count > 0))
             {
                 // The pre-resolve and the sync/preview below share one source
-                // cache; the second resolution still happens, but no metadata
-                // is fetched twice.
+                // cache and operation budget; the second resolution still
+                // happens, but no metadata is fetched twice.
+                var operation = new V3.ResolutionOperation();
                 preloaded = new SourceScope(
-                    LoadSources(config, root, proxy, preSession, storePath, offline),
-                    preSession
+                    LoadSources(
+                        config,
+                        root,
+                        proxy,
+                        preSession,
+                        storePath,
+                        offline,
+                        operation: operation
+                    ),
+                    preSession,
+                    operation
                 );
             }
 
@@ -3000,13 +3047,15 @@ public sealed partial class SeikoClient
                                     storePath,
                                     targetRids,
                                     allowPrerelease,
-                                    allowCritical
+                                    allowCritical,
+                                    preloaded!.Operation!
                                 )
                                 : FindLatestVersion(
                                     preloaded!.Sources,
                                     target.Name,
                                     allowPrerelease,
-                                    allowCritical
+                                    allowCritical,
+                                    preloaded.Operation!
                                 )
                         )
                         ?? throw new SeikoException(
@@ -3097,7 +3146,8 @@ public sealed partial class SeikoClient
                             latestInstallable,
                             allowCritical,
                             offline,
-                            transaction
+                            transaction,
+                            preloaded: preloaded
                         )
                 );
             }
@@ -3127,10 +3177,11 @@ public sealed partial class SeikoClient
         IReadOnlyList<ISeiSource> sources,
         string name,
         bool allowPrerelease,
-        bool allowCritical
+        bool allowCritical,
+        V3.ResolutionOperation operation
     )
     {
-        foreach (var source in sources)
+        foreach (var source in operation.WrapAll(sources))
         {
             var index = source.GetSei(name);
             if (index is null)
@@ -3159,7 +3210,8 @@ public sealed partial class SeikoClient
         string? storePath,
         IReadOnlyList<string>? targetRids,
         bool allowPrerelease,
-        bool allowCritical
+        bool allowCritical,
+        V3.ResolutionOperation operation
     )
     {
         var spec = config.Origin.FirstOrDefault(origin =>
@@ -3193,7 +3245,7 @@ public sealed partial class SeikoClient
         NuGetVersion? best = null;
         foreach (var target in targets.Distinct())
         {
-            var source = new OriginSource(config.Origin, root, target, storePath);
+            var source = operation.Origin(config.Origin, root, target, storePath);
             var index = source.GetSei(name);
             if (index is null)
             {
@@ -5804,7 +5856,8 @@ public sealed partial class SeikoClient
         DownloadSession session,
         string? storePath = null,
         bool offline = false,
-        string? rid = null
+        string? rid = null,
+        V3.ResolutionOperation? operation = null
     )
     {
         // Origin entries answer before any configured source (ADR-0044).
@@ -5813,9 +5866,24 @@ public sealed partial class SeikoClient
         {
             if (config.Origin.Count > 0)
             {
-                sources.Add(
-                    new OriginSource(config.Origin, root, rid ?? TargetRid(config), storePath)
-                );
+                var originRid = rid ?? TargetRid(config);
+                if (operation is null)
+                {
+                    sources.Add(new OriginSource(config.Origin, root, originRid, storePath));
+                }
+                else
+                {
+                    sources.Add(
+                        operation.Origin(
+                            config.Origin,
+                            root,
+                            RidIdentity.IsWildcard(originRid)
+                                ? V3.ResolutionTarget.Other
+                                : V3.ResolutionTarget.Concrete(originRid),
+                            storePath
+                        )
+                    );
+                }
             }
 
             foreach (var source in config.Sources)

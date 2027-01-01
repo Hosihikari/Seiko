@@ -1,3 +1,5 @@
+using Seiko.LockV3;
+
 namespace Seiko;
 
 // A source that stands in front of another one (the offline probe does) and
@@ -14,15 +16,24 @@ internal sealed class SourceScope : IDisposable
 {
     private DownloadSession? _session;
 
-    public SourceScope(IReadOnlyList<ISeiSource> sources, DownloadSession? session = null)
+    public SourceScope(
+        IReadOnlyList<ISeiSource> sources,
+        DownloadSession? session = null,
+        ResolutionOperation? operation = null
+    )
     {
         Sources = sources;
         _session = session;
+        Operation = operation;
     }
 
     // Filled after construction: the scope can exist, and own the session,
     // before the sources do.
     public IReadOnlyList<ISeiSource> Sources { get; set; } = [];
+
+    // The command's shared metadata view and cumulative budget, when this
+    // scope participates in resolution.
+    public ResolutionOperation? Operation { get; }
 
     // Takes over a session created before the scope existed; the scope now
     // releases it.
