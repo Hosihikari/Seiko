@@ -2636,6 +2636,11 @@ static int Audit(
         threshold > 0 && result.Findings.Any(finding => Rank(finding.Severity) >= threshold);
     // Unknown is not safe: a source that could not answer fails the command.
     failed |= result.Unknown.Count > 0;
+    // An unavailable deployment snapshot is a structured diagnostic rather
+    // than a package-level unknown, but the requested audit did not complete.
+    failed |= result.Diagnostics.Any(diagnostic =>
+        diagnostic.Kind == "installed-unavailable"
+    );
 
     if (json)
     {
