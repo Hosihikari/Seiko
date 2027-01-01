@@ -346,7 +346,6 @@ public sealed partial class SeikoClient
                             effectivePreloaded is null
                                 ? null
                                 : ConfiguredSources(effectivePreloaded),
-                        sourceFailures: effectivePreloaded?.SourceFailures,
                         existingV3: existingV3
                     )
                     .ThrowIfAny();
@@ -2412,7 +2411,6 @@ public sealed partial class SeikoClient
         bool latestInstallable,
         V3.ResolutionOperation operation,
         IReadOnlyList<ISeiSource> configuredSources,
-        IReadOnlyList<SeikoException> sourceFailures,
         SeikoException? discoveryFailure,
         IReadOnlySet<string>? updateNames = null
     )
@@ -2444,7 +2442,6 @@ public sealed partial class SeikoClient
                 originFiles: operation.OriginFiles,
                 operation: operation,
                 sharedSources: configuredSources,
-                sourceFailures: sourceFailures,
                 existingV3: existingV3
             );
             missing.UnionWith(result.Missing);
@@ -2524,7 +2521,6 @@ public sealed partial class SeikoClient
             latestInstallable,
             operation,
             configuredSources,
-            scope.SourceFailures,
             discoveryFailure,
             updateNames
         );
@@ -2535,6 +2531,9 @@ public sealed partial class SeikoClient
 
         if (bare is { Count: > 0 } && config.Sources.Count > 0)
         {
+            var touchedBeforeNames = UnavailableSource
+                .TouchedFailures(configuredSources)
+                .ToHashSet<SeikoException>(ReferenceEqualityComparer.Instance);
             OfflineMetadata.VerifyNames(
                 precheck.Missing,
                 config,
@@ -2555,6 +2554,20 @@ public sealed partial class SeikoClient
                 operation,
                 configuredSources
             );
+            var newlyTouched = UnavailableSource
+                .TouchedFailures(configuredSources)
+                .Where(failure => !touchedBeforeNames.Contains(failure))
+                .ToList();
+            if (newlyTouched.Count > 0)
+            {
+                var failures = new List<SeikoException>(newlyTouched);
+                if (precheck.Failure is not null)
+                {
+                    failures.Add(precheck.Failure);
+                }
+
+                precheck = precheck with { Failure = CombinePrecheckFailures(failures) };
+            }
         }
 
         if (noSync && precheck.Failure is { IsUnsolvable: true })
@@ -6050,7 +6063,7 @@ public sealed partial class SeikoClient
         bool offline = false,
         string? rid = null,
         V3.ResolutionOperation? operation = null,
-        List<SeikoException>? sourceFailures = null,
+        bool tolerateSourceFailures = false,
         V3.SeikoLock? existingLock = null
     )
     {
@@ -6083,7 +6096,7 @@ public sealed partial class SeikoClient
 
             foreach (var source in config.Sources)
             {
-                if (sourceFailures is null)
+                if (!tolerateSourceFailures)
                 {
                     sources.Add(CreateSource(source, root, proxy, session, storePath, offline));
                     continue;
@@ -6096,15 +6109,11 @@ public sealed partial class SeikoClient
                 catch (Exception ex)
                     when (ex is SeikoException or System.Text.Json.JsonException)
                 {
-                    // The pre-check still reports a source that cannot open
-                    // beside the gaps the rest of the graph produces.
-                    sourceFailures.Add(
-                        ex as SeikoException
-                        ?? new SeikoException(
-                            $"source '{source.Id}': invalid index ({ex.Message})",
-                            "source",
-                            ex
-                        )
+                    // Keep the configured position: a solve or required
+                    // cross-source read that reaches this source still fails
+                    // with its own error, while an unused one stays silent.
+                    sources.Add(
+                        new UnavailableSource(source, UnavailableSource.Convert(source, ex))
                     );
                 }
             }
@@ -6137,7 +6146,6 @@ public sealed partial class SeikoClient
     )
     {
         var operation = new V3.ResolutionOperation();
-        var failures = tolerateSourceFailures ? new List<SeikoException>() : null;
         var sources = LoadSources(
             config,
             root,
@@ -6146,16 +6154,10 @@ public sealed partial class SeikoClient
             storePath,
             offline,
             operation: operation,
-            sourceFailures: failures,
+            tolerateSourceFailures: tolerateSourceFailures,
             existingLock: existingLock
         );
-        var scope = new SourceScope(sources, ownsSession ? session : null, operation);
-        if (failures is not null)
-        {
-            scope.SourceFailures.AddRange(failures);
-        }
-
-        return scope;
+        return new SourceScope(sources, ownsSession ? session : null, operation);
     }
 
     private static List<ISeiSource> ConfiguredSources(SourceScope scope) =>

@@ -53,7 +53,6 @@ internal static class OfflineMetadata
         OriginFileCache? originFiles = null,
         ResolutionOperation? operation = null,
         IReadOnlyList<ISeiSource>? sharedSources = null,
-        IReadOnlyList<SeikoException>? sourceFailures = null,
         LockV3.SeikoLock? existingV3 = null
     )
     {
@@ -69,7 +68,6 @@ internal static class OfflineMetadata
                     target,
                     operation,
                     sharedSources,
-                    sourceFailures,
                     existingV3
                 );
 
@@ -94,15 +92,18 @@ internal static class OfflineMetadata
             catch (SeikoException ex) when (ex.Code is "source" or "lock" or "checksum")
             {
                 // A source that failed to open reports the same thing the run
-                // would, and it outranks the replay's "not in source" wording
-                // that only exists because the source is missing.
-                var fatal = replay.SourceFailures.FirstOrDefault() ?? ex;
+                // would when the replay actually touched it, and it outranks
+                // the replay's "not in source" wording that only exists
+                // because the source is unavailable.
+                var fatal = CombineSourceFailures(replay.TouchedSourceFailures()) ?? ex;
                 return new VerifyResult(replay.Gaps(), fatal, false);
             }
 
-            // A source that failed to open would fail the real run before the
-            // replay ever starts.
-            return new VerifyResult(replay.Gaps(), replay.SourceFailures.FirstOrDefault(), false);
+            return new VerifyResult(
+                replay.Gaps(),
+                CombineSourceFailures(replay.TouchedSourceFailures()),
+                false
+            );
         }
 
         // The probe runs the real resolver with the planned declarations and
@@ -147,28 +148,66 @@ internal static class OfflineMetadata
             missing.Add($"sei/{name}.json from source '{source}'");
         }
 
-        // A source that cannot be built outranks anything the probe could
-        // still say: the real run fails on construction, before it resolves.
-        // A failure already read is still worth showing beside it. Gaps ride
-        // along, as everywhere else.
-        if (probe.SourceFailures.FirstOrDefault() is { } built)
+        // A source the walk or a required cross-source check touched outranks
+        // anything the probe could still say about that read: the real run
+        // cannot open it either. A failure already read is still worth
+        // showing beside it. Gaps ride along, as everywhere else.
+        if (CombineSourceFailures(probe.TouchedSourceFailures()) is { } built)
         {
-            failure =
-                failure is null || ReferenceEquals(failure, built)
-                    ? built
-                    : new SeikoException(
-                        $"{built.Message}; also: {failure.Message}",
-                        built.Code ?? "source",
-                        built
-                    )
-                    {
-                        Hint = built.Hint,
-                        HintKey = built.HintKey,
-                    };
+            failure = CombineBuiltFailure(built, failure);
         }
 
         return new VerifyResult(missing, failure, resolver.Incomplete);
     }
+
+    private static SeikoException? CombineSourceFailures(
+        IReadOnlyList<SeikoException> failures
+    )
+    {
+        if (failures.Count == 0)
+        {
+            return null;
+        }
+
+        var primary = failures[0];
+        foreach (var failure in failures.Skip(1))
+        {
+            if (string.Equals(primary.Message, failure.Message, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            primary = new SeikoException(
+                $"{primary.Message}; also: {failure.Message}",
+                primary.Code ?? "source",
+                primary
+            )
+            {
+                Hint = primary.Hint,
+                HintKey = primary.HintKey,
+                IsUnsolvable = primary.IsUnsolvable,
+            };
+        }
+
+        return primary;
+    }
+
+    private static SeikoException CombineBuiltFailure(
+        SeikoException built,
+        SeikoException? failure
+    ) =>
+        failure is null || ReferenceEquals(failure, built)
+            ? built
+            : new SeikoException(
+                $"{built.Message}; also: {failure.Message}",
+                built.Code ?? "source",
+                built
+            )
+            {
+                Hint = built.Hint,
+                HintKey = built.HintKey,
+                IsUnsolvable = built.IsUnsolvable,
+            };
 
     // A failure met after gaps were read carries them along: the gaps are
     // what to refill, the failure is why the walk could not go on. The code
@@ -262,10 +301,15 @@ internal static class OfflineMetadata
                     catch (Exception ex)
                         when (ex is SeikoException or System.Text.Json.JsonException)
                     {
-                        // A source that will not open fails the real run, but
-                        // the rest of the graph can still be walked; the
-                        // failure is kept and reported with the gaps.
-                        SourceFailures.Add(ConvertSourceFailure(source, ex));
+                        // Keep the source in order as unavailable: reading it
+                        // later records the failure, and a graph that never
+                        // reads it still succeeds.
+                        _underlying.Add(
+                            new UnavailableSource(
+                                source,
+                                UnavailableSource.Convert(source, ex)
+                            )
+                        );
                     }
                 }
             }
@@ -285,7 +329,6 @@ internal static class OfflineMetadata
             string rid,
             ResolutionOperation operation,
             IReadOnlyList<ISeiSource>? sharedSources,
-            IReadOnlyList<SeikoException>? sharedFailures,
             LockV3.SeikoLock? existingV3
         )
         {
@@ -334,18 +377,14 @@ internal static class OfflineMetadata
                         catch (Exception ex)
                             when (ex is SeikoException or System.Text.Json.JsonException)
                         {
-                            SourceFailures.Add(ConvertSourceFailure(source, ex));
-                        }
-                    }
-                }
-
-                if (sharedFailures is not null)
-                {
-                    foreach (var failure in sharedFailures)
-                    {
-                        if (!SourceFailures.Contains(failure))
-                        {
-                            SourceFailures.Add(failure);
+                            _underlying.Add(
+                                operation.Wrap(
+                                    new UnavailableSource(
+                                        source,
+                                        UnavailableSource.Convert(source, ex)
+                                    )
+                                )
+                            );
                         }
                     }
                 }
@@ -364,17 +403,6 @@ internal static class OfflineMetadata
                 ? ResolutionTarget.Other
                 : ResolutionTarget.Concrete(rid);
 
-        private static SeikoException ConvertSourceFailure(
-            SourceConfig source,
-            Exception ex
-        ) =>
-            ex as SeikoException
-            ?? new SeikoException(
-                $"source '{source.Id}': invalid index ({ex.Message})",
-                "source",
-                ex
-            );
-
         private void BuildViews()
         {
             for (var i = 0; i < _underlying.Count; i++)
@@ -385,8 +413,8 @@ internal static class OfflineMetadata
 
         public SortedSet<(string Source, string Name)> Missing { get; } = [];
 
-        // Sources the run would fail to construct.
-        public List<SeikoException> SourceFailures { get; } = [];
+        public IReadOnlyList<SeikoException> TouchedSourceFailures() =>
+            UnavailableSource.TouchedFailures(_underlying);
 
         public string Id => "offline-probe";
 

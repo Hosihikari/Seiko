@@ -16,7 +16,11 @@ internal static class SourceInterop
 
     public static bool IsOrigin(ISeiSource source) => Unwrap(source) is OriginSource;
 
-    public static bool IsHttp(ISeiSource source) => Unwrap(source) is HttpSource;
+    public static bool IsHttp(ISeiSource source)
+    {
+        var inner = Unwrap(source);
+        return inner is HttpSource || inner is UnavailableSource { IsHttp: true };
+    }
 
     public static bool IsLocal(ISeiSource source) => Unwrap(source) is LocalSource;
 }

@@ -165,7 +165,6 @@ public sealed partial class SeikoClient
                     latestInstallable: false,
                     offlineScope.Operation!,
                     configuredSources,
-                    offlineScope.SourceFailures,
                     discoveryFailure: discoveryFailure
                 );
                 if (discoveryMissing is not null)
