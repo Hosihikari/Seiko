@@ -10,6 +10,7 @@ internal sealed class LockSourceSet : IDisposable
 {
     private readonly List<ISeiSource> _baseSources;
     private readonly bool _ownsSources;
+    private readonly ResolutionOperation _operation;
     private bool _disposed;
 
     private LockSourceSet(
@@ -17,7 +18,8 @@ internal sealed class LockSourceSet : IDisposable
         IReadOnlyList<OriginSpec> origins,
         string root,
         string storeRoot,
-        bool ownsSources
+        bool ownsSources,
+        ResolutionOperation operation
     )
     {
         _baseSources = baseSources;
@@ -25,6 +27,7 @@ internal sealed class LockSourceSet : IDisposable
         Root = root;
         StoreRoot = storeRoot;
         _ownsSources = ownsSources;
+        _operation = operation;
     }
 
     public IReadOnlyList<OriginSpec> Origins { get; }
@@ -57,7 +60,8 @@ internal sealed class LockSourceSet : IDisposable
                 config.Origin.ToList(),
                 root,
                 storePath,
-                ownsSources: false
+                ownsSources: false,
+                preloaded.Operation ?? new ResolutionOperation()
             );
         }
 
@@ -97,12 +101,15 @@ internal sealed class LockSourceSet : IDisposable
             config.Origin.ToList(),
             root,
             storePath,
-            ownsSources: true
+            ownsSources: true,
+            new ResolutionOperation()
         );
     }
 
     public MultiPlatformResolver NewResolver(ResolutionBudget? budget = null) =>
-        new(_baseSources, Origins, Root, StoreRoot, budget);
+        budget is null
+            ? new(_baseSources, Origins, Root, StoreRoot, _operation)
+            : new(_baseSources, Origins, Root, StoreRoot, budget);
 
     public void Dispose()
     {

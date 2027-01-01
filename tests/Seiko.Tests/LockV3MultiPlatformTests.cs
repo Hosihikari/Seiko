@@ -1282,6 +1282,85 @@ public sealed class LockV3MultiPlatformTests
     }
 
     [Fact]
+    public void LockSourceSet_ProbeThenFullSolve_SharesImmutableMetadataView()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei("demo", Version("1.0.0", Art("win-x64", "one")));
+        fixture.WriteConfig("win-x64", new SpecFixture("demo"));
+        var config = ConfigLoader.Load(fixture.Root);
+        using var session = new DownloadSession(1, CancellationToken.None);
+        using var sources = LockSourceSet.Open(
+            config,
+            fixture.Root,
+            proxy: null,
+            session,
+            fixture.StoreDirectory,
+            offline: false,
+            forbidRemoteMetadata: false
+        );
+        var target = ResolutionTarget.Concrete("win-x64");
+        using (var probeResolver = sources.NewResolver())
+        {
+            var probe = probeResolver.ResolvePlatform(config.Sei, target);
+            Assert.True(probe.Supported);
+            Assert.Equal("1.0.0", probe.Resolved.Single(item => item.Name == "demo").Version);
+        }
+
+        fixture.AddSei("demo", Version("2.0.0", Art("win-x64", "two")));
+
+        using var fullResolver = sources.NewResolver();
+        var full = fullResolver.Resolve(config.Sei, explicitRids: ["win-x64"]);
+        Assert.Equal("1.0.0", full.Lock.Slice("win-x64").Find("demo")!.Version);
+    }
+
+    [Fact]
+    public void MultiPlatformResolver_ResolvePlatformThenResolve_CumulatesBudget()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei("demo", Version("1.0.0", Art("win-x64", "demo")));
+        fixture.WriteConfig("win-x64", new SpecFixture("demo"));
+        var config = ConfigLoader.Load(fixture.Root);
+        var target = ResolutionTarget.Concrete("win-x64");
+
+        long probeWork;
+        using (var session = new DownloadSession(1, CancellationToken.None))
+        using (
+            var measured = new MultiPlatformResolver(
+                config,
+                fixture.Root,
+                session,
+                storeRoot: fixture.StoreDirectory,
+                budget: new ResolutionBudget()
+            )
+        )
+        {
+            var probe = measured.ResolvePlatform(config.Sei, target);
+            Assert.True(probe.Supported);
+            probeWork = measured.Budget.SearchWork;
+            Assert.True(probeWork > 0);
+        }
+
+        using var probeSession = new DownloadSession(1, CancellationToken.None);
+        using var resolver = new MultiPlatformResolver(
+            config,
+            fixture.Root,
+            probeSession,
+            storeRoot: fixture.StoreDirectory,
+            budget: new ResolutionBudget(maxSearchWork: probeWork)
+        );
+        var repeated = resolver.ResolvePlatform(config.Sei, target);
+        Assert.True(repeated.Supported);
+        Assert.Equal(probeWork, resolver.Budget.SearchWork);
+
+        var error = Assert.Throws<SeikoException>(() =>
+            resolver.Resolve(config.Sei, explicitRids: ["win-x64"])
+        );
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains("resolution budget exceeded for search work", error.Message);
+        Assert.True(resolver.Budget.SearchWork > probeWork);
+    }
+
+    [Fact]
     public void Differential_SliceResolveAll_MatchesSingleRidResolve()
     {
         using var fixture = new Fixture();

@@ -22,7 +22,8 @@ public sealed partial class SeikoClient
         bool offline,
         DeploymentTransaction transaction,
         IReadOnlySet<string>? removedNames = null,
-        IReadOnlySet<string>? authorizedNames = null
+        IReadOnlySet<string>? authorizedNames = null,
+        SourceScope? preloaded = null
     )
     {
         var solved = SolveWithoutDeploy(
@@ -38,7 +39,8 @@ public sealed partial class SeikoClient
             offline,
             forbidRemoteMetadata: offline,
             removedNames,
-            authorizedNames
+            authorizedNames,
+            preloaded
         );
         var resolution = solved.Resolution;
         V3.LockFile.Write(Path.Combine(root, "seiko.lock"), resolution.Lock);

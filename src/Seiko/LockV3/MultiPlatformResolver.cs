@@ -42,7 +42,7 @@ public sealed class MultiPlatformResolver : IDisposable
     private readonly IReadOnlyList<OriginSpec> _origins;
     private readonly string _root;
     private readonly string? _storeRoot;
-    private readonly ResolutionBudget _budget;
+    private readonly ResolutionOperation _operation;
     private readonly bool _ownsSources;
     private bool _disposed;
 
@@ -61,7 +61,7 @@ public sealed class MultiPlatformResolver : IDisposable
         _root = Path.GetFullPath(root);
         _origins = config.Origin.ToList();
         _storeRoot = storeRoot;
-        _budget = budget ?? new ResolutionBudget();
+        _operation = new ResolutionOperation(budget);
         _ownsSources = true;
         var sources = new List<ISeiSource>(config.Sources.Count);
         try
@@ -100,11 +100,30 @@ public sealed class MultiPlatformResolver : IDisposable
         _origins = origins.ToList();
         _root = Path.GetFullPath(root);
         _storeRoot = storeRoot;
-        _budget = budget ?? new ResolutionBudget();
+        _operation = new ResolutionOperation(budget);
         _ownsSources = false;
     }
 
-    public ResolutionBudget Budget => _budget;
+    internal MultiPlatformResolver(
+        IReadOnlyList<ISeiSource> sources,
+        IReadOnlyList<OriginSpec> origins,
+        string root,
+        string? storeRoot,
+        ResolutionOperation operation
+    )
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        ArgumentNullException.ThrowIfNull(origins);
+        ArgumentNullException.ThrowIfNull(operation);
+        _baseSources = sources.ToList();
+        _origins = origins.ToList();
+        _root = Path.GetFullPath(root);
+        _storeRoot = storeRoot;
+        _operation = operation;
+        _ownsSources = false;
+    }
+
+    public ResolutionBudget Budget => _operation.Budget;
 
     public MultiPlatformResolution Resolve(
         IReadOnlyList<SeiSpec> specs,
@@ -119,35 +138,13 @@ public sealed class MultiPlatformResolver : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(specs);
-        _budget.Reset();
 
         var preferenceSource = regenerate ? null : existingLock;
-        var baseWrappers = _baseSources
-            .Select(source => new SharedMetadataSource(source, _budget))
-            .ToList();
-        var originFiles = new OriginFileCache(_budget);
+        var baseWrappers = _operation.WrapAll(_baseSources);
+        var originFiles = _operation.OriginFiles;
 
-        IReadOnlyList<ISeiSource> SourcesFor(ResolutionTarget target)
-        {
-            var sources = new List<ISeiSource>(baseWrappers.Count + 1);
-            if (_origins.Count > 0)
-            {
-                var origin = new OriginSource(
-                    _origins,
-                    _root,
-                    target,
-                    _storeRoot,
-                    originFiles,
-                    existingLock
-                );
-                // The shared origin file cache accounts for every manifest
-                // read; the per-target index cache must not count it twice.
-                sources.Add(new SharedMetadataSource(origin, _budget, countMetadata: false));
-            }
-
-            sources.AddRange(baseWrappers);
-            return sources;
-        }
+        IReadOnlyList<ISeiSource> SourcesFor(ResolutionTarget target) =>
+            BuildSources(target, existingLock, baseWrappers);
 
         var warnings = new Dictionary<ResolutionTarget, List<string>>();
         TargetSolve Solve(ResolutionTarget target)
@@ -160,7 +157,7 @@ public sealed class MultiPlatformResolver : IDisposable
                 updateNames,
                 latestInstallable,
                 allowCritical,
-                globalBudget: _budget
+                globalBudget: _operation.Budget
             );
             try
             {
@@ -230,7 +227,7 @@ public sealed class MultiPlatformResolver : IDisposable
                 new LockTarget { Rids = rids },
                 coverage: null,
                 composed,
-                _budget
+                _operation.Budget
             );
         }
         else
@@ -243,7 +240,7 @@ public sealed class MultiPlatformResolver : IDisposable
                 _origins,
                 _root,
                 _storeRoot,
-                _budget,
+                _operation.Budget,
                 originFiles,
                 allowPrerelease,
                 updateNames,
@@ -367,7 +364,7 @@ public sealed class MultiPlatformResolver : IDisposable
                 target: null,
                 coverage,
                 composed,
-                _budget
+                _operation.Budget
             );
         }
 
@@ -413,24 +410,8 @@ public sealed class MultiPlatformResolver : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(specs);
-        _budget.Reset();
-        var baseWrappers = _baseSources
-            .Select(source => new SharedMetadataSource(source, _budget))
-            .ToList();
-        var originFiles = new OriginFileCache(_budget);
-        var sources = new List<ISeiSource>(baseWrappers.Count + 1);
-        if (_origins.Count > 0)
-        {
-            sources.Add(
-                new SharedMetadataSource(
-                    new OriginSource(_origins, _root, target, _storeRoot, originFiles),
-                    _budget,
-                    countMetadata: false
-                )
-            );
-        }
-
-        sources.AddRange(baseWrappers);
+        var baseWrappers = _operation.WrapAll(_baseSources);
+        var sources = BuildSources(target, existingLock, baseWrappers);
         var resolver = new Resolver(
             sources,
             PreferenceLock(existingLock, target),
@@ -439,7 +420,7 @@ public sealed class MultiPlatformResolver : IDisposable
             updateNames,
             latestInstallable,
             allowCritical,
-            globalBudget: _budget
+            globalBudget: _operation.Budget
         );
         try
         {
@@ -461,6 +442,22 @@ public sealed class MultiPlatformResolver : IDisposable
                 Problem = ex.Message,
             };
         }
+    }
+
+    private IReadOnlyList<ISeiSource> BuildSources(
+        ResolutionTarget target,
+        SeikoLock? existingLock,
+        IReadOnlyList<ISeiSource> baseWrappers
+    )
+    {
+        var sources = new List<ISeiSource>(baseWrappers.Count + 1);
+        if (_origins.Count > 0)
+        {
+            sources.Add(_operation.Origin(_origins, _root, target, _storeRoot, existingLock));
+        }
+
+        sources.AddRange(baseWrappers);
+        return sources;
     }
 
     // The old lock's slice is this platform's preference only. A platform the
