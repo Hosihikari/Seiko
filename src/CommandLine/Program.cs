@@ -1306,7 +1306,6 @@ static int LockCommand(
                 new LockData(
                     result.Written,
                     result.Changed,
-                    result.Changes.ToList(),
                     result.LockChanges.ToList(),
                     [],
                     result.Platform,

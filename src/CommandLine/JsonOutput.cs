@@ -57,7 +57,6 @@ public sealed record SyncEnvelope(int SchemaVersion, string Command, SyncData Da
 public sealed record LockData(
     bool Written,
     bool Changed,
-    List<string> Changes,
     List<PreviewChange> LockChanges,
     List<PreviewChange> DeploymentChanges,
     PlatformContext Platform,
