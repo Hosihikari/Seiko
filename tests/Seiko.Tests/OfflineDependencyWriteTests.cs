@@ -596,6 +596,158 @@ public sealed class OfflineDependencyWriteTests
     }
 
     [Fact]
+    public void OfflineUpdateLatestPreview_PreservesCacheGapFoundDuringPreselection()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["a.txt"] = "a-one" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["a.txt"] = "a-two" },
+                    },
+                ],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["b.txt"] = "b-one" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        File.Delete(
+            MetadataCache.PathFor(
+                fixture.StoreDirectory,
+                server.BaseUrl.TrimEnd('/') + "/sei/b.json"
+            )
+        );
+        var requestsBefore = server.Requests.Count;
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(
+                fixture.Root,
+                latest: true,
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true
+            )
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains("no artifact of a 2.0.0 matches rid 'win-x64'", error.Message);
+        Assert.Contains("sei/b.json from source 'http'", error.Message);
+        Assert.Equal(requestsBefore, server.Requests.Count);
+    }
+
+    [Fact]
+    public void OfflineUpdateLatestPreview_PreservesSourceFailureFoundDuringPreselection()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["a.txt"] = "a-one" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["a.txt"] = "a-two" },
+                    },
+                ],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["b.txt"] = "b-one" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig(
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        File.WriteAllText(
+            Path.Combine(fixture.SourceDirectory, "sei", "b.json"),
+            "{ not json"
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(
+                fixture.Root,
+                latest: true,
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true
+            )
+        );
+
+        Assert.Equal("source", error.Code);
+        Assert.Contains("invalid sei index for b", error.Message);
+        Assert.Contains("no artifact of a 2.0.0 matches rid 'win-x64'", error.Message);
+    }
+
+    [Fact]
     public void OfflineUpdateWithinRange_LocalSource_UpdatesLockAndDeployment()
     {
         using var fixture = new Fixture();

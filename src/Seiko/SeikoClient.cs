@@ -2493,6 +2493,7 @@ public sealed partial class SeikoClient
         SourceScope scope,
         IReadOnlyList<AddSpecification>? bare = null,
         IReadOnlySet<string>? updateNames = null,
+        LatestProbeReport? latestProbe = null,
         bool deferUnsolvableToSolve = false
     )
     {
@@ -2547,6 +2548,24 @@ public sealed partial class SeikoClient
         if (discoveryMissing is not null)
         {
             precheck.Missing.UnionWith(discoveryMissing);
+        }
+
+        if (latestProbe is not null)
+        {
+            // Keep what the latest preselection already observed: later probes
+            // may stop at another target before reading these sources again.
+            precheck.Missing.UnionWith(latestProbe.Missing);
+            if (latestProbe.Failures.Count > 0)
+            {
+                var failures = new List<SeikoException>();
+                if (precheck.Failure is not null)
+                {
+                    failures.Add(precheck.Failure);
+                }
+
+                failures.AddRange(latestProbe.Failures);
+                precheck = precheck with { Failure = CombinePrecheckFailures(failures) };
+            }
         }
 
         if (bare is { Count: > 0 } && config.Sources.Count > 0)
@@ -3177,6 +3196,7 @@ public sealed partial class SeikoClient
                 );
             }
 
+            LatestProbeReport? latestProbe = null;
             if (offline && writeConfig)
             {
                 // Precheck the declaration `--latest` is about to write, not
@@ -3185,6 +3205,7 @@ public sealed partial class SeikoClient
                 // reads keep an offline cache gap summarized by the precheck;
                 // a target that cannot be selected keeps its range here and is
                 // still reported by the normal selection below.
+                latestProbe = new LatestProbeReport();
                 var probeRids = V3.LockFile.Read(Path.Combine(root, "seiko.lock"))
                     ?.Target?.Rids;
                 foreach (var target in targets)
@@ -3201,17 +3222,19 @@ public sealed partial class SeikoClient
                             allowCritical,
                             preloaded!,
                             existingV3,
-                            offlineProbe: true
+                            offlineProbe: true,
+                            latestProbe
                         );
                         if (version is not null)
                         {
                             target.Version = $"[{version}]";
                         }
                     }
-                    catch (SeikoException)
+                    catch (SeikoException failure)
                     {
-                        // The precheck reports the source failure or metadata
-                        // gap with the rest of the proposed declaration.
+                        // Retain the failure for the unified precheck report;
+                        // a later target may stop before reading this source.
+                        latestProbe.Failures.Add(failure);
                     }
                 }
             }
@@ -3230,6 +3253,7 @@ public sealed partial class SeikoClient
                     noSync,
                     preloaded!,
                     updateNames: updateNames,
+                    latestProbe: latestProbe,
                     deferUnsolvableToSolve: writeConfig
                 );
             }
@@ -3374,6 +3398,12 @@ public sealed partial class SeikoClient
         }
     }
 
+    private sealed class LatestProbeReport
+    {
+        public SortedSet<string> Missing { get; } = new(StringComparer.Ordinal);
+        public List<SeikoException> Failures { get; } = [];
+    }
+
     private static string? FindLatestTargetVersion(
         SeikoConfig config,
         SeiSpec target,
@@ -3384,7 +3414,8 @@ public sealed partial class SeikoClient
         bool allowCritical,
         SourceScope scope,
         V3.SeikoLock? existingLock,
-        bool offlineProbe
+        bool offlineProbe,
+        LatestProbeReport? report = null
     )
     {
         var originDeclared = config.Origin.Any(origin =>
@@ -3401,7 +3432,8 @@ public sealed partial class SeikoClient
                 allowCritical,
                 scope.Operation!,
                 existingLock,
-                offlineProbe
+                offlineProbe,
+                report
             )
             : FindLatestVersion(
                 scope.Sources,
@@ -3409,7 +3441,8 @@ public sealed partial class SeikoClient
                 allowPrerelease,
                 allowCritical,
                 scope.Operation!,
-                offlineProbe
+                offlineProbe,
+                report
             );
     }
 
@@ -3419,15 +3452,28 @@ public sealed partial class SeikoClient
         bool allowPrerelease,
         bool allowCritical,
         V3.ResolutionOperation operation,
-        bool offlineProbe = false
+        bool offlineProbe = false,
+        LatestProbeReport? report = null
     )
     {
         foreach (var source in operation.WrapAll(sources))
         {
-            var index =
-                offlineProbe && source is V3.SharedMetadataSource shared
-                    ? shared.GetSeiForProbe(name).Index
-                    : source.GetSei(name);
+            SeiIndex? index;
+            if (offlineProbe && source is V3.SharedMetadataSource shared)
+            {
+                var read = shared.GetSeiForProbe(name);
+                if (read.Index is null && read.CacheUnknown)
+                {
+                    report?.Missing.Add($"sei/{name}.json from source '{source.Id}'");
+                }
+
+                index = read.Index;
+            }
+            else
+            {
+                index = source.GetSei(name);
+            }
+
             if (index is null)
             {
                 continue;
@@ -3457,7 +3503,8 @@ public sealed partial class SeikoClient
         bool allowCritical,
         V3.ResolutionOperation operation,
         V3.SeikoLock? existingLock = null,
-        bool offlineProbe = false
+        bool offlineProbe = false,
+        LatestProbeReport? report = null
     )
     {
         var spec = config.Origin.FirstOrDefault(origin =>
@@ -3498,10 +3545,22 @@ public sealed partial class SeikoClient
                 storePath,
                 existingLock
             );
-            var index =
-                offlineProbe && source is V3.SharedMetadataSource shared
-                    ? shared.GetSeiForProbe(name).Index
-                    : source.GetSei(name);
+            SeiIndex? index;
+            if (offlineProbe && source is V3.SharedMetadataSource shared)
+            {
+                var read = shared.GetSeiForProbe(name);
+                if (read.Index is null && read.CacheUnknown)
+                {
+                    report?.Missing.Add($"sei/{name}.json from source '{source.Id}'");
+                }
+
+                index = read.Index;
+            }
+            else
+            {
+                index = source.GetSei(name);
+            }
+
             if (index is null)
             {
                 continue;
