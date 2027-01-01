@@ -7,9 +7,17 @@ namespace Seiko.LockV3;
 // the project lock.
 public sealed class LockSlice
 {
+    private readonly IReadOnlyList<LockSlicePackage> _packages =
+        LockCollections.Empty<LockSlicePackage>();
+
     public required ResolutionTarget Target { get; init; }
     public bool Supported { get; init; }
-    public IReadOnlyList<LockSlicePackage> Packages { get; init; } = [];
+
+    public IReadOnlyList<LockSlicePackage> Packages
+    {
+        get => _packages;
+        init => _packages = LockCollections.Freeze(value);
+    }
 
     public IReadOnlyList<LockSlicePackage> Sei => Packages;
     public bool HasSolution => Supported;

@@ -415,7 +415,11 @@ public sealed class VersionIdentityTests
             File.ReadAllBytes(path),
             SeikoJsonContext.Default.SeiIndex
         )!;
-        index.Versions.Single().Dependencies.Single().Version = "[1.0.0, 2.0.0)";
+        index.Versions.Single().Dependencies[0] = new SeiDependency
+        {
+            Name = "dep",
+            Version = "[1.0.0, 2.0.0)",
+        };
         File.WriteAllBytes(
             path,
             JsonSerializer.SerializeToUtf8Bytes(index, SeikoJsonContext.Default.SeiIndex)
@@ -464,7 +468,11 @@ public sealed class VersionIdentityTests
             File.ReadAllBytes(path),
             SeikoJsonContext.Default.SeiIndex
         )!;
-        index.Versions.Single().Dependencies.Single().Version = "[1.0.0-BETA]";
+        index.Versions.Single().Dependencies[0] = new SeiDependency
+        {
+            Name = "dep",
+            Version = "[1.0.0-BETA]",
+        };
         File.WriteAllBytes(
             path,
             JsonSerializer.SerializeToUtf8Bytes(index, SeikoJsonContext.Default.SeiIndex)
@@ -509,7 +517,11 @@ public sealed class VersionIdentityTests
             File.ReadAllBytes(path),
             SeikoJsonContext.Default.SeiIndex
         )!;
-        index.Versions.Single().Dependencies.Single().Version = "[1.0.0-BETA]";
+        index.Versions.Single().Dependencies[0] = new SeiDependency
+        {
+            Name = "dep",
+            Version = "[1.0.0-BETA]",
+        };
         File.WriteAllBytes(
             path,
             JsonSerializer.SerializeToUtf8Bytes(index, SeikoJsonContext.Default.SeiIndex)
