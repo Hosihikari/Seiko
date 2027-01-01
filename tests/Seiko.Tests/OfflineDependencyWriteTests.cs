@@ -921,6 +921,128 @@ public sealed class OfflineDependencyWriteTests
     }
 
     [Fact]
+    public void OfflineUpdateLatestNoSyncPreview_OtherProtectedConflictWithCacheGap_ReportsBoth()
+    {
+        using var fixture = new Fixture();
+        using var server = new TestHttpServer(fixture.SourceDirectory);
+        fixture.AddSei(
+            "a",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["a.txt"] = "a-one-win" },
+                    },
+                    new ArtifactFixture
+                    {
+                        Files = { ["a.txt"] = "a-one-any" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["a.txt"] = "a-two-win" },
+                    },
+                ],
+            }
+        );
+        fixture.AddSei(
+            "b",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files = { ["b.txt"] = "b-one" },
+                    },
+                ],
+            }
+        );
+        fixture.AddSei(
+            "c",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Files = { ["c.txt"] = "c-one" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["c.txt"] = "c-two-linux" },
+                    },
+                    new ArtifactFixture
+                    {
+                        Files = { ["c.txt"] = "c-two-any" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteHttpConfig(
+            server.BaseUrl,
+            "win-x64",
+            new SpecFixture("a", "[1.0.0]"),
+            new SpecFixture("b", "[1.0.0]"),
+            new SpecFixture("c", "[1.0.0]")
+        );
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        var lockBefore = ReadLock(fixture);
+        Assert.Null(lockBefore.Target);
+        Assert.Equal(["win-x64"], lockBefore.Coverage!.Supported);
+        Assert.True(lockBefore.Coverage.Other);
+        File.Delete(
+            MetadataCache.PathFor(
+                fixture.StoreDirectory,
+                server.BaseUrl.TrimEnd('/') + "/sei/b.json"
+            )
+        );
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(
+                fixture.Root,
+                latest: true,
+                storeRoot: fixture.StoreDirectory,
+                dryRun: true,
+                offline: true,
+                noSync: true
+            )
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains(
+            "current platform 'linux-x64' has no solution: "
+                + "no artifact of a 2.0.0 matches rid 'linux-x64'",
+            error.Message
+        );
+        Assert.Contains("Other has no solution", error.Message);
+        Assert.DoesNotContain("'*'", error.Message);
+        Assert.Contains("sei/b.json from source 'http'", error.Message);
+    }
+
+    [Fact]
     public void OfflineUpdateLatestNoSyncPreview_AutoCoverageUnprotectedConflictWithCacheGap_ReportsGapOnly()
     {
         using var fixture = new Fixture();

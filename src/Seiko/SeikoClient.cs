@@ -2726,7 +2726,9 @@ public sealed partial class SeikoClient
             && target.Rids.Any(candidate => V3.LockText.RidEquivalent(candidate, rid));
         var prefix = explicitTarget
             ? $"explicit target platform '{rid}' has no solution"
-            : $"current platform '{rid}' has no solution";
+            : RidIdentity.IsWildcard(rid)
+                ? "Other has no solution"
+                : $"current platform '{rid}' has no solution";
         return new SeikoException($"{prefix}: {failure.Message}", "resolve", failure)
         {
             Hint = failure.Hint,
@@ -2746,11 +2748,12 @@ public sealed partial class SeikoClient
             return false;
         }
 
-        if (existingV3.Target is { Rids.Count: > 0 } explicitTarget)
+        if (existingV3.Target is { } explicitTarget)
         {
-            return explicitTarget.Rids.Any(candidate =>
-                V3.LockText.RidEquivalent(candidate, rid)
-            );
+            return !RidIdentity.IsWildcard(rid)
+                && explicitTarget.Rids.Any(candidate =>
+                    V3.LockText.RidEquivalent(candidate, rid)
+                );
         }
 
         if (existingV3.Coverage is not { } coverage)
@@ -2763,9 +2766,25 @@ public sealed partial class SeikoClient
             return coverage.Other;
         }
 
-        return coverage.Supported.Any(candidate =>
-            string.Equals(candidate, rid, StringComparison.OrdinalIgnoreCase)
-        );
+        if (
+            coverage.Supported.Any(candidate =>
+                V3.LockText.RidEquivalent(candidate, rid)
+            )
+        )
+        {
+            return true;
+        }
+
+        if (
+            coverage.Unsupported.Any(candidate =>
+                V3.LockText.RidEquivalent(candidate, rid)
+            )
+        )
+        {
+            return false;
+        }
+
+        return coverage.Other;
     }
 
     // The old slice is a per-platform preference, exactly as the full solve's
