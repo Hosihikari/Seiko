@@ -205,17 +205,24 @@ public sealed class MultiPlatformResolver : IDisposable
 
             platforms = [];
             var composed = new List<ComposedPlatform>();
+            var unsolvable = new List<(string Rid, TargetSolve Solved)>();
             foreach (var rid in rids)
             {
                 var target = ResolutionTarget.Concrete(rid);
                 var solved = Solve(target);
                 if (!solved.Platform.Supported)
                 {
-                    throw ExplicitTargetUnsolvable(rid, solved);
+                    unsolvable.Add((rid, solved));
+                    continue;
                 }
 
                 platforms.Add(solved.Platform);
                 composed.Add(new ComposedPlatform(target, solved.Platform.Resolved));
+            }
+
+            if (unsolvable.Count > 0)
+            {
+                throw ExplicitTargetsUnsolvable(unsolvable);
             }
 
             resultLock = LockComposer.Compose(
@@ -442,6 +449,34 @@ public sealed class MultiPlatformResolver : IDisposable
                 Problem = ex.Message,
             };
         }
+    }
+
+    private static SeikoException ExplicitTargetsUnsolvable(
+        IReadOnlyList<(string Rid, TargetSolve Solved)> unsolvable
+    )
+    {
+        if (unsolvable.Count == 1)
+        {
+            return ExplicitTargetUnsolvable(unsolvable[0].Rid, unsolvable[0].Solved);
+        }
+
+        // Keep each target's single-target diagnosis intact and report every
+        // blocking explicit target together. A real source, checksum or budget
+        // failure would have escaped Solve before reaching this summary.
+        var failures = unsolvable
+            .Select(item => ExplicitTargetUnsolvable(item.Rid, item.Solved))
+            .ToList();
+        var primary = failures[0];
+        return new SeikoException(
+            string.Join("; ", failures.Select(failure => failure.Message)),
+            "resolve",
+            primary
+        )
+        {
+            Hint = primary.Hint,
+            HintKey = primary.HintKey,
+            IsUnsolvable = true,
+        };
     }
 
     private static SeikoException ExplicitTargetUnsolvable(string rid, TargetSolve solved)

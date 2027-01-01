@@ -208,4 +208,97 @@ public sealed class UpdateLatestDiagnosticsTests
         );
         Assert.Contains("Other: no artifact of alpha 2.0.0 matches rid 'Other'", error.Message);
     }
+
+    [Fact]
+    public void UpdateLatest_ExplicitMultiTargetConflict_ReportsEveryBlockingRidAndReason()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["demo.txt"] = "one-linux" },
+                    },
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["demo.txt"] = "one-win" },
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-x64",
+                        Files = { ["demo.txt"] = "two-linux" },
+                        Dependencies = [new DepFixture("helper-linux", "[2.0.0]")],
+                    },
+                    new ArtifactFixture
+                    {
+                        Rid = "win-x64",
+                        Files = { ["demo.txt"] = "two-win" },
+                        Dependencies = [new DepFixture("helper-win", "[2.0.0]")],
+                    },
+                ],
+            }
+        );
+        foreach (var name in new[] { "helper-linux", "helper-win" })
+        {
+            fixture.AddSei(
+                name,
+                new VersionFixture
+                {
+                    Version = "1.0.0",
+                    Artifacts =
+                    [
+                        new ArtifactFixture
+                        {
+                            Files = { [name + ".txt"] = name },
+                        },
+                    ],
+                }
+            );
+        }
+        fixture.WriteConfig("win-x64", new SpecFixture("demo", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Lock(fixture.Root, fixture.StoreDirectory, rids: ["linux-x64", "win-x64"]);
+        var configPath = Path.Combine(fixture.Root, "seiko.conf");
+        var lockPath = Path.Combine(fixture.Root, "seiko.lock");
+        var configBefore = File.ReadAllBytes(configPath);
+        var lockBefore = File.ReadAllBytes(lockPath);
+
+        var error = Assert.Throws<SeikoException>(() =>
+            client.Update(
+                fixture.Root,
+                "demo",
+                latest: true,
+                storeRoot: fixture.StoreDirectory
+            )
+        );
+
+        Assert.Equal("resolve", error.Code);
+        Assert.Contains(
+            "explicit target platform 'linux-x64' has no solution: "
+                + "version conflict for helper-linux",
+            error.Message
+        );
+        Assert.Contains(
+            "explicit target platform 'win-x64' has no solution: "
+                + "version conflict for helper-win",
+            error.Message
+        );
+        Assert.Equal("hint.resolve", error.HintKey);
+        Assert.Equal(configBefore, File.ReadAllBytes(configPath));
+        Assert.Equal(lockBefore, File.ReadAllBytes(lockPath));
+    }
 }
