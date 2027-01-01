@@ -208,10 +208,11 @@ public sealed class SeikoMcpServer
             ),
             new(
                 "lock",
-                "Return the full schemaVersion 3 lock document.",
-                () => RootSchema(required: false),
+                "With only root, return the full schemaVersion 3 lock document as stored. Otherwise manage the lock: write=true resolves and writes (rids/universal/regenerate set, clear, or ignore the old scope); check=true verifies the full solve without writing; dryRun=true previews lockChanges.",
+                LockSchema,
                 (arguments, _) => Lock(arguments),
-                AlwaysRegistered: true
+                AlwaysRegistered: true,
+                MutatesWhen: LockMutates
             ),
             new(
                 "source_list",
@@ -315,7 +316,7 @@ public sealed class SeikoMcpServer
             ),
             new(
                 "add",
-                "Add a direct sei declaration and sync.",
+                "Add a direct sei declaration and sync; noSync=true updates declarations and the lock without deploying.",
                 AddSchema,
                 Add,
                 AlwaysRegistered: false,
@@ -323,7 +324,7 @@ public sealed class SeikoMcpServer
             ),
             new(
                 "remove",
-                "Remove a direct sei declaration and sync.",
+                "Remove a direct sei declaration and sync; noSync=true updates declarations and the lock without deploying.",
                 RemoveSchema,
                 Remove,
                 AlwaysRegistered: false,
@@ -331,7 +332,7 @@ public sealed class SeikoMcpServer
             ),
             new(
                 "update",
-                "Update direct declarations and sync.",
+                "Update direct declarations and sync; noSync=true updates declarations and the lock without deploying.",
                 UpdateSchema,
                 Update,
                 AlwaysRegistered: false,
@@ -783,12 +784,85 @@ public sealed class SeikoMcpServer
 
     private string Lock(JsonObject arguments)
     {
-        var root = Root(arguments, required: false);
-        var lockFile = SeikoClient.ReadLockV3(root);
-        return lockFile is null
-            ? "null"
-            : Seiko.LockV3.LockFile.Serialize(lockFile);
+        if (!LockActionRequested(arguments))
+        {
+            var root = Root(arguments, required: false);
+            var lockFile = SeikoClient.ReadLockV3(root);
+            return lockFile is null
+                ? "null"
+                : Seiko.LockV3.LockFile.Serialize(lockFile);
+        }
+
+        var result = _client.Lock(
+            Root(arguments, required: true),
+            StorePath(arguments),
+            StringArray(arguments, "rids"),
+            Bool(arguments, "universal"),
+            Bool(arguments, "regenerate"),
+            Bool(arguments, "check"),
+            Bool(arguments, "dryRun"),
+            Bool(arguments, "pre"),
+            Int(arguments, "jobs") ?? DownloadSession.DefaultJobs,
+            OptionalString(arguments, "proxy"),
+            allowCritical: Bool(arguments, "allowCritical"),
+            offline: Bool(arguments, "offline")
+        );
+        return LockResultJson(result);
     }
+
+    private static bool LockActionRequested(JsonObject arguments) =>
+        Bool(arguments, "write")
+        || Bool(arguments, "check")
+        || Bool(arguments, "dryRun")
+        || Bool(arguments, "universal")
+        || Bool(arguments, "regenerate")
+        || Bool(arguments, "pre")
+        || Bool(arguments, "allowCritical")
+        || StringArray(arguments, "rids") is { Count: > 0 };
+
+    private static bool LockMutates(JsonObject arguments) =>
+        !Bool(arguments, "check") && LockActionRequested(arguments);
+
+    private static string LockResultJson(LockResult result) =>
+        new JsonObject
+        {
+            ["written"] = result.Written,
+            ["changed"] = result.Changed,
+            ["changes"] = Strings(result.Changes),
+            ["lockChanges"] = JsonNode.Parse(
+                Serialize(
+                    result.LockChanges.ToList(),
+                    QueryJsonContext.Default.ListPreviewChange
+                )
+            ),
+            ["deploymentChanges"] = new JsonArray(),
+            ["platform"] = PlatformNode(result.Platform),
+            ["warnings"] = Strings(result.Warnings),
+            ["offlineCacheBased"] = result.OfflineCacheBased,
+        }.ToJsonString();
+
+    private static JsonObject LockSchema() =>
+        MutationSchema(
+            new JsonObject
+            {
+                ["root"] = new JsonObject { ["type"] = "string" },
+                ["rids"] = new JsonObject
+                {
+                    ["type"] = "array",
+                    ["items"] = new JsonObject { ["type"] = "string" },
+                },
+                ["universal"] = new JsonObject { ["type"] = "boolean" },
+                ["regenerate"] = new JsonObject { ["type"] = "boolean" },
+                ["check"] = new JsonObject { ["type"] = "boolean" },
+                ["write"] = new JsonObject { ["type"] = "boolean" },
+                ["pre"] = new JsonObject { ["type"] = "boolean" },
+                ["allowCritical"] = new JsonObject { ["type"] = "boolean" },
+                ["jobs"] = new JsonObject { ["type"] = "integer" },
+                ["proxy"] = new JsonObject { ["type"] = "string" },
+                ["store"] = new JsonObject { ["type"] = "string" },
+            },
+            new JsonArray()
+        );
 
     private string SourceList(JsonObject arguments) =>
         SourcesJson(_client.ListSources(Root(arguments, required: false)));
@@ -1077,7 +1151,8 @@ public sealed class SeikoMcpServer
             adopt: Bool(arguments, "adopt"),
             force: Bool(arguments, "force"),
             offline: Bool(arguments, "offline"),
-            resetPreserved: Bool(arguments, "resetPreserved")
+            resetPreserved: Bool(arguments, "resetPreserved"),
+            noSync: Bool(arguments, "noSync")
         );
         return MutationResult(result, dryRun, diagnostics);
     }
@@ -1101,7 +1176,8 @@ public sealed class SeikoMcpServer
             adopt: Bool(arguments, "adopt"),
             force: Bool(arguments, "force"),
             offline: Bool(arguments, "offline"),
-            resetPreserved: Bool(arguments, "resetPreserved")
+            resetPreserved: Bool(arguments, "resetPreserved"),
+            noSync: Bool(arguments, "noSync")
         );
         return MutationResult(result, dryRun, diagnostics);
     }
@@ -1125,7 +1201,8 @@ public sealed class SeikoMcpServer
             adopt: Bool(arguments, "adopt"),
             force: Bool(arguments, "force"),
             offline: Bool(arguments, "offline"),
-            resetPreserved: Bool(arguments, "resetPreserved")
+            resetPreserved: Bool(arguments, "resetPreserved"),
+            noSync: Bool(arguments, "noSync")
         );
         return MutationResult(result, dryRun, diagnostics);
     }
@@ -1971,6 +2048,7 @@ public sealed class SeikoMcpServer
                 ["adopt"] = new JsonObject { ["type"] = "boolean" },
                 ["force"] = new JsonObject { ["type"] = "boolean" },
                 ["resetPreserved"] = new JsonObject { ["type"] = "boolean" },
+                ["noSync"] = new JsonObject { ["type"] = "boolean" },
                 ["diagnostics"] = new JsonObject { ["type"] = "boolean" },
             },
             new JsonArray(JsonValue.Create("root"))
@@ -1992,6 +2070,7 @@ public sealed class SeikoMcpServer
                 ["adopt"] = new JsonObject { ["type"] = "boolean" },
                 ["force"] = new JsonObject { ["type"] = "boolean" },
                 ["resetPreserved"] = new JsonObject { ["type"] = "boolean" },
+                ["noSync"] = new JsonObject { ["type"] = "boolean" },
                 ["diagnostics"] = new JsonObject { ["type"] = "boolean" },
                 ["jobs"] = new JsonObject { ["type"] = "integer" },
                 ["proxy"] = new JsonObject { ["type"] = "string" },
@@ -2019,6 +2098,7 @@ public sealed class SeikoMcpServer
         properties["adopt"] = new JsonObject { ["type"] = "boolean" };
         properties["force"] = new JsonObject { ["type"] = "boolean" };
         properties["resetPreserved"] = new JsonObject { ["type"] = "boolean" };
+        properties["noSync"] = new JsonObject { ["type"] = "boolean" };
         properties["diagnostics"] = new JsonObject { ["type"] = "boolean" };
         if (!requireSpec)
         {

@@ -277,7 +277,7 @@ public sealed class McpDryRunWriteTests
         var server = new SeikoMcpServer(Path.GetTempPath(), allowMutations: true);
         var response = server.Handle("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")!;
         var tools = JsonNode.Parse(response)!["result"]!["tools"]!.AsArray();
-        foreach (var name in new[] { "doctor", "index_catalog" })
+        foreach (var name in new[] { "doctor", "index_catalog", "lock" })
         {
             var tool = Assert.Single(tools, item => item!["name"]!.GetValue<string>() == name)!;
             var properties = tool["inputSchema"]!["properties"]!.AsObject();
@@ -645,6 +645,7 @@ public sealed class McpDryRunWriteTests
                 "doctor",
                 "index_catalog",
                 "init",
+                "lock",
                 "remove",
                 "rollback",
                 "source_add",
