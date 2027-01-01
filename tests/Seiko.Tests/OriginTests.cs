@@ -7813,6 +7813,71 @@ public sealed class OriginTests
         Assert.Equal("checksum", inner.Code);
     }
 
+    [Fact]
+    public void OfflineAddNoSync_AutoCoverage_SkipsHistoricalVersionIndexFailure()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "osx-arm64",
+                        Files = { ["demo.txt"] = "old" },
+                        Dependencies = [new DepFixture("unreachable", "[1.0.0]")],
+                    },
+                ],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["demo.txt"] = "current" } }],
+            }
+        );
+        fixture.AddSei(
+            "unreachable",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture
+                    {
+                        Rid = "linux-arm64",
+                        Files = { ["demo.txt"] = "old" },
+                    },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo", "[2.0.0]"));
+        File.WriteAllText(
+            Path.Combine(fixture.SourceDirectory, "sei", "unreachable.json"),
+            "{ not json"
+        );
+        var fresh = fixture.WriteOrigin(
+            "fresh",
+            "1.0.0",
+            "fresh.txt",
+            "fresh",
+            fileName: "fresh.sei"
+        );
+
+        var preview = new SeikoClient().Add(
+            fixture.Root,
+            fixture.Rel(fresh),
+            storeRoot: fixture.StoreDirectory,
+            dryRun: true,
+            offline: true,
+            noSync: true
+        );
+
+        Assert.NotNull(preview.Preview);
+    }
+
     // Two http sources in order; each fixture serves its own directory.
     private static void WriteTwoSourceConfig(
         Fixture fixture,

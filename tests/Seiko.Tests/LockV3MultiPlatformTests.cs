@@ -839,6 +839,119 @@ public sealed class LockV3MultiPlatformTests
     }
 
     [Fact]
+    public void Discovery_SkipsDependenciesOfVersionsExcludedByConstraint()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            Version(
+                "1.0.0",
+                Art(
+                    "osx-arm64",
+                    "old",
+                    dependencies: [new DepFixture("unreachable", "[1.0.0]")]
+                )
+            ),
+            Version("2.0.0", Art(content: "current"))
+        );
+        fixture.AddSei(
+            "unreachable",
+            Version("1.0.0", Art("linux-arm64", "old"))
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo", "[2.0.0]"));
+        var budget = new ResolutionBudget(maxMetadataReads: 1);
+
+        var result = Resolve(fixture, budget: budget);
+
+        Assert.Null(result.Find("osx-arm64"));
+        Assert.Null(result.Find("linux-arm64"));
+        Assert.Equal(1, budget.MetadataReads);
+        Assert.Null(result.Lock.Coverage);
+        Assert.Equal("2.0.0", Assert.Single(result.Lock.Sei).Version);
+    }
+
+    [Fact]
+    public void Discovery_FiltersTransitiveDependenciesByVersionRange()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            Version(
+                "1.0.0",
+                Art(
+                    content: "demo",
+                    dependencies: [new DepFixture("lib", "[1.0.0]")]
+                )
+            )
+        );
+        fixture.AddSei(
+            "lib",
+            Version("1.0.0", Art(content: "lib1")),
+            Version(
+                "2.0.0",
+                Art(
+                    "win-arm64",
+                    "lib2",
+                    dependencies: [new DepFixture("unreachable", "[1.0.0]")]
+                )
+            )
+        );
+        fixture.AddSei(
+            "unreachable",
+            Version("1.0.0", Art("linux-arm64", "old"))
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo"));
+        var budget = new ResolutionBudget(maxMetadataReads: 2);
+
+        var result = Resolve(fixture, budget: budget);
+
+        Assert.Null(result.Find("win-arm64"));
+        Assert.Null(result.Find("linux-arm64"));
+        Assert.Equal(2, budget.MetadataReads);
+        Assert.Null(result.Lock.Coverage);
+        Assert.Equal(
+            ["demo", "lib"],
+            result.Lock.Sei.Select(item => item.Name).OrderBy(name => name).ToArray()
+        );
+        Assert.Equal("1.0.0", result.Lock.Sei.Single(item => item.Name == "lib").Version);
+    }
+
+    [Fact]
+    public void Discovery_FollowsDependenciesOfUnselectedCandidateVersions()
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            Version(
+                "1.0.0",
+                Art(
+                    content: "old",
+                    dependencies: [new DepFixture("tool", "[1.0.0]")]
+                )
+            ),
+            Version("2.0.0", Art(content: "current"))
+        );
+        fixture.AddSei(
+            "tool",
+            Version(
+                "1.0.0",
+                Art(content: "tool-any"),
+                Art("linux-arm64", "tool-linux")
+            )
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo"));
+        var budget = new ResolutionBudget();
+
+        var result = Resolve(fixture, budget: budget);
+
+        Assert.NotNull(result.Find("linux-arm64"));
+        Assert.True(result.Find("linux-arm64")!.Supported);
+        Assert.Equal(2, budget.MetadataReads);
+        Assert.Null(result.Lock.Coverage);
+        Assert.Equal("2.0.0", Assert.Single(result.Lock.Sei).Version);
+    }
+
+    [Fact]
     public void Discovery_DoesNotReadNonDependencyRelationTargets()
     {
         using var fixture = new Fixture();
