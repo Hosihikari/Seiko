@@ -298,6 +298,130 @@ public sealed class OfflineDependencyWriteTests
         );
     }
 
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OfflineUpdateLatest_DropsOldVersionsMissingDependency(bool noSync)
+    {
+        using var fixture = new Fixture();
+        fixture.AddSei(
+            "demo",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Dependencies = [new DepFixture("old-helper", null)],
+                Artifacts = [new ArtifactFixture { Files = { ["demo.txt"] = "one" } }],
+            },
+            new VersionFixture
+            {
+                Version = "2.0.0",
+                Artifacts = [new ArtifactFixture { Files = { ["demo.txt"] = "two" } }],
+            }
+        );
+        fixture.AddSei(
+            "old-helper",
+            new VersionFixture
+            {
+                Version = "1.0.0",
+                Artifacts =
+                [
+                    new ArtifactFixture { Files = { ["old-helper.txt"] = "helper" } },
+                ],
+            }
+        );
+        fixture.WriteConfig("win-x64", new SpecFixture("demo", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        Assert.Equal("one", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+        Assert.True(File.Exists(Path.Combine(fixture.Root, "old-helper.txt")));
+        // The old version's dependency is gone from the local source; only
+        // the replacement version's graph is needed.
+        File.Delete(Path.Combine(fixture.SourceDirectory, "sei", "old-helper.json"));
+        var rootIndexPath = Path.Combine(fixture.SourceDirectory, "index.json");
+        var rootIndex = JsonNode.Parse(File.ReadAllText(rootIndexPath))!.AsObject();
+        var names = rootIndex["sei"]!.AsArray();
+        names.Remove(names.First(item => item!.GetValue<string>() == "old-helper"));
+        File.WriteAllText(rootIndexPath, rootIndex.ToJsonString());
+        fixture.RefreshCatalog();
+
+        var result = client.Update(
+            fixture.Root,
+            "demo",
+            latest: true,
+            storeRoot: fixture.StoreDirectory,
+            offline: true,
+            noSync: noSync
+        );
+
+        Assert.Equal(
+            "[2.0.0]",
+            Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version
+        );
+        var lockAfter = ReadLock(fixture);
+        Assert.Equal("2.0.0", lockAfter.Slice("win-x64").Find("demo")!.Version);
+        Assert.Null(lockAfter.Slice("win-x64").Find("old-helper"));
+        if (noSync)
+        {
+            Assert.Equal(0, result.FilesDeployed);
+            Assert.Equal("one", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+            Assert.True(File.Exists(Path.Combine(fixture.Root, "old-helper.txt")));
+        }
+        else
+        {
+            Assert.Equal("two", File.ReadAllText(Path.Combine(fixture.Root, "demo.txt")));
+            Assert.False(File.Exists(Path.Combine(fixture.Root, "old-helper.txt")));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OfflineUpdateLatest_OldDeclaredVersionMissingFromLocalSource(bool noSync)
+    {
+        using var fixture = new Fixture();
+        AddUpdateHello(fixture);
+        fixture.WriteConfig("win-x64", new SpecFixture("hello", "[1.0.0]"));
+        var client = new SeikoClient();
+        client.Sync(fixture.Root, fixture.StoreDirectory);
+        Assert.Equal("one", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+
+        // The old declaration still names [1.0.0], but the local index now
+        // only advertises the replacement version.
+        var seiPath = Path.Combine(fixture.SourceDirectory, "sei", "hello.json");
+        var index = JsonNode.Parse(File.ReadAllText(seiPath))!.AsObject();
+        var versions = index["versions"]!.AsArray();
+        versions.Remove(
+            versions.First(item => item!["version"]!.GetValue<string>() == "1.0.0")
+        );
+        File.WriteAllText(seiPath, index.ToJsonString());
+        fixture.RefreshCatalog();
+
+        var result = client.Update(
+            fixture.Root,
+            "hello",
+            latest: true,
+            storeRoot: fixture.StoreDirectory,
+            offline: true,
+            noSync: noSync
+        );
+
+        Assert.Equal(
+            "[2.0.0]",
+            Assert.Single(ConfigLoader.Load(fixture.Root).Sei).Version
+        );
+        Assert.Equal("2.0.0", LockedString(fixture, "hello"));
+        if (noSync)
+        {
+            Assert.Equal(0, result.FilesDeployed);
+            Assert.Equal("one", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+        }
+        else
+        {
+            Assert.Equal("two", File.ReadAllText(Path.Combine(fixture.Root, "hello.txt")));
+        }
+    }
+
     [Fact]
     public void OfflineUpdateWithinRange_LocalSource_UpdatesLockAndDeployment()
     {

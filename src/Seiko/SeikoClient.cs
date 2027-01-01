@@ -3109,6 +3109,45 @@ public sealed partial class SeikoClient
                 );
             }
 
+            if (offline && writeConfig)
+            {
+                // Precheck the declaration `--latest` is about to write, not
+                // the old ranges it replaces: an old version's own missing
+                // dependency must not reject an update that drops it. Probe
+                // reads keep an offline cache gap summarized by the precheck;
+                // a target that cannot be selected keeps its range here and is
+                // still reported by the normal selection below.
+                var probeRids = V3.LockFile.Read(Path.Combine(root, "seiko.lock"))
+                    ?.Target?.Rids;
+                foreach (var target in targets)
+                {
+                    try
+                    {
+                        var version = FindLatestTargetVersion(
+                            config,
+                            target,
+                            root,
+                            storePath,
+                            probeRids,
+                            allowPrerelease,
+                            allowCritical,
+                            preloaded!,
+                            existingV3,
+                            offlineProbe: true
+                        );
+                        if (version is not null)
+                        {
+                            target.Version = $"[{version}]";
+                        }
+                    }
+                    catch (SeikoException)
+                    {
+                        // The precheck reports the source failure or metadata
+                        // gap with the rest of the proposed declaration.
+                    }
+                }
+            }
+
             if (offline)
             {
                 PrecheckOfflineProposed(
@@ -3132,29 +3171,18 @@ public sealed partial class SeikoClient
                     ?.Target?.Rids;
                 foreach (var target in targets)
                 {
-                    var originDeclared = config.Origin.Any(origin =>
-                        string.Equals(origin.Name, target.Name, StringComparison.Ordinal)
-                    );
                     var version =
-                        (
-                            originDeclared
-                                ? FindLatestOriginVersion(
-                                    config,
-                                    target.Name,
-                                    root,
-                                    storePath,
-                                    targetRids,
-                                    allowPrerelease,
-                                    allowCritical,
-                                    preloaded!.Operation!
-                                )
-                                : FindLatestVersion(
-                                    preloaded!.Sources,
-                                    target.Name,
-                                    allowPrerelease,
-                                    allowCritical,
-                                    preloaded.Operation!
-                                )
+                        FindLatestTargetVersion(
+                            config,
+                            target,
+                            root,
+                            storePath,
+                            targetRids,
+                            allowPrerelease,
+                            allowCritical,
+                            preloaded!,
+                            existingV3,
+                            offlineProbe: false
                         )
                         ?? throw new SeikoException(
                             $"no version of {target.Name} found in any source",
@@ -3275,17 +3303,60 @@ public sealed partial class SeikoClient
         }
     }
 
+    private static string? FindLatestTargetVersion(
+        SeikoConfig config,
+        SeiSpec target,
+        string root,
+        string storePath,
+        IReadOnlyList<string>? targetRids,
+        bool allowPrerelease,
+        bool allowCritical,
+        SourceScope scope,
+        V3.SeikoLock? existingLock,
+        bool offlineProbe
+    )
+    {
+        var originDeclared = config.Origin.Any(origin =>
+            string.Equals(origin.Name, target.Name, StringComparison.Ordinal)
+        );
+        return originDeclared
+            ? FindLatestOriginVersion(
+                config,
+                target.Name,
+                root,
+                storePath,
+                targetRids,
+                allowPrerelease,
+                allowCritical,
+                scope.Operation!,
+                existingLock,
+                offlineProbe
+            )
+            : FindLatestVersion(
+                scope.Sources,
+                target.Name,
+                allowPrerelease,
+                allowCritical,
+                scope.Operation!,
+                offlineProbe
+            );
+    }
+
     private static string? FindLatestVersion(
         IReadOnlyList<ISeiSource> sources,
         string name,
         bool allowPrerelease,
         bool allowCritical,
-        V3.ResolutionOperation operation
+        V3.ResolutionOperation operation,
+        bool offlineProbe = false
     )
     {
         foreach (var source in operation.WrapAll(sources))
         {
-            var index = source.GetSei(name);
+            var index =
+                offlineProbe && source is V3.SharedMetadataSource shared
+                    ? shared.GetSeiForProbe(name).Index
+                    : source.GetSei(name);
             if (index is null)
             {
                 continue;
@@ -3313,7 +3384,9 @@ public sealed partial class SeikoClient
         IReadOnlyList<string>? targetRids,
         bool allowPrerelease,
         bool allowCritical,
-        V3.ResolutionOperation operation
+        V3.ResolutionOperation operation,
+        V3.SeikoLock? existingLock = null,
+        bool offlineProbe = false
     )
     {
         var spec = config.Origin.FirstOrDefault(origin =>
@@ -3347,8 +3420,17 @@ public sealed partial class SeikoClient
         NuGetVersion? best = null;
         foreach (var target in targets.Distinct())
         {
-            var source = operation.Origin(config.Origin, root, target, storePath);
-            var index = source.GetSei(name);
+            var source = operation.Origin(
+                config.Origin,
+                root,
+                target,
+                storePath,
+                existingLock
+            );
+            var index =
+                offlineProbe && source is V3.SharedMetadataSource shared
+                    ? shared.GetSeiForProbe(name).Index
+                    : source.GetSei(name);
             if (index is null)
             {
                 continue;
