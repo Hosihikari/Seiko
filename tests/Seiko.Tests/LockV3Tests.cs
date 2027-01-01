@@ -922,6 +922,61 @@ public sealed class LockV3Tests
     }
 
     [Fact]
+    public void Validate_OmittedWhenMustMatchASolvedPlatform()
+    {
+        var json = $$"""
+            {
+              "schemaVersion": 3,
+              "coverage": {
+                "unsupported": ["linux-x64"],
+                "other": true
+              },
+              "direct": ["demo"],
+              "sei": [
+                {
+                  "name": "demo",
+                  "version": "1.0.0",
+                  "source": "official",
+                  "artifacts": [
+                    { "rid": "*", "sha256": "{{ShaA}}" },
+                    { "rid": "linux-x64", "sha256": "{{ShaB}}" }
+                  ]
+                }
+              ]
+            }
+            """;
+        var error = Assert.Throws<SeikoException>(() => V3.LockFile.Parse(json));
+        Assert.Equal("lock", error.Code);
+        Assert.Contains("matches no covered platform", error.Message);
+
+        var valid = V3.LockFile.Parse(
+            $$"""
+            {
+              "schemaVersion": 3,
+              "coverage": {
+                "unsupported": ["linux-x64"],
+                "other": true
+              },
+              "direct": ["demo"],
+              "sei": [
+                {
+                  "name": "demo",
+                  "version": "1.0.0",
+                  "source": "official",
+                  "artifacts": [
+                    { "rid": "*", "sha256": "{{ShaA}}" }
+                  ]
+                }
+              ]
+            }
+            """
+        );
+        Assert.True(valid.Slice("win-x64").Supported);
+        Assert.False(valid.Slice("linux-x64").Supported);
+        Assert.True(valid.Slice(V3.ResolutionTarget.Other).Supported);
+    }
+
+    [Fact]
     public void Validate_RejectsEmptyAndDuplicateKeysInModel()
     {
         var emptyTarget = new V3.SeikoLock
@@ -1146,15 +1201,13 @@ public sealed class LockV3Tests
                 Other = true,
             },
             Direct = ["demo"],
+            // An osx-arm64-only omitted `when` artifact would match no
+            // solved platform; Other supplies the only valid solution.
             Sei =
             [
                 Package(
                     "demo",
-                    artifacts:
-                    [
-                        Artifact(when: new V3.LockWhen { Other = true }),
-                        Artifact("osx-arm64", dependencies: [Rel("missing-helper")]),
-                    ]
+                    artifacts: [Artifact(when: new V3.LockWhen { Other = true })]
                 ),
             ],
         };

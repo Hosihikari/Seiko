@@ -296,7 +296,15 @@ public static class LockValidator
                     }
                 }
 
-                if (!universe.Any(target => LockCondition.Matches(artifact, target)))
+                if (
+                    !universe.Any(target =>
+                        LockCondition.Matches(
+                            artifact,
+                            target,
+                            LockSliceBuilder.IsSolvedTarget(lockFile, target)
+                        )
+                    )
+                )
                 {
                     throw Invalid($"{package.Name}: artifact condition matches no covered platform");
                 }

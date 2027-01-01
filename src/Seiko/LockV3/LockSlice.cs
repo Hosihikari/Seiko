@@ -164,7 +164,7 @@ internal static class LockSliceBuilder
     // Whether the coverage table promises a solution for this class. An
     // unsupported concrete RID and Other when coverage.other is false are
     // excluded from condition evaluation, including omitted `when`.
-    private static bool IsSolvedTarget(SeikoLock lockFile, ResolutionTarget target)
+    internal static bool IsSolvedTarget(SeikoLock lockFile, ResolutionTarget target)
     {
         if (lockFile.Target is { } explicitTarget)
         {
